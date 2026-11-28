@@ -195,3 +195,146 @@ test("onPublished is told the job id once it is published, and a throwing hook d
   assert.equal(job.state, "published");
   assert.deepEqual(told, [{ id: job.id, state: "published" }]);
 });
+
+// ---- photo posts ----
+
+import { copyFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { hostPhotos, releasePhotos, type PhotoPublishContext } from "../src/platforms/base.ts";
+import { photoSetSha, type PhotoSet } from "../src/photos.ts";
+import { ResourceStore } from "../src/resources/store.ts";
+import { defaultSetId } from "../src/accounts.ts";
+import { makeVideo } from "./helpers.ts";
+
+/** A host that records what it was asked to do; failPut makes the nth put (1-based) throw once. */
+function fakeHost(failPut?: number) {
+  const puts: string[] = [];
+  const removed: string[] = [];
+  let n = 0;
+  return {
+    puts, removed,
+    async put(key: string, _path: string, _type: string) {
+      n++;
+      if (n === failPut) throw new RetryableError("network blip");
+      puts.push(key);
+      return `https://media.example.com/${key}`;
+    },
+    async remove(keys: string[]) { removed.push(...keys); },
+  };
+}
+
+async function photoSetup(publishPhotos: Publisher["publishPhotos"], opts: { images?: number; platform?: Platform } = {}) {
+  const store = newStore();
+  const rs = new ResourceStore(store);
+  const platform = opts.platform ?? "x";
+  const acct = store.upsertAccount(account(platform));
+  const host = fakeHost();
+  const publisher = fakePublisher(async () => { throw new Error("the video path must not run"); }, { platform, photoProfile: "x", publishPhotos });
+  const runner = new Runner(store, { [platform]: publisher } as Record<Platform, Publisher>, tmp(), host);
+  const src = makeVideo(tmp(), "p.png", ["-f", "lavfi", "-i", "testsrc2=size=320x400", "-frames:v", "1"]);
+  const ids: number[] = [];
+  for (let i = 0; i < (opts.images ?? 2); i++) {
+    const copy = join(tmp(), `p${i}.png`);
+    copyFileSync(src, copy);
+    const r = await rs.addFile(defaultSetId(store), copy, `p${i}.png`);
+    if (typeof r === "string") throw new Error(r);
+    ids.push(r.id);
+  }
+  const photos: PhotoSet = { items: ids.map((id) => ({ resourceId: id, path: rs.get(id)!.path, sha256: rs.get(id)!.sha256 })), coverIndex: 0 };
+  const postId = store.createPost({ caption: "pics", title: "", sourcePath: photos.items[0].path, sha256: photoSetSha(photos), tiktok: null, photos }, [acct.id]);
+  const runDue = async () => {
+    store.db.prepare("UPDATE jobs SET next_run_at = 0 WHERE state IN ('retry','queued')").run();
+    await Promise.all(runner.tick());
+  };
+  return { store, rs, ids, postId, runDue, host };
+}
+
+test("a photo post job publishes through publishPhotos with prepared images", async () => {
+  let seen: PhotoPublishContext | undefined;
+  const t = await photoSetup(async (ctx) => { seen = ctx; return { url: "https://x.com/u/status/9" }; }, { images: 3 });
+  await t.runDue();
+  const job = t.store.jobsForPost(t.postId)[0];
+  assert.equal(job.state, "published", job.error ?? "");
+  assert.equal(job.resultUrl, "https://x.com/u/status/9");
+  assert.equal(seen!.photos.length, 3);
+  assert.match(seen!.photos[0].path, /-x\.jpg$/, "prepared with the publisher's profile");
+  assert.equal(job.uploadedSha256, t.store.post(t.postId)!.sha256);
+});
+
+test("a photo post whose image changed fails without preparing or uploading", async () => {
+  let called = false;
+  const t = await photoSetup(async () => { called = true; return { url: "u" }; });
+  writeFileSync(t.rs.get(t.ids[1])!.path, "not the same image");
+  await t.runDue();
+  const job = t.store.jobsForPost(t.postId)[0];
+  assert.equal(job.state, "failed");
+  assert.equal(job.error, "an image in this post changed after it was scheduled; make the post again");
+  assert.equal(called, false);
+});
+
+test("a soft-deleted resource still posts", async () => {
+  const t = await photoSetup(async () => ({ url: "https://x.com/u/status/1" }));
+  t.rs.remove(t.ids[0]);
+  await t.runDue();
+  assert.equal(t.store.jobsForPost(t.postId)[0].state, "published");
+});
+
+test("a publisher without publishPhotos fails clearly", async () => {
+  const t = await photoSetup(undefined);
+  await t.runDue();
+  const job = t.store.jobsForPost(t.postId)[0];
+  assert.equal(job.state, "failed");
+  assert.equal(job.error, "Fake can't take photo posts");
+});
+
+test("a photo post to a platform that pulls by URL fails clearly when R2 isn't set up", async () => {
+  const before = config.r2;
+  config.r2 = { accountId: "", accessKeyId: "", secretAccessKey: "", bucket: "", publicUrl: "" };
+  try {
+    const t = await photoSetup(async () => ({ url: "u" }), { platform: "tiktok" });
+    await t.runDue();
+    const job = t.store.jobsForPost(t.postId)[0];
+    assert.equal(job.state, "failed");
+    assert.equal(job.error, "set up photo hosting (R2) in Setup to post photos to TikTok, Instagram or Facebook");
+  } finally {
+    config.r2 = before;
+  }
+});
+
+function photoCtx(host: ReturnType<typeof fakeHost>, n: number): PhotoPublishContext & { saved: number } {
+  const ctx = {
+    account: {} as any, post: {} as any,
+    photos: Array.from({ length: n }, (_, i) => ({ path: `p${i}.jpg`, size: 1 })),
+    host, progress: {} as Record<string, any>, saved: 0,
+    save(p: Record<string, any>) { ctx.progress = p; ctx.saved++; },
+    log() {},
+  };
+  return ctx;
+}
+
+test("hostPhotos uploads each image once across a restart, in order", async () => {
+  const host = fakeHost(2);
+  const ctx = photoCtx(host, 3);
+  await assert.rejects(hostPhotos(ctx), /network blip/);
+  assert.equal(host.puts.length, 1);
+  const urls = await hostPhotos(ctx);
+  assert.equal(host.puts.length, 3, "the first image isn't uploaded again");
+  assert.deepEqual(urls, host.puts.map((k) => `https://media.example.com/${k}`));
+  assert.match(host.puts[0], /^freeposter\/[\w-]{22}\/0\.jpg$/);
+  assert.deepEqual(host.puts.map((k) => k.split("/")[2]), ["0.jpg", "1.jpg", "2.jpg"]);
+  assert.deepEqual(await hostPhotos(ctx), urls, "nothing more is uploaded once all are up");
+  assert.equal(host.puts.length, 3);
+});
+
+test("releasePhotos removes every key and survives a failing remove", async () => {
+  const host = fakeHost();
+  const ctx = photoCtx(host, 2);
+  await hostPhotos(ctx);
+  await releasePhotos(ctx);
+  assert.deepEqual(host.removed, host.puts);
+  assert.equal(ctx.progress.photoKeys, undefined);
+  const broken = { ...fakeHost(), remove: async () => { throw new Error("R2 down"); } };
+  const c2 = photoCtx(broken as any, 1);
+  await hostPhotos(c2);
+  await releasePhotos(c2); // doesn't throw: the sweep catches leftovers
+});
