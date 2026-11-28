@@ -503,3 +503,138 @@ test("YouTube sets the thumbnail and ignores a refusal", async () => {
     none.restore();
   }
 });
+
+// ---------------- photo posts ----------------
+
+import { mock } from "node:test";
+import type { PhotoPublishContext } from "../src/platforms/base.ts";
+import { FatalError } from "../src/http.ts";
+import { StillProcessing } from "../src/platforms/base.ts";
+
+const photoSet = (n: number, coverIndex = 0) => ({ items: Array.from({ length: n }, (_, i) => ({ resourceId: i + 1, path: `p${i}.png`, sha256: `s${i}` })), coverIndex });
+
+/** A photo-post context with a fake host that records uploads and removals. */
+function photoCtx(platform: Platform, n: number, progress: Record<string, any> = {}, post: Partial<Post> = {}) {
+  const puts: string[] = [];
+  const removed: string[] = [];
+  const photoPaths = Array.from({ length: n }, (_, i) => {
+    const p = join(dir, `${platform}-photo-${i}.jpg`);
+    writeFileSync(p, Buffer.from([0xff, 0xd8, 0xff, i]));
+    return p;
+  });
+  const c: PhotoPublishContext = {
+    account: { id: 1, ...account(platform) },
+    post: { id: 1, caption: "Three good places", title: "", sourcePath: "p0.png", sha256: "set", tiktok: null, createdAt: 0, photos: photoSet(n), ...post },
+    photos: photoPaths.map((path) => ({ path, size: 4 })),
+    host: {
+      async put(key: string) { puts.push(key); return `https://media.example.com/${key}`; },
+      async remove(keys: string[]) { removed.push(...keys); },
+    },
+    progress,
+    save: (p) => { if (p !== c.progress) c.progress = p; },
+    log: () => {},
+  };
+  return { c, puts, removed };
+}
+
+const tiktokPhotoOpts = { ...tiktokOpts, autoAddMusic: true };
+const ok = (data: unknown) => json({ data, error: { code: "ok" } });
+
+test("TikTok photos: inits a PHOTO post from the hosted URLs, then cleans up", async () => {
+  const m = mockFetch(route([
+    ["POST https://open.tiktokapis.com/v2/post/publish/creator_info/query/", () => ok(creator)],
+    ["POST https://open.tiktokapis.com/v2/post/publish/content/init/", () => ok({ publish_id: "pp1" })],
+    ["POST https://open.tiktokapis.com/v2/post/publish/status/fetch/", () => ok({ status: "PUBLISH_COMPLETE", publicaly_available_post_id: [7123] })],
+  ]));
+  try {
+    const { c, puts, removed } = photoCtx("tiktok", 3, {}, { tiktok: tiktokPhotoOpts, photos: photoSet(3, 2) });
+    const r = await tiktokPublisher.publishPhotos!(c);
+    assert.equal(r.url, "https://www.tiktok.com/@tiktokuser/photo/7123");
+    const body = JSON.parse(m.calls.find((k) => k.url.endsWith("/content/init/"))!.body as string);
+    assert.equal(body.post_mode, "DIRECT_POST");
+    assert.equal(body.media_type, "PHOTO");
+    assert.deepEqual(body.source_info, { source: "PULL_FROM_URL", photo_cover_index: 2, photo_images: puts.map((k) => `https://media.example.com/${k}`) });
+    assert.equal(body.post_info.description, "Three good places");
+    assert.equal(body.post_info.title, "Three good places");
+    assert.equal(body.post_info.privacy_level, "PUBLIC_TO_EVERYONE");
+    assert.equal(body.post_info.auto_add_music, true);
+    assert.equal("disable_duet" in body.post_info, false);
+    assert.equal("disable_stitch" in body.post_info, false);
+    assert.deepEqual(removed, puts);
+    assert.equal(puts.length, 3);
+  } finally {
+    m.restore();
+  }
+});
+
+test("TikTok photos: a saved publishId only polls", async () => {
+  const m = mockFetch(route([
+    ["POST https://open.tiktokapis.com/v2/post/publish/status/fetch/", () => ok({ status: "PUBLISH_COMPLETE", publicaly_available_post_id: [55] })],
+  ]));
+  try {
+    const keys = ["freeposter/abc/0.jpg"];
+    const { c, puts, removed } = photoCtx("tiktok", 1, { photoBase: "freeposter/abc", photoKeys: keys, photoUrls: ["https://media.example.com/freeposter/abc/0.jpg"], publishId: "pp1" }, { tiktok: tiktokPhotoOpts });
+    const r = await tiktokPublisher.publishPhotos!(c);
+    assert.equal(r.url, "https://www.tiktok.com/@tiktokuser/photo/55");
+    assert.equal(m.calls.length, 1, "no creator check, no init");
+    assert.equal(puts.length, 0);
+    assert.deepEqual(removed, keys);
+  } finally {
+    m.restore();
+  }
+});
+
+test("TikTok photos: objects stay while TikTok is still downloading them", async () => {
+  let t = 1_000_000;
+  const clock = mock.method(Date, "now", () => (t += 200_000)); // every look is past the poll budget
+  const m = mockFetch(route([
+    ["POST https://open.tiktokapis.com/v2/post/publish/status/fetch/", () => ok({ status: "PROCESSING_DOWNLOAD" })],
+  ]));
+  try {
+    const { c, removed } = photoCtx("tiktok", 1, { photoKeys: ["freeposter/abc/0.jpg"], photoUrls: ["u"], photoBase: "freeposter/abc", publishId: "pp1" }, { tiktok: tiktokPhotoOpts });
+    await assert.rejects(tiktokPublisher.publishPhotos!(c), StillProcessing);
+    assert.deepEqual(removed, []);
+    assert.equal(c.progress.publishId, "pp1");
+  } finally {
+    m.restore();
+    clock.mock.restore();
+  }
+});
+
+test("TikTok photos: a failed post removes the objects", async () => {
+  const m = mockFetch(route([
+    ["POST https://open.tiktokapis.com/v2/post/publish/status/fetch/", () => ok({ status: "FAILED", fail_reason: "picture_size_check_failed" })],
+  ]));
+  try {
+    const { c, removed } = photoCtx("tiktok", 1, { photoKeys: ["freeposter/abc/0.jpg"], photoUrls: ["u"], photoBase: "freeposter/abc", publishId: "pp1" }, { tiktok: tiktokPhotoOpts });
+    await assert.rejects(tiktokPublisher.publishPhotos!(c), (e: Error) => e instanceof FatalError && /picture_size_check_failed/.test(e.message));
+    assert.deepEqual(removed, ["freeposter/abc/0.jpg"]);
+  } finally {
+    m.restore();
+  }
+});
+
+test("TikTok photos: an unverified domain is a clear error that isn't retried, and cleans up", async () => {
+  const m = mockFetch(route([
+    ["POST https://open.tiktokapis.com/v2/post/publish/creator_info/query/", () => ok(creator)],
+    ["POST https://open.tiktokapis.com/v2/post/publish/content/init/", () => json({ data: {}, error: { code: "url_ownership_unverified", message: "url not verified" } })],
+  ]));
+  try {
+    const { c, puts, removed } = photoCtx("tiktok", 2, {}, { tiktok: tiktokPhotoOpts });
+    await assert.rejects(tiktokPublisher.publishPhotos!(c), (e: Error) => e instanceof FatalError && /URL properties/.test(e.message) && /media\.example\.com/.test(e.message));
+    assert.deepEqual(removed, puts);
+  } finally {
+    m.restore();
+  }
+});
+
+test("TikTok photos: validate checks the photo post's own limits", () => {
+  const a = { id: 1, ...account("tiktok") };
+  const base = { id: 1, caption: "ok", title: "", sourcePath: "p", sha256: "s", tiktok: tiktokPhotoOpts, createdAt: 0, photos: photoSet(2) };
+  assert.equal(tiktokPublisher.validate(base, a), null);
+  assert.match(tiktokPublisher.validate({ ...base, title: "t".repeat(91) }, a) ?? "", /title.*90/);
+  assert.equal(tiktokPublisher.validate({ ...base, caption: "c".repeat(4000) }, a), null, "photo descriptions go up to 4000");
+  assert.match(tiktokPublisher.validate({ ...base, caption: "c".repeat(4001) }, a) ?? "", /4000/);
+  assert.match(tiktokPublisher.validate({ ...base, tiktok: null }, a) ?? "", /privacy/);
+  assert.equal(tiktokPublisher.photoProfile, "tiktok");
+});

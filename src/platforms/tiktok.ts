@@ -1,7 +1,7 @@
 import { config, redirectUri } from "../config.ts";
-import { FatalError, RetryableError, httpFailure, request, requestJson } from "../http.ts";
+import { AuthError, FatalError, RetryableError, httpFailure, request, requestJson } from "../http.ts";
 import type { Account, TokenSet } from "../types.ts";
-import { Gone, NeedsPermission, StillProcessing, coverMs, expiresIn, pollUntil, readChunk, utf16Length, type Publisher } from "./base.ts";
+import { Gone, NeedsPermission, StillProcessing, coverMs, expiresIn, firstLine, hostPhotos, pollUntil, readChunk, releasePhotos, utf16Length, type PhotoPublishContext, type Publisher } from "./base.ts";
 
 // Docs: https://developers.tiktok.com/doc/content-posting-api-reference-direct-post
 const API = "https://open.tiktokapis.com/v2";
@@ -77,9 +77,17 @@ export const tiktokPublisher: Publisher = {
     if (post.tiktok.brandContent && post.tiktok.privacyLevel === "SELF_ONLY") {
       return "branded content cannot be posted with 'Only me' visibility";
     }
+    if (post.photos) {
+      if (utf16Length(post.title) > PHOTO_TITLE_MAX) return `TikTok photo titles are limited to ${PHOTO_TITLE_MAX} characters`;
+      if (utf16Length(post.caption) > PHOTO_DESCRIPTION_MAX) return `TikTok photo descriptions are limited to ${PHOTO_DESCRIPTION_MAX} characters`;
+      return null;
+    }
     if (utf16Length(post.caption) > 2200) return "TikTok captions are limited to 2200 characters";
     return null;
   },
+
+  photoProfile: "tiktok",
+  publishPhotos,
 
   authorizeUrl(state) {
     const q = new URLSearchParams({
@@ -234,3 +242,75 @@ export const tiktokPublisher: Publisher = {
     return { views: raw.view_count ?? null, viewsKind: "views", raw, retention: null };
   },
 };
+
+const PHOTO_TITLE_MAX = 90;
+const PHOTO_DESCRIPTION_MAX = 4000;
+
+/**
+ * A photo carousel (docs: content-posting-api-reference-photo-post). TikTok downloads the images from R2, so they
+ * stay there until TikTok reports the post complete or failed. The publish_id is saved the moment init answers:
+ * a resumed job only polls it and never inits a second post.
+ */
+async function publishPhotos(ctx: PhotoPublishContext): Promise<{ url: string; note?: string }> {
+  const { account, post, progress } = ctx;
+  const opts = post.tiktok!;
+
+  if (!progress.publishId) {
+    // TikTok requires a fresh creator_info check right before every post.
+    const info = await creatorInfo(account);
+    if (!info.privacy_level_options.includes(opts.privacyLevel)) {
+      await releasePhotos(ctx);
+      throw new FatalError(`privacy "${opts.privacyLevel}" is not allowed for this account (allowed: ${info.privacy_level_options.join(", ")})`);
+    }
+    const urls = await hostPhotos(ctx);
+    let data;
+    try {
+      data = await tiktok("/post/publish/content/init/", account.accessToken, {
+        post_mode: "DIRECT_POST",
+        media_type: "PHOTO",
+        post_info: {
+          title: post.title.trim() || firstLine(post.caption, PHOTO_TITLE_MAX),
+          description: post.caption,
+          privacy_level: opts.privacyLevel,
+          disable_comment: opts.disableComment || info.comment_disabled,
+          auto_add_music: opts.autoAddMusic ?? true,
+          brand_content_toggle: opts.brandContent,
+          brand_organic_toggle: opts.brandOrganic,
+        },
+        source_info: { source: "PULL_FROM_URL", photo_cover_index: post.photos!.coverIndex, photo_images: urls },
+      });
+    } catch (err) {
+      // A refused post is over (a token refresh retries with the same images); a retryable failure keeps them.
+      if (err instanceof FatalError && !(err instanceof AuthError)) await releasePhotos(ctx);
+      if (err instanceof FatalError && err.message.includes("url_ownership_unverified")) {
+        throw new FatalError(`TikTok can't download the images from ${new URL(urls[0]).host}: verify that domain in TikTok for Developers → your app → URL properties, then post again. (${err.message})`);
+      }
+      throw err;
+    }
+    progress.publishId = data.publish_id;
+    ctx.save(progress);
+  }
+
+  let done;
+  try {
+    done = await pollUntil("TikTok photo post", async () => {
+      const s = await tiktok("/post/publish/status/fetch/", account.accessToken, { publish_id: progress.publishId });
+      if (s.status === "FAILED") throw new FatalError(`TikTok rejected the photo post: ${s.fail_reason}`);
+      return s.status === "PUBLISH_COMPLETE" ? s : undefined;
+    });
+  } catch (err) {
+    if (err instanceof FatalError && !(err instanceof AuthError)) await releasePhotos(ctx);
+    throw err;
+  }
+  await releasePhotos(ctx);
+
+  const username = account.meta.username as string;
+  const postId = done.publicaly_available_post_id?.[0];
+  if (postId) return { url: `https://www.tiktok.com/@${username}/photo/${postId}` };
+  return {
+    url: `https://www.tiktok.com/@${username}`,
+    note: opts.privacyLevel === "SELF_ONLY"
+      ? "Posted as 'Only me', so TikTok gives no public link."
+      : "Published; TikTok has not exposed the public post ID yet (it is usually still in moderation).",
+  };
+}

@@ -34,6 +34,8 @@ export interface TikTokOptions {
   disableStitch: boolean;
   brandContent: boolean;
   brandOrganic: boolean;
+  /** photo posts only: let TikTok add recommended music (default true) */
+  autoAddMusic?: boolean;
 }
 
 export interface Post {
