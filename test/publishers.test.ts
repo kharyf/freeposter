@@ -638,3 +638,95 @@ test("TikTok photos: validate checks the photo post's own limits", () => {
   assert.match(tiktokPublisher.validate({ ...base, tiktok: null }, a) ?? "", /privacy/);
   assert.equal(tiktokPublisher.photoProfile, "tiktok");
 });
+
+const G = "https://graph.facebook.com/v24.0";
+const formOf = (body: unknown) => Object.fromEntries(new URLSearchParams(String(body)));
+
+/** Instagram's Graph API for photo posts: numbered child containers, a carousel container, publish, permalink. */
+function instagramPhotoRoutes(o: { status?: string; recent?: unknown[] } = {}) {
+  let child = 0;
+  return route([
+    [`POST ${G}/instagram-1/media_publish`, () => json({ id: "m1" })],
+    [`POST ${G}/instagram-1/media`, (_u, init) => {
+      const f = formOf(init.body);
+      if (f.media_type === "CAROUSEL") return json({ id: "carousel1" });
+      if (f.is_carousel_item) return json({ id: `child${++child}` });
+      return json({ id: "single1" });
+    }],
+    [/^GET https:\/\/graph\.facebook\.com\/v24\.0\/instagram-1\/media\?/, () => json({ data: o.recent ?? [] })],
+    [/^GET https:\/\/graph\.facebook\.com\/v24\.0\/(carousel1|single1)\?fields=status_code/, () => json({ status_code: o.status ?? "FINISHED" })],
+    [`GET ${G}/m1?fields=permalink`, () => json({ permalink: "https://www.instagram.com/p/ABC/" })],
+  ]);
+}
+
+test("Instagram photos: 3 children, one CAROUSEL container with them in order, publish, clean up", async () => {
+  const m = mockFetch(instagramPhotoRoutes());
+  try {
+    const { c, puts, removed } = photoCtx("instagram", 3);
+    const r = await instagram.publishPhotos!(c);
+    assert.equal(r.url, "https://www.instagram.com/p/ABC/");
+    const creates = m.calls.filter((k) => k.url === `${G}/instagram-1/media`).map((k) => formOf(k.body));
+    assert.deepEqual(creates.slice(0, 3).map((f) => [f.image_url, f.is_carousel_item]), puts.map((k) => [`https://media.example.com/${k}`, "true"]));
+    assert.equal(creates[3].media_type, "CAROUSEL");
+    assert.equal(creates[3].children, "child1,child2,child3");
+    assert.equal(creates[3].caption, "Three good places");
+    assert.equal(formOf(m.calls.find((k) => k.url.endsWith("/media_publish"))!.body).creation_id, "carousel1");
+    assert.deepEqual(removed, puts);
+    assert.equal(instagram.photoProfile, "instagram");
+  } finally {
+    m.restore();
+  }
+});
+
+test("Instagram photos: a single image posts without a carousel", async () => {
+  const m = mockFetch(instagramPhotoRoutes());
+  try {
+    const { c } = photoCtx("instagram", 1);
+    await instagram.publishPhotos!(c);
+    const creates = m.calls.filter((k) => k.url === `${G}/instagram-1/media`).map((k) => formOf(k.body));
+    assert.equal(creates.length, 1);
+    assert.equal(creates[0].caption, "Three good places");
+    assert.ok(creates[0].image_url && !creates[0].is_carousel_item && !creates[0].media_type);
+    assert.equal(formOf(m.calls.find((k) => k.url.endsWith("/media_publish"))!.body).creation_id, "single1");
+  } finally {
+    m.restore();
+  }
+});
+
+test("Instagram photos: resuming with 2 of 3 children creates only the third", async () => {
+  const m = mockFetch(instagramPhotoRoutes());
+  try {
+    const urls = [0, 1, 2].map((i) => `https://media.example.com/freeposter/abc/${i}.jpg`);
+    const { c, puts } = photoCtx("instagram", 3, { photoBase: "freeposter/abc", photoKeys: urls.map((u) => u.split(".com/")[1]), photoUrls: urls, childIds: ["childA", "childB"] });
+    await instagram.publishPhotos!(c);
+    const creates = m.calls.filter((k) => k.url === `${G}/instagram-1/media`).map((k) => formOf(k.body));
+    assert.equal(puts.length, 0, "nothing uploaded again");
+    assert.deepEqual(creates.map((f) => f.image_url ?? f.media_type), [urls[2], "CAROUSEL"]);
+    assert.equal(creates[1].children, "childA,childB,child1");
+  } finally {
+    m.restore();
+  }
+});
+
+test("Instagram photos: resuming after a lost publish answer finds the post instead of publishing again", async () => {
+  const m = mockFetch(instagramPhotoRoutes({ status: "PUBLISHED", recent: [{ id: "m1", caption: "Three good places", timestamp: new Date().toISOString() }] }));
+  try {
+    const { c } = photoCtx("instagram", 2, { photoBase: "b", photoKeys: ["k0", "k1"], photoUrls: ["u0", "u1"], childIds: ["c1", "c2"], photoContainerId: "carousel1", publishRequested: true, publishRequestedAt: Date.now() - 1000 });
+    const r = await instagram.publishPhotos!(c);
+    assert.equal(r.url, "https://www.instagram.com/p/ABC/");
+    assert.equal(m.calls.some((k) => k.url.endsWith("/media_publish")), false);
+  } finally {
+    m.restore();
+  }
+});
+
+test("Instagram photos: an ERROR container fails and removes the objects", async () => {
+  const m = mockFetch(instagramPhotoRoutes({ status: "ERROR" }));
+  try {
+    const { c, puts, removed } = photoCtx("instagram", 2);
+    await assert.rejects(instagram.publishPhotos!(c), FatalError);
+    assert.deepEqual(removed, puts);
+  } finally {
+    m.restore();
+  }
+});
