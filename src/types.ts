@@ -1,4 +1,5 @@
 import type { EditSettings } from "./edit/settings.ts";
+import type { PhotoSet } from "./photos.ts";
 
 export const PLATFORMS = ["tiktok", "instagram", "facebook", "x", "youtube"] as const;
 export type Platform = (typeof PLATFORMS)[number];
@@ -62,6 +63,11 @@ export interface Post {
   cover?: { atMs: number; imagePath: string } | null;
   /** who made it: the window, a Drive video, or an approved review */
   origin?: PostOrigin;
+  /**
+   * Set on a photo post: its images in order and the cover. Its sourcePath is the first image and its sha256 is
+   * photoSetSha(photos), so duplicate checks work as for videos. Null/absent on a video post.
+   */
+  photos?: PhotoSet | null;
 }
 
 export type PostOrigin = "window" | "drive" | "review" | "legacy";

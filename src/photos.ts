@@ -6,6 +6,8 @@ import { existsSync, mkdirSync, renameSync, statSync, unlinkSync } from "node:fs
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { config, dataDir } from "./config.ts";
+import type { ResourceStore } from "./resources/store.ts";
+import type { Platform } from "./types.ts";
 
 const run = promisify(execFile);
 const MB = 1024 * 1024;
@@ -74,4 +76,32 @@ export async function preparePhoto(ref: PhotoRef, profile: PhotoProfile, dir = j
   } finally {
     if (existsSync(part)) try { unlinkSync(part); } catch {}
   }
+}
+
+/** The most images any platform takes in one post (TikTok's 35). */
+export const MAX_PHOTOS = Math.max(...Object.values(PHOTO_LIMITS).map((l) => l.maxImages));
+
+/** Platforms that download a photo post's images from a public URL (R2) rather than taking the bytes. */
+export const PULLS_BY_URL: ReadonlySet<Platform> = new Set<Platform>(["tiktok", "instagram", "facebook"]);
+
+/** Plain platform names for photo-post messages (the publishers' labels say "Reels" and "Shorts"). */
+export const PHOTO_PLATFORM_NAMES: Record<Platform, string> = { tiktok: "TikTok", instagram: "Instagram", facebook: "Facebook", x: "X", youtube: "YouTube" };
+
+export const isPhotoProfile = (p: Platform): p is PhotoProfile => p in PHOTO_LIMITS;
+
+/** The images a photo post uses, from one account set's image resources, in the order given. A string is why not. */
+export function photoSetFrom(rs: ResourceStore, setId: number, resourceIds: number[], coverIndex: number): PhotoSet | string {
+  if (!resourceIds.length) return "pick at least one image";
+  if (resourceIds.length > MAX_PHOTOS) return `a photo post takes at most ${MAX_PHOTOS} images`;
+  if (new Set(resourceIds).size !== resourceIds.length) return "each image can be used once per post";
+  if (!Number.isInteger(coverIndex) || coverIndex < 0 || coverIndex >= resourceIds.length) return "the cover must be one of the post's images";
+  const items: PhotoRef[] = [];
+  for (const id of resourceIds) {
+    const r = rs.get(id);
+    if (!r || r.deletedAt !== null) return "no such resource";
+    if (r.setId !== setId) return "that image isn't in this account set";
+    if (r.kind !== "image") return `@${r.tag} is ${r.kind}, not an image`;
+    items.push({ resourceId: r.id, path: r.path, sha256: r.sha256 });
+  }
+  return { items, coverIndex };
 }

@@ -147,6 +147,10 @@ export class MetricsPoller {
       a.finishPoll(jobId, "no metrics for this platform");
       return false;
     }
+    if (this.store.post(job.postId)?.photos) {
+      a.finishPoll(jobId, "photo posts aren't scored yet");
+      return false;
+    }
     const before = a.pollFor(jobId)!;
     // Past the last age nothing is worth recording, whatever state the poll was in.
     if (now > publishedAt + GIVE_UP_MS) {
