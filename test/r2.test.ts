@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { normalizeR2Public, R2Host, r2Configured } from "../src/hosting/r2.ts";
+import { normalizeR2Public, R2Host, r2Configured, sweepR2, testR2 } from "../src/hosting/r2.ts";
 import { signV4 } from "../src/hosting/sigv4.ts";
 import { mockFetch, tmp } from "./helpers.ts";
 
@@ -90,4 +90,56 @@ test("r2Configured is false while any value is blank", () => {
   assert.equal(r2Configured(r2), true);
   assert.equal(r2Configured({ ...r2, bucket: "" }), false);
   assert.equal(r2Configured({ ...r2, publicUrl: "" }), false);
+});
+
+test("sweepR2 deletes only freeposter/ objects older than 48h", async () => {
+  const now = Date.parse("2026-11-28T12:00:00Z");
+  const ago = (h: number) => new Date(now - h * 3_600_000).toISOString();
+  const m = mockFetch((url, init) => init.method === "DELETE"
+    ? new Response(null, { status: 204 })
+    : new Response(listXml([["freeposter/a/0.jpg", ago(1)], ["freeposter/b/0.jpg", ago(49)], ["freeposter/c/0.jpg", ago(72)]]), { status: 200 }));
+  try {
+    const n = await sweepR2(new R2Host(r2), now);
+    assert.equal(n, 2);
+    assert.match(m.calls[0].url, /prefix=freeposter%2F/);
+    assert.deepEqual(m.calls.filter((c) => c.method === "DELETE").map((c) => c.url.split("/bucket/")[1]), ["freeposter/b/0.jpg", "freeposter/c/0.jpg"]);
+  } finally {
+    m.restore();
+  }
+});
+
+test("testR2 passes when the public URL serves what was put, and cleans up", async () => {
+  let stored = "";
+  const m = mockFetch(async (url, init) => {
+    if (init.method === "PUT") { stored = Buffer.from(init.body as Uint8Array).toString(); return new Response(null, { status: 200 }); }
+    if (init.method === "DELETE") return new Response(null, { status: 204 });
+    return new Response(stored, { status: 200 });
+  });
+  try {
+    assert.equal(await testR2(new R2Host(r2)), null);
+    const pub = m.calls.find((c) => c.url.startsWith("https://media.example.com/"));
+    assert.ok(pub && !pub.headers.authorization, "the public URL is fetched without credentials");
+    assert.ok(m.calls.some((c) => c.method === "DELETE"));
+  } finally {
+    m.restore();
+  }
+});
+
+test("testR2 reports a public URL that doesn't serve the object", async () => {
+  const m = mockFetch((url, init) => url.startsWith("https://media.example.com/") ? new Response("nope", { status: 404 }) : new Response(null, { status: init.method === "DELETE" ? 204 : 200 }));
+  try {
+    assert.match((await testR2(new R2Host(r2))) ?? "", /R2_PUBLIC_URL doesn't serve the bucket/);
+    assert.ok(m.calls.some((c) => c.method === "DELETE"), "the test object is removed even when the check fails");
+  } finally {
+    m.restore();
+  }
+});
+
+test("testR2 reports refused credentials", async () => {
+  const m = mockFetch(() => new Response("<Error><Code>AccessDenied</Code></Error>", { status: 403 }));
+  try {
+    assert.match((await testR2(new R2Host(r2))) ?? "", /couldn't upload to the bucket/);
+  } finally {
+    m.restore();
+  }
 });

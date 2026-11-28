@@ -83,3 +83,24 @@ test("setup screen saves settings to .env, hides secrets, and enables platforms"
   writeFileSync(envFile, "");
   reloadConfig();
 });
+
+test("the setup screen has a photo hosting step for R2", () => {
+  const html = readFileSync("public/index.html", "utf8");
+  assert.match(html, /\{ id: "r2", title: "Photo hosting \(R2\)" \}/);
+  for (const k of ["R2_ACCOUNT_ID", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_BUCKET", "R2_PUBLIC_URL"]) assert.ok(html.includes(`field("${k}"`), k);
+  assert.ok(html.includes("I don't post photos to TikTok, Instagram or Facebook"));
+  assert.ok(html.includes("/api/r2/test"));
+});
+
+test("the R2 secret is a secret setting", async () => {
+  const { SETTINGS } = await import("../src/config.ts");
+  assert.equal(SETTINGS.R2_SECRET_ACCESS_KEY.secret, true);
+});
+
+test("POST /api/r2/test refuses when R2 isn't set up", async () => {
+  const store = newStore();
+  const app = buildServer(store, new Runner(store, publishers, tmp()), publishers);
+  const res = await app.inject({ method: "POST", url: "/api/r2/test", headers: host() });
+  assert.equal(res.statusCode, 400);
+  assert.equal(res.json().error, "Fill in the photo hosting settings first");
+});

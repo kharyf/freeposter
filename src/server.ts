@@ -45,6 +45,7 @@ import { hermesDetected, hermesPluginStatus, installHermesPlugin } from "./integ
 import { isReason } from "./review/store.ts";
 import { ReviewService } from "./review/service.ts";
 import type { TelegramReview } from "./review/telegram.ts";
+import { R2Host, r2Configured, testR2 } from "./hosting/r2.ts";
 import { acceptRedirect, addTikTokFile, checkRedirect, folderPath, makeFolder, redirectDone, tiktokFiles } from "./redirect-page.ts";
 import type { Runner } from "./runner.ts";
 import { PLATFORMS, type Platform } from "./types.ts";
@@ -478,6 +479,8 @@ export function buildServer(store: Store, runner: Runner, publishers: Record<Pla
       port: config.port,
       redirectUris: { ...Object.fromEntries(PLATFORMS.map((p) => [p, redirectUri(p)])), drive: driveRedirectUri() },
       configured: Object.fromEntries(PLATFORMS.map((p) => [p, isConfigured(p)])),
+      /** photo hosting: all five R2 values are in (R2_PUBLIC_URL counts only when it's an https custom domain) */
+      r2Configured: r2Configured(),
       tools: { ffmpeg, ffprobe, claude },
       values: Object.fromEntries(keys.filter((k) => !SETTINGS[k].secret).map((k) => [k, setting(k)])),
       secretsSet: Object.fromEntries(keys.filter((k) => SETTINGS[k].secret).map((k) => [k, Boolean(setting(k))])),
@@ -691,6 +694,13 @@ export function buildServer(store: Store, runner: Runner, publishers: Record<Pla
   });
 
   app.post("/api/redirect-page/check", async () => checkRedirect(store));
+
+  // The photo hosting step's Test button: a round trip through the bucket and its public address.
+  app.post("/api/r2/test", async (_req, reply) => {
+    if (!r2Configured()) return reply.code(400).send({ error: "Fill in the photo hosting settings first" });
+    const problem = await testR2(new R2Host());
+    return problem ? reply.code(400).send({ error: problem }) : { ok: true };
+  });
 
   app.post("/api/redirect-page/accept", async (_req, reply) => {
     if (!config.redirectPage) return reply.code(400).send({ error: "paste your Cloudflare address first" });

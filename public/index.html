@@ -1153,6 +1153,7 @@ const SETUP_STEPS = [
   { id: "redirect", title: "Redirect URI" },
   { id: "welcome", title: "Video tools" },
   ...Object.entries(SETUP_PLATFORMS).map(([id, p]) => ({ id, title: p.title, platform: true })),
+  { id: "r2", title: "Photo hosting (R2)" },
   { id: "limits", title: "Limits" },
   { id: "production", title: "Production tools" },
   { id: "connect", title: "Connect accounts" },
@@ -1410,6 +1411,7 @@ const stepDone = (s) =>
   : s.platform ? settings.configured[s.id]
   : s.id === "connect" ? status.accounts.length > 0
   : s.id === "drive" ? Boolean(driveView?.folderId)
+  : s.id === "r2" ? settings.r2Configured
   : false;
 
 function field(key, label, hint = "", type = "text") {
@@ -1484,6 +1486,26 @@ function stepHtml(step) {
         ${field("BASE_URL", "Public address", `Blank for http://localhost:${settings.port}. Example: https://my-tunnel.trycloudflare.com`)}
         ${field("APP_PASSWORD", "App password", "Required with a public address. Your browser asks for it once (any user name).")}
       </details>`;
+  }
+  if (step.id === "r2") {
+    return `<h1>Photo hosting (R2)</h1>
+      <p>TikTok, Instagram and Facebook download a photo post's images from a public web address instead of taking them from this computer. FreePoster puts them in your own Cloudflare R2 bucket just long enough to post, then deletes them. X doesn't need this. R2's free tier covers this easily.</p>
+      <ol>
+        <li>In the ${ext("https://dash.cloudflare.com/?to=/:account/r2/overview", "Cloudflare dashboard")}, open <strong>R2 Object Storage</strong> and create a bucket, for example <code>freeposter-photos</code>.</li>
+        <li>In the bucket's <strong>Settings</strong> → <strong>Custom Domains</strong>, connect a domain you have on Cloudflare, like <code>media.yourdomain.com</code>. The <code>r2.dev</code> address won't work: TikTok can't verify it.</li>
+        <li>In the bucket's <strong>Settings</strong> → <strong>Object lifecycle rules</strong>, add a rule that deletes objects after 2 days, in case FreePoster is closed in the middle of a post.</li>
+        <li>In <strong>R2</strong> → <strong>Manage API tokens</strong>, create a token with <strong>Object Read &amp; Write</strong> on that bucket, and copy its <strong>Access Key ID</strong> and <strong>Secret Access Key</strong>.</li>
+        <li>For TikTok only: in ${ext("https://developers.tiktok.com/apps", "TikTok for Developers")} → your app → <strong>URL properties</strong>, add and verify the custom domain.</li>
+        <li>Fill these in, save, then press <strong>Test</strong>:
+          <div class="grid2">
+            ${field("R2_ACCOUNT_ID", "Account ID", "On the R2 overview page")}
+            ${field("R2_BUCKET", "Bucket name")}
+            ${field("R2_ACCESS_KEY_ID", "Access Key ID")}
+            ${field("R2_SECRET_ACCESS_KEY", "Secret Access Key")}
+          </div>
+          ${field("R2_PUBLIC_URL", "Public address", "The custom domain, like https://media.yourdomain.com")}
+          <button type="button" data-r2-test>Test</button> <span id="r2TestResult" class="muted">${settings.r2Configured ? "Saved. Press Test to check it." : ""}</span></li>
+      </ol>`;
   }
   if (step.id === "welcome") {
     const missing = !settings.tools.ffmpeg || !settings.tools.ffprobe;
@@ -1592,8 +1614,9 @@ function renderSetup() {
   const step = setupSteps()[stepIndex];
   try { sessionStorage.setItem("setupStep", step.id); } catch {}
   const last = stepIndex === setupSteps().length - 1;
-  const skip = step.platform ? `I don't use ${SETUP_PLATFORMS[step.id].short}` : step.id === "drive" ? "I don't use Google Drive" : null;
-  const skippable = step.id === "drive" ? !driveView?.folderId : step.platform && !settings.configured[step.id];
+  const skip = step.platform ? `I don't use ${SETUP_PLATFORMS[step.id].short}` : step.id === "drive" ? "I don't use Google Drive"
+    : step.id === "r2" ? "I don't post photos to TikTok, Instagram or Facebook" : null;
+  const skippable = step.id === "drive" ? !driveView?.folderId : step.id === "r2" ? !settings.r2Configured : step.platform && !settings.configured[step.id];
   $("stepBody").innerHTML = `<select id="stepSelect" class="step-select" aria-label="Setup step"></select>
     ${stepHtml(step)}
     <div id="setupError"></div>
@@ -1703,6 +1726,7 @@ $("setup").addEventListener("click", async (e) => {
   const redirect = e.target.closest("[data-redirect]")?.dataset.redirect;
   if (redirect === "folder") return makeRedirectFolder();
   if (redirect === "show") return fetch("/api/redirect-page/show", { method: "PUT" });
+  if (e.target.closest("[data-r2-test]")) return testPhotoHosting();
   const tgButton = e.target.closest("[data-tg]");
   if (tgButton) return void telegramAction(tgButton);
   const produce = e.target.closest("[data-produce]");
@@ -1713,6 +1737,25 @@ $("setup").addEventListener("click", async (e) => {
     renderSetup();
   }
 });
+
+/** The photo hosting step's Test button: saves what's typed, then has FreePoster round-trip a file through the bucket. */
+async function testPhotoHosting() {
+  const out = $("r2TestResult");
+  out.className = "muted";
+  out.textContent = "Testing…";
+  try {
+    await saveStep();
+    const res = await fetch("/api/r2/test", { method: "POST" });
+    const body = await res.json();
+    if (!res.ok) throw new Error(body.error);
+    out.className = "check-ok";
+    out.textContent = "✓ The bucket and its public address work.";
+  } catch (err) {
+    out.className = "check-bad";
+    out.textContent = err.message;
+  }
+  renderStepList();
+}
 
 /** The Production tools step: what each tool reports, the HyperFrames and Remotion installs, the webhook test. */
 async function loadProductionHealth() {

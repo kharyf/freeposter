@@ -1,9 +1,12 @@
 // The user's Cloudflare R2 bucket, reached through its S3 API. Photo posts park their images here, briefly, so
 // TikTok, Instagram and Facebook can download them from the bucket's public custom domain.
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { config } from "../config.ts";
 export { normalizeR2Public } from "../config.ts";
+import { randomToken } from "../crypto.ts";
 import { request } from "../http.ts";
 import { signV4 } from "./sigv4.ts";
 
@@ -74,3 +77,46 @@ export class R2Host {
 }
 
 const unescapeXml = (s: string) => s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, "&");
+
+/** Where photo posts park their images; nothing else in the bucket is ever touched. */
+export const PHOTO_PREFIX = "freeposter/";
+const SWEEP_AGE_MS = 48 * 3_600_000;
+
+/** Deletes photo-post objects older than 48 hours (left behind by a crash or a lost cleanup). Returns how many. */
+export async function sweepR2(host: R2Host, now = Date.now()): Promise<number> {
+  const old = (await host.list(PHOTO_PREFIX)).filter((o) => now - o.lastModified > SWEEP_AGE_MS).map((o) => o.key);
+  if (old.length) await host.remove(old);
+  return old.length;
+}
+
+/** Puts a small file, reads it back from the public URL without credentials, and deletes it. Null when all of that works. */
+export async function testR2(host: R2Host): Promise<string | null> {
+  const key = `${PHOTO_PREFIX}test/${randomToken(12)}.txt`;
+  const text = `FreePoster photo hosting check ${randomToken(8)}`;
+  const dir = mkdtempSync(join(tmpdir(), "freeposter-r2-"));
+  const file = join(dir, "check.txt");
+  writeFileSync(file, text);
+  let url: string;
+  try {
+    url = await host.put(key, file, "text/plain");
+  } catch (err) {
+    return `FreePoster couldn't upload to the bucket. Check the account ID, bucket name and API token. (${(err as Error).message.slice(0, 300)})`;
+  } finally {
+    try { rmSync(dir, { recursive: true, force: true }); } catch {}
+  }
+  try {
+    let body = "";
+    let status = 0;
+    try {
+      const res = await fetch(url, { redirect: "follow" });
+      status = res.status;
+      body = await res.text();
+    } catch (err) {
+      return `R2_PUBLIC_URL doesn't serve the bucket: ${url} couldn't be opened (${(err as Error).message}).`;
+    }
+    if (status !== 200 || body !== text) return `R2_PUBLIC_URL doesn't serve the bucket: ${url} answered ${status}. Connect the custom domain to this bucket in Cloudflare.`;
+    return null;
+  } finally {
+    try { await host.remove([key]); } catch {}
+  }
+}
