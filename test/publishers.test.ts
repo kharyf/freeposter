@@ -730,3 +730,100 @@ test("Instagram photos: an ERROR container fails and removes the objects", async
     m.restore();
   }
 });
+
+function facebookPhotoRoutes(o: { feed?: unknown[]; feedStatus?: number } = {}) {
+  let n = 0;
+  return route([
+    [`POST ${G}/facebook-1/photos`, (_u, init) => {
+      const f = formOf(init.body);
+      return f.published === "false" ? json({ id: `ph${++n}` }) : json({ id: "ph-single", post_id: "facebook-1_777" });
+    }],
+    [`POST ${G}/facebook-1/feed`, () => o.feedStatus ? json({ error: { code: 100, message: "bad attached_media" } }, o.feedStatus) : json({ id: "facebook-1_999" })],
+    [/^GET https:\/\/graph\.facebook\.com\/v24\.0\/facebook-1\/feed\?/, () => json({ data: o.feed ?? [] })],
+  ]);
+}
+
+test("Facebook photos: 3 unpublished photos, then one feed post with them in order", async () => {
+  const m = mockFetch(facebookPhotoRoutes());
+  try {
+    const { c, puts, removed } = photoCtx("facebook", 3);
+    const r = await facebook.publishPhotos!(c);
+    assert.equal(r.url, "https://www.facebook.com/facebook-1_999");
+    const photos = m.calls.filter((k) => k.url === `${G}/facebook-1/photos`).map((k) => formOf(k.body));
+    assert.deepEqual(photos.map((f) => [f.url, f.published]), puts.map((k) => [`https://media.example.com/${k}`, "false"]));
+    const feed = formOf(m.calls.find((k) => k.url === `${G}/facebook-1/feed`)!.body);
+    assert.equal(feed.message, "Three good places");
+    assert.deepEqual(JSON.parse(feed.attached_media), [{ media_fbid: "ph1" }, { media_fbid: "ph2" }, { media_fbid: "ph3" }]);
+    assert.ok(feed.access_token);
+    assert.deepEqual(removed, puts);
+    assert.equal(facebook.photoProfile, "facebook");
+  } finally {
+    m.restore();
+  }
+});
+
+test("Facebook photos: a single image posts as a published photo", async () => {
+  const m = mockFetch(facebookPhotoRoutes());
+  try {
+    const { c } = photoCtx("facebook", 1);
+    const r = await facebook.publishPhotos!(c);
+    assert.equal(r.url, "https://www.facebook.com/facebook-1_777");
+    const photos = m.calls.filter((k) => k.url === `${G}/facebook-1/photos`).map((k) => formOf(k.body));
+    assert.equal(photos.length, 1);
+    assert.equal(photos[0].published, "true");
+    assert.equal(photos[0].message, "Three good places");
+    assert.equal(m.calls.some((k) => k.url.endsWith("/feed")), false);
+  } finally {
+    m.restore();
+  }
+});
+
+test("Facebook photos: resuming with 2 of 3 photo ids uploads only the third", async () => {
+  const m = mockFetch(facebookPhotoRoutes());
+  try {
+    const urls = [0, 1, 2].map((i) => `https://media.example.com/freeposter/abc/${i}.jpg`);
+    const { c } = photoCtx("facebook", 3, { photoBase: "freeposter/abc", photoKeys: ["a", "b", "c"], photoUrls: urls, photoIds: ["pA", "pB"] });
+    await facebook.publishPhotos!(c);
+    const photos = m.calls.filter((k) => k.url === `${G}/facebook-1/photos`).map((k) => formOf(k.body));
+    assert.deepEqual(photos.map((f) => f.url), [urls[2]]);
+    assert.deepEqual(JSON.parse(formOf(m.calls.find((k) => k.url.endsWith("/feed"))!.body).attached_media).map((x: any) => x.media_fbid), ["pA", "pB", "ph1"]);
+  } finally {
+    m.restore();
+  }
+});
+
+test("Facebook photos: resuming after a lost feed answer finds the post instead of posting again", async () => {
+  const m = mockFetch(facebookPhotoRoutes({ feed: [{ id: "facebook-1_555", message: "Three good places", created_time: new Date().toISOString().replace(/\.\d{3}Z$/, "+0000") }] }));
+  try {
+    const { c } = photoCtx("facebook", 2, { photoBase: "b", photoKeys: ["k0", "k1"], photoUrls: ["u0", "u1"], photoIds: ["p1", "p2"], feedRequested: true, feedRequestedAt: Date.now() - 1000 });
+    const r = await facebook.publishPhotos!(c);
+    assert.equal(r.url, "https://www.facebook.com/facebook-1_555");
+    assert.equal(m.calls.some((k) => k.method === "POST"), false);
+  } finally {
+    m.restore();
+  }
+});
+
+test("Facebook photos: an unconfirmed feed post waits, then fails without posting twice", async () => {
+  const m = mockFetch(facebookPhotoRoutes());
+  try {
+    const recent = photoCtx("facebook", 2, { photoIds: ["p1", "p2"], feedRequested: true, feedRequestedAt: Date.now() - 60_000 });
+    await assert.rejects(facebook.publishPhotos!(recent.c), StillProcessing);
+    const old = photoCtx("facebook", 2, { photoIds: ["p1", "p2"], feedRequested: true, feedRequestedAt: Date.now() - 11 * 60_000 });
+    await assert.rejects(facebook.publishPhotos!(old.c), (e: Error) => e instanceof FatalError && /check the Page/.test(e.message));
+    assert.equal(m.calls.some((k) => k.method === "POST"), false);
+  } finally {
+    m.restore();
+  }
+});
+
+test("Facebook photos: a refused feed post removes the objects", async () => {
+  const m = mockFetch(facebookPhotoRoutes({ feedStatus: 400 }));
+  try {
+    const { c, puts, removed } = photoCtx("facebook", 2);
+    await assert.rejects(facebook.publishPhotos!(c), FatalError);
+    assert.deepEqual(removed, puts);
+  } finally {
+    m.restore();
+  }
+});

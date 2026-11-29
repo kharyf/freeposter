@@ -1,7 +1,7 @@
 import { openAsBlob } from "node:fs";
 import { config } from "../config.ts";
-import { FatalError, requestJson } from "../http.ts";
-import { Gone, pollUntil, type Publisher } from "./base.ts";
+import { AuthError, FatalError, requestJson } from "../http.ts";
+import { Gone, hostPhotos, pollUntil, releasePhotos, unconfirmedPost, type PhotoPublishContext, type Publisher } from "./base.ts";
 import { graph, graphInsights, metaAuthorizeUrl, metaPages } from "./meta.ts";
 
 // Docs: https://developers.facebook.com/docs/video-api/guides/reels-publishing
@@ -122,6 +122,9 @@ export const facebook: Publisher = {
     return { url: link.startsWith("http") ? link : `https://www.facebook.com${link}` };
   },
 
+  photoProfile: "facebook",
+  publishPhotos,
+
   analyticsScopes: ["read_insights"],
 
   async metrics(ctx) {
@@ -143,3 +146,60 @@ export const facebook: Publisher = {
 };
 
 const sum = (v: unknown) => Object.values((v ?? {}) as Record<string, unknown>).reduce<number>((a, n) => a + (typeof n === "number" ? n : 0), 0);
+
+/**
+ * A Page photo post (docs: graph-api/reference/page/photos): one published photo, or 2–10 unpublished photos attached
+ * to one feed post. Each photo id is saved as Facebook answers; the step that makes the post visible is flagged
+ * before it's sent, and after a lost answer the post is looked up, never sent again.
+ */
+async function publishPhotos(ctx: PhotoPublishContext): Promise<{ url: string; note?: string }> {
+  const { account, post, progress } = ctx;
+  const token = account.accessToken;
+  const pageId = account.externalId;
+  try {
+    if (!progress.postId) {
+      if (progress.feedRequested) {
+        progress.postId = await findRecentPagePost(pageId, token, post.caption, progress.feedRequestedAt);
+        if (!progress.postId) unconfirmedPost("Facebook", "the Page", progress.feedRequestedAt);
+      } else {
+        const urls = await hostPhotos(ctx);
+        progress.photoIds ??= [];
+        if (urls.length > 1) {
+          for (let i = progress.photoIds.length; i < urls.length; i++) {
+            const p = await requestJson(`${graph()}/${pageId}/photos`, { form: { url: urls[i], published: "false", access_token: token } });
+            progress.photoIds.push(p.id);
+            ctx.save(progress);
+          }
+        }
+        progress.feedRequested = true;
+        progress.feedRequestedAt = Date.now();
+        ctx.save(progress);
+        if (urls.length === 1) {
+          const p = await requestJson(`${graph()}/${pageId}/photos`, { form: { url: urls[0], message: post.caption, published: "true", access_token: token } });
+          progress.postId = p.post_id ?? p.id;
+        } else {
+          const f = await requestJson(`${graph()}/${pageId}/feed`, {
+            form: { message: post.caption, attached_media: JSON.stringify(progress.photoIds.map((id: string) => ({ media_fbid: id }))), access_token: token },
+          });
+          progress.postId = f.id;
+        }
+      }
+      ctx.save(progress);
+    }
+  } catch (err) {
+    // A refused post is over; a retryable failure or a token refresh keeps the images for the next try.
+    if (err instanceof FatalError && !(err instanceof AuthError)) await releasePhotos(ctx);
+    throw err;
+  }
+  await releasePhotos(ctx);
+  return { url: `https://www.facebook.com/${progress.postId}` };
+}
+
+/** The Page's newest post with this message, made after `since` (less two minutes for clock skew). */
+async function findRecentPagePost(pageId: string, token: string, message: string, since = 0): Promise<string | undefined> {
+  const q = new URLSearchParams({ fields: "id,message,created_time", limit: "10", access_token: token });
+  const r = await requestJson(`${graph()}/${pageId}/feed?${q}`);
+  // Graph writes "+0000"; Date.parse wants "+00:00".
+  const at = (t: string) => Date.parse(String(t).replace(/([+-]\d\d)(\d\d)$/, "$1:$2"));
+  return (r.data ?? []).find((p: any) => (p.message ?? "") === message && at(p.created_time) >= since - 120_000)?.id;
+}

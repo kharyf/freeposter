@@ -1,5 +1,6 @@
 import { open } from "node:fs/promises";
 import type { MetricReading } from "../analytics/types.ts";
+import { FatalError } from "../http.ts";
 import { randomToken } from "../crypto.ts";
 import { PHOTO_PREFIX, type R2Host } from "../hosting/r2.ts";
 import type { PhotoProfile } from "../photos.ts";
@@ -12,6 +13,18 @@ export class StillProcessing extends Error {
     super(message);
     this.delayMs = delayMs;
   }
+}
+
+/** How long a post whose "create" answer was lost may stay unfound before FreePoster stops looking (see unconfirmedPost). */
+export const UNCONFIRMED_GRACE_MS = 10 * 60_000;
+
+/**
+ * For a create call that was sent but whose answer was lost, and whose post can't be found: keep looking for a while
+ * (the platform may not list it yet), then fail without sending it again, so it can never be posted twice.
+ */
+export function unconfirmedPost(platform: string, where: string, requestedAt: number): never {
+  if (Date.now() - requestedAt < UNCONFIRMED_GRACE_MS) throw new StillProcessing(`waiting for ${platform} to list the post`, 60_000);
+  throw new FatalError(`${platform} didn't confirm the post after FreePoster sent it; check ${where} before posting again`);
 }
 
 /** Thrown by metrics() when the account must sign in again to grant the analytics permission. */
