@@ -665,7 +665,9 @@ export class Store {
       this.db.prepare("UPDATE drive_files SET state = 'cancelled', post_id = NULL, note = 'its post was cancelled', updated_at = ? WHERE post_id = ?").run(Date.now(), postId);
     }
     const deleted = left.n === 0 ? post : undefined;
-    return { cancelled: Number(changes), deleted, orphanedSource: deleted && !this.sourceInUse(deleted.sourcePath) ? deleted.sourcePath : null };
+    // A photo post's source is a resource image the user keeps in the Resources tab, never a copy it owns.
+    const owned = deleted && !deleted.photos ? deleted.sourcePath : null;
+    return { cancelled: Number(changes), deleted, orphanedSource: owned && !this.sourceInUse(owned) ? owned : null };
   }
 
   /** Whether cancelPost would cancel every job of this post (so the post itself goes): none has tried or started. */

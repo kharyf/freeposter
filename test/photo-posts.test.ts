@@ -211,3 +211,16 @@ test("GET /api/posts shows a photo post's kind and image count", async () => {
     assert.equal(p.photoCount, 3);
   });
 });
+
+test("cancelling a scheduled photo post keeps the resource images", async () => {
+  const { existsSync } = await import("node:fs");
+  const t = await routeSetup();
+  await withR2(R2, async () => {
+    const res = await t.post({ resourceIds: t.ids.slice(0, 2), accounts: [t.acct("x")] });
+    const post = t.store.post(res.json().postId)!;
+    const del = await t.app.inject({ method: "DELETE", url: `/api/posts/${post.id}` });
+    assert.equal(del.statusCode, 200, del.body);
+    assert.equal(t.store.post(post.id), undefined, "the post is gone");
+    for (const item of post.photos!.items) assert.ok(existsSync(item.path), `resource file ${item.path} must stay`);
+  });
+});
