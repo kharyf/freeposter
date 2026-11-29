@@ -508,7 +508,7 @@ test("YouTube sets the thumbnail and ignores a refusal", async () => {
 
 import { mock } from "node:test";
 import type { PhotoPublishContext } from "../src/platforms/base.ts";
-import { FatalError } from "../src/http.ts";
+import { FatalError, RetryableError } from "../src/http.ts";
 import { StillProcessing } from "../src/platforms/base.ts";
 
 const photoSet = (n: number, coverIndex = 0) => ({ items: Array.from({ length: n }, (_, i) => ({ resourceId: i + 1, path: `p${i}.png`, sha256: `s${i}` })), coverIndex });
@@ -823,6 +823,71 @@ test("Facebook photos: a refused feed post removes the objects", async () => {
     const { c, puts, removed } = photoCtx("facebook", 2);
     await assert.rejects(facebook.publishPhotos!(c), FatalError);
     assert.deepEqual(removed, puts);
+  } finally {
+    m.restore();
+  }
+});
+
+function xPhotoRoutes(o: { tweets?: (init: RequestInit) => Response; recent?: unknown[] } = {}) {
+  let n = 0;
+  return route([
+    ["POST https://api.x.com/2/media/upload/initialize", () => json({ data: { id: `md${++n}` } })],
+    [/^POST https:\/\/api\.x\.com\/2\/media\/upload\/md\d+\/append/, () => new Response(null, { status: 204 })],
+    [/^POST https:\/\/api\.x\.com\/2\/media\/upload\/md\d+\/finalize/, () => json({ data: {} })],
+    ["POST https://api.x.com/2/tweets", (_u, init) => o.tweets ? o.tweets(init) : json({ data: { id: "tw1" } })],
+    [/^GET https:\/\/api\.x\.com\/2\/users\/x-1\/tweets/, () => json({ data: o.recent ?? [] })],
+  ]);
+}
+
+test("X photos: uploads 4 images and posts one post with their ids in order, without R2", async () => {
+  const m = mockFetch(xPhotoRoutes());
+  try {
+    const { c, puts } = photoCtx("x", 4);
+    const r = await x.publishPhotos!(c);
+    assert.equal(r.url, "https://x.com/xuser/status/tw1");
+    const inits = m.calls.filter((k) => k.url.endsWith("/initialize")).map((k) => JSON.parse(k.body as string));
+    assert.equal(inits.length, 4);
+    assert.deepEqual(inits[0], { media_type: "image/jpeg", total_bytes: 4, media_category: "tweet_image" });
+    const tweet = JSON.parse(m.calls.find((k) => k.url.endsWith("/tweets"))!.body as string);
+    assert.deepEqual(tweet, { text: "Three good places", media: { media_ids: ["md1", "md2", "md3", "md4"] } });
+    assert.equal(puts.length, 0, "X takes the bytes; nothing goes to R2");
+    assert.equal(x.photoProfile, "x");
+  } finally {
+    m.restore();
+  }
+});
+
+test("X photos: resuming with 2 of 3 media ids uploads only the third", async () => {
+  const m = mockFetch(xPhotoRoutes());
+  try {
+    const { c } = photoCtx("x", 3, { mediaIds: ["mA", "mB"] });
+    await x.publishPhotos!(c);
+    assert.equal(m.calls.filter((k) => k.url.endsWith("/initialize")).length, 1);
+    assert.deepEqual(JSON.parse(m.calls.find((k) => k.url.endsWith("/tweets"))!.body as string).media.media_ids, ["mA", "mB", "md1"]);
+  } finally {
+    m.restore();
+  }
+});
+
+test("X photos: resuming after a lost post answer finds the post instead of posting again", async () => {
+  const m = mockFetch(xPhotoRoutes({ recent: [{ id: "tw9", text: "Three good places https://t.co/abc" }] }));
+  try {
+    const { c } = photoCtx("x", 2, { mediaIds: ["m1", "m2"], tweetRequested: true, tweetRequestedAt: Date.now() - 1000 });
+    const r = await x.publishPhotos!(c);
+    assert.equal(r.url, "https://x.com/xuser/status/tw9");
+    assert.equal(m.calls.some((k) => k.method === "POST"), false);
+  } finally {
+    m.restore();
+  }
+});
+
+test("X photos: an expired media id starts the uploads over", async () => {
+  const m = mockFetch(xPhotoRoutes({ tweets: () => json({ title: "Invalid Request", detail: "One or more parameters to your request was invalid.", errors: [{ message: "Your media IDs are invalid." }] }, 400) }));
+  try {
+    const { c } = photoCtx("x", 2, { mediaIds: ["old1", "old2"] });
+    await assert.rejects(x.publishPhotos!(c), RetryableError);
+    assert.equal(c.progress.mediaIds, undefined);
+    assert.equal(c.progress.tweetRequested, undefined);
   } finally {
     m.restore();
   }

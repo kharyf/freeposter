@@ -1,8 +1,9 @@
 import { config, redirectUri } from "../config.ts";
 import { pkceChallenge } from "../crypto.ts";
-import { FatalError, httpFailure, requestJson } from "../http.ts";
+import { FatalError, httpFailure, requestJson, RetryableError } from "../http.ts";
+import { readFileSync } from "node:fs";
 import type { Account, TokenSet } from "../types.ts";
-import { Gone, NeedsPermission, PlanLimited, expiresIn, pollUntil, readChunk, type Publisher } from "./base.ts";
+import { Gone, NeedsPermission, PlanLimited, expiresIn, pollUntil, readChunk, unconfirmedPost, type PhotoPublishContext, type Publisher } from "./base.ts";
 
 // Docs: https://docs.x.com/x-api/media/quickstart/media-upload-chunked
 const API = "https://api.x.com/2";
@@ -137,6 +138,9 @@ export const x: Publisher = {
     return { url: `https://x.com/${account.meta.username}/status/${progress.tweetId}` };
   },
 
+  photoProfile: "x",
+  publishPhotos,
+
   analyticsScopes: ["tweet.read"],
 
   async metrics(ctx) {
@@ -200,4 +204,69 @@ async function findRecentTweet(account: Account, text: string): Promise<string |
   });
   // X appends the media link to the stored text, so compare the prefix.
   return (r.data ?? []).find((t: any) => t.text.startsWith(text.trim()))?.id;
+}
+
+/** One image through X's media upload (initialize, one append, finalize); images need no processing wait. Its media id. */
+async function uploadImage(auth: Record<string, string>, path: string, size: number): Promise<string> {
+  const init = await requestJson(`${API}/media/upload/initialize`, {
+    headers: auth,
+    json: { media_type: "image/jpeg", total_bytes: size, media_category: "tweet_image" },
+  });
+  const id = init.data.id;
+  const form = new FormData();
+  form.append("segment_index", "0");
+  form.append("media", new Blob([readFileSync(path)], { type: "image/jpeg" }), "photo.jpg");
+  await requestJson(`${API}/media/upload/${id}/append`, { headers: auth, body: form });
+  await requestJson(`${API}/media/upload/${id}/finalize`, { headers: auth, method: "POST" });
+  return id;
+}
+
+/**
+ * A post with up to 4 images (X shows them as a grid). X takes the bytes, so R2 isn't used. Each media id is saved
+ * as it's made; the post is flagged before it's sent, and after a lost answer it's looked up, never sent again.
+ */
+async function publishPhotos(ctx: PhotoPublishContext): Promise<{ url: string; note?: string }> {
+  const { account, post, progress } = ctx;
+  const auth = { authorization: `Bearer ${account.accessToken}` };
+  const done = () => ({ url: `https://x.com/${account.meta.username}/status/${progress.tweetId}` });
+  if (progress.tweetId) return done();
+
+  if (progress.tweetRequested) {
+    progress.tweetId = await findRecentTweet(account, post.caption);
+    if (!progress.tweetId) unconfirmedPost("X", "your X profile", progress.tweetRequestedAt);
+    ctx.save(progress);
+    return done();
+  }
+
+  progress.mediaIds ??= [];
+  for (let i = progress.mediaIds.length; i < ctx.photos.length; i++) {
+    progress.mediaIds.push(await uploadImage(auth, ctx.photos[i].path, ctx.photos[i].size));
+    ctx.save(progress);
+  }
+  progress.tweetRequested = true;
+  progress.tweetRequestedAt = Date.now();
+  ctx.save(progress);
+  try {
+    const t = await requestJson(`${API}/tweets`, { headers: auth, json: { text: post.caption, media: { media_ids: progress.mediaIds } } });
+    progress.tweetId = t.data.id;
+  } catch (err) {
+    const failure = httpFailure(err);
+    // X answered, so nothing was posted. Media ids expire after about a day: upload the images again.
+    if (failure && failure.status === 400 && /media/i.test(JSON.stringify(failure.body ?? ""))) {
+      delete progress.mediaIds;
+      delete progress.tweetRequested;
+      delete progress.tweetRequestedAt;
+      ctx.save(progress);
+      throw new RetryableError(`X refused the uploaded images (they may have expired); uploading them again: ${(err as Error).message}`);
+    }
+    if (failure && failure.status < 500) {
+      // Any other refusal also means no post was made (a 5xx might have made one, so it stays flagged).
+      delete progress.tweetRequested;
+      delete progress.tweetRequestedAt;
+      ctx.save(progress);
+    }
+    throw err;
+  }
+  ctx.save(progress);
+  return done();
 }
