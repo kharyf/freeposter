@@ -136,3 +136,78 @@ test("the same photos to the same account is a duplicate", async () => {
   await assert.rejects(checkDraft(f.store, publishers, d), DuplicateError);
   await checkDraft(f.store, publishers, d, true);
 });
+
+// ---- POST /api/photo-posts ----
+
+import { readFileSync } from "node:fs";
+import { Runner } from "../src/runner.ts";
+import { buildServer } from "../src/server.ts";
+import { multipart } from "./helpers.ts";
+
+async function routeSetup() {
+  const store = newStore();
+  const app = buildServer(store, new Runner(store, publishers, tmp()), publishers);
+  const ids: number[] = [];
+  const data = readFileSync(pngPath);
+  for (let i = 0; i < 7; i++) {
+    const up = await app.inject({ method: "POST", url: "/api/resources", ...multipart({ setId: "1" }, { name: `p${i}.png`, data: Buffer.concat([data]) }) });
+    assert.equal(up.statusCode, 200, up.body);
+    ids.push(up.json().id);
+  }
+  const acct = (p: Platform) => store.upsertAccount(account(p)).id;
+  // Scheduled an hour out, so the runner doesn't start the jobs during the test.
+  const body = (o: Record<string, unknown>) => ({ setId: 1, coverIndex: 0, caption: "Three good places", title: "", tiktok, scheduledAt: Date.now() + 3_600_000, ...o });
+  const post = (o: Record<string, unknown>) => app.inject({ method: "POST", url: "/api/photo-posts", payload: body(o) });
+  return { store, app, ids, acct, post };
+}
+
+test("POST /api/photo-posts queues one job per account", async () => {
+  const t = await routeSetup();
+  await withR2(R2, async () => {
+    const res = await t.post({ resourceIds: t.ids.slice(0, 2), accounts: [t.acct("tiktok"), t.acct("instagram"), t.acct("x")] });
+    assert.equal(res.statusCode, 200, res.body);
+    const post = t.store.post(res.json().postId)!;
+    assert.equal(post.photos!.items.length, 2);
+    assert.equal(post.origin, "window");
+    assert.equal(post.captionTopic, null);
+    assert.equal(t.store.jobsForPost(post.id).length, 3);
+  });
+});
+
+test("POST /api/photo-posts refuses 7 images with an X account and queues nothing", async () => {
+  const t = await routeSetup();
+  await withR2(R2, async () => {
+    const res = await t.post({ resourceIds: t.ids, accounts: [t.acct("tiktok"), t.acct("x")] });
+    assert.equal(res.statusCode, 400);
+    assert.match(res.json().error, /X \(@xuser\): takes at most 4 images; this post has 7/);
+    assert.equal(t.store.recentPosts().length, 0);
+  });
+});
+
+test("POST /api/photo-posts answers 409 for a duplicate", async () => {
+  const t = await routeSetup();
+  await withR2(R2, async () => {
+    const x = t.acct("x");
+    assert.equal((await t.post({ resourceIds: t.ids.slice(0, 2), accounts: [x] })).statusCode, 200);
+    const again = await t.post({ resourceIds: t.ids.slice(0, 2), accounts: [x] });
+    assert.equal(again.statusCode, 409);
+    assert.equal(again.json().duplicate, true);
+    assert.equal((await t.post({ resourceIds: t.ids.slice(0, 2), accounts: [x], allowDuplicate: true })).statusCode, 200);
+  });
+});
+
+test("POST /api/photo-posts refuses a bad request body", async () => {
+  const t = await routeSetup();
+  assert.equal((await t.post({ resourceIds: "1,2", accounts: [t.acct("x")] })).statusCode, 400);
+  assert.equal((await t.post({ resourceIds: [t.ids[0]], accounts: [t.acct("x")], setId: "nope" })).json().error, "no such account set");
+});
+
+test("GET /api/posts shows a photo post's kind and image count", async () => {
+  const t = await routeSetup();
+  await withR2(R2, async () => {
+    await t.post({ resourceIds: t.ids.slice(0, 3), accounts: [t.acct("x")] });
+    const [p] = (await t.app.inject("/api/posts")).json();
+    assert.equal(p.kind, "photos");
+    assert.equal(p.photoCount, 3);
+  });
+});

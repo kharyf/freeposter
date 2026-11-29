@@ -46,9 +46,10 @@ import { isReason } from "./review/store.ts";
 import { ReviewService } from "./review/service.ts";
 import type { TelegramReview } from "./review/telegram.ts";
 import { R2Host, r2Configured, testR2 } from "./hosting/r2.ts";
+import { photoSetFrom, photoSetSha } from "./photos.ts";
 import { acceptRedirect, addTikTokFile, checkRedirect, folderPath, makeFolder, redirectDone, tiktokFiles } from "./redirect-page.ts";
 import type { Runner } from "./runner.ts";
-import { PLATFORMS, type Platform } from "./types.ts";
+import { PLATFORMS, type Platform, type TikTokOptions } from "./types.ts";
 
 const isPlatform = (p: string): p is Platform => (PLATFORMS as readonly string[]).includes(p);
 
@@ -774,6 +775,40 @@ export function buildServer(store: Store, runner: Runner, publishers: Record<Pla
   });
 
   app.get("/api/posts", async () => store.recentPosts().map((p) => postView(store, p)));
+
+  // A photo post from the window: image resources of one account set, in order, to TikTok, Instagram, Facebook and X.
+  app.post<{ Body: Record<string, unknown> }>("/api/photo-posts", async (req, reply) => {
+    const b = req.body ?? {};
+    try {
+      const ids = b.resourceIds;
+      if (!Array.isArray(ids) || !ids.every((n) => Number.isInteger(n))) throw new Error("resourceIds must be a list of resource ids");
+      const accountIds = b.accounts;
+      if (!Array.isArray(accountIds) || !accountIds.every((n) => Number.isInteger(n))) throw new Error("accounts must be a list of account ids");
+      for (const k of ["caption", "title"] as const) if (b[k] !== undefined && typeof b[k] !== "string") throw new Error(`${k} must be a string`);
+      const setId = setIdFrom(store, b.setId);
+      if (typeof setId === "string") throw new Error(setId);
+      const photos = photoSetFrom(resources, setId, ids as number[], b.coverIndex === undefined ? 0 : Number(b.coverIndex));
+      if (typeof photos === "string") throw new Error(photos);
+      const draft: Draft = {
+        caption: (b.caption as string | undefined) ?? "",
+        title: (b.title as string | undefined) ?? "",
+        sourcePath: photos.items[0].path,
+        sha256: photoSetSha(photos),
+        accountIds: accountIds as number[],
+        tiktok: b.tiktok && typeof b.tiktok === "object" ? (b.tiktok as TikTokOptions) : null,
+        scheduledAt: parseSchedule(b.scheduledAt),
+        captionTopic: null,
+        photos,
+      };
+      await checkDraft(store, publishers, draft, b.allowDuplicate === true);
+      const postId = store.createPost({ ...draft, origin: "window" }, draft.accountIds);
+      runner.tick();
+      return { postId };
+    } catch (err) {
+      if (err instanceof DuplicateError) return reply.code(409).send({ error: err.message, duplicate: true });
+      return reply.code(400).send({ error: (err as Error).message });
+    }
+  });
 
   // The Calendar tab: what goes out between two times (ms), at most about six weeks at once, campaigns' plans included.
   // With only=campaign, just the campaigns' videos that aren't a post yet (Upcoming lists them under its posts).
