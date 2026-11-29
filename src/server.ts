@@ -194,6 +194,8 @@ export function buildServer(store: Store, runner: Runner, publishers: Record<Pla
     return {
       desktop: Boolean(options.onQuit),
       pendingJobs: store.pendingJobCount(),
+      /** photo posts to TikTok, Instagram and Facebook need it (the New Post photo mode says so) */
+      r2Configured: r2Configured(),
       needsRedirectPage: needsRedirectPage(),
       setupComplete: existsSync(setupMarker()),
       platforms: PLATFORMS.map((p) => ({ platform: p, label: publishers[p].label, configured: isConfigured(p) })),
