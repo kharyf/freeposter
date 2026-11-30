@@ -4,6 +4,9 @@
   "private": true,
   "type": "module",
   "description": "Publish one short vertical video to TikTok, Instagram, Facebook, X and YouTube through their official APIs.",
+  "author": "Loxi's Apps <development@loxisapps.com>",
+  "license": "Apache-2.0",
+  "homepage": "https://github.com/kharyf/freeposter",
   "engines": {
     "node": ">=24"
   },

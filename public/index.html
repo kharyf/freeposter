@@ -1118,7 +1118,7 @@ const SETUP_PLATFORMS = {
       `In ${ext("https://developers.tiktok.com/apps", "TikTok for Developers")}, create an app.`,
       `Add the <strong>Login Kit</strong> and <strong>Content Posting API</strong> products, and turn on <strong>Direct Post</strong>.`,
       `Add the scopes <code>user.info.basic</code> and <code>video.publish</code>.`,
-      () => `In the app's basic information, enter your <strong>Terms of Service URL</strong> <code>${esc(pageUrl("terms"))}</code> and <strong>Privacy Policy URL</strong> <code>${esc(pageUrl("privacy"))}</code>. If TikTok asks you to verify them, download its file and add it here: ${tiktokFileHtml()}`,
+      () => `In the app's basic information, enter your <strong>Website URL</strong> <code>${esc(pageUrl(""))}</code>, <strong>Terms of Service URL</strong> <code>${esc(pageUrl("terms"))}</code> and <strong>Privacy Policy URL</strong> <code>${esc(pageUrl("privacy"))}</code>. For the <strong>App icon</strong>, upload FreePoster's icon, <code>${esc(pageUrl("icon.png"))}</code> (save it from that address): TikTok rejects an icon that doesn't match your site's. If TikTok asks you to verify the URLs, download its file and add it here: ${tiktokFileHtml()}`,
       `In Login Kit, register this <strong>Redirect URI</strong>:`,
       `Copy the app's <strong>Client key</strong> and <strong>Client secret</strong> into the boxes below.`,
     ],
@@ -1464,10 +1464,11 @@ function stepHtml(step) {
       <p>This walks you through everything FreePoster needs to post for you: your redirect URI, a developer app on each platform you use, the keys from those apps, and connecting your accounts. Skip any platform you don't use. You can come back here any time with the <strong>Setup</strong> tab.</p>
       <p class="muted">Everything you enter stays on this computer, in <code>${esc(settings.envFile)}</code>.</p>
       <h2 style="margin-top:20px">Your redirect URI ${done ? `<span class="check-ok">✓ checked</span>` : ""}</h2>
-      <p>When you connect an account, the platform sends your browser back to an https address you register with it: your redirect URI. This step makes yours, for free, on Cloudflare. It's a small page that hands the platform's response straight back to FreePoster on this computer, and stores nothing. The same site holds the Terms of Service and Privacy Policy that TikTok asks for.</p>
+      <p>When you connect an account, the platform sends your browser back to an https address you register with it: your redirect URI. This step makes yours, for free, on Cloudflare: a small website about FreePoster that hands the platform's response straight back to FreePoster on this computer, and stores nothing. The same site is the website, Terms of Service, Privacy Policy and app icon that TikTok reviews.</p>
       <ol>
         <li>Enter the name and email to show on your Terms of Service and Privacy Policy:
-          <div class="grid2">${field("SITE_OWNER_NAME", "Your name or business name")}${field("SITE_CONTACT_EMAIL", "Contact email")}</div></li>
+          <div class="grid2">${field("SITE_OWNER_NAME", "Your name or business name")}${field("SITE_CONTACT_EMAIL", "Contact email")}</div>
+          ${field("SITE_GOVERNING_LAW", "Governing law (optional)", 'Whose laws your Terms of Service follow, like "the State of California, USA". Left blank, the Terms don\'t name any.')}</li>
         <li><button type="button" data-redirect="folder">Make the folder</button> FreePoster writes the pages to a folder on this computer.
           <div id="redirectFolder"></div></li>
         <li>${ext("https://dash.cloudflare.com/sign-up", "Create a free Cloudflare account")}, or ${ext("https://dash.cloudflare.com/login", "log in")} to yours.</li>
@@ -1932,7 +1933,7 @@ async function produceAction(button) {
 
 /** Saves the owner's details, then writes the folder to upload to Cloudflare. */
 async function makeRedirectFolder() {
-  const values = { SITE_OWNER_NAME: $("f_SITE_OWNER_NAME").value, SITE_CONTACT_EMAIL: $("f_SITE_CONTACT_EMAIL").value };
+  const values = { SITE_OWNER_NAME: $("f_SITE_OWNER_NAME").value, SITE_CONTACT_EMAIL: $("f_SITE_CONTACT_EMAIL").value, SITE_GOVERNING_LAW: $("f_SITE_GOVERNING_LAW").value };
   const out = $("redirectFolder");
   const fail = (message) => (out.innerHTML = `<div class="banner err" style="margin:8px 0 0">${esc(message)}</div>`);
   if (!values.SITE_OWNER_NAME.trim() || !values.SITE_CONTACT_EMAIL.trim()) return fail("Enter your name or business name and a contact email first.");

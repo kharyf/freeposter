@@ -1,4 +1,4 @@
-// Each user's own redirect page: the folder they upload to Cloudflare Pages (forwarding page, Terms of Service,
+// Each user's own redirect page: the folder they upload to Cloudflare Pages (homepage that forwards sign-ins, Terms of Service,
 // Privacy Policy, TikTok's verification files), made from the templates in redirect-page/, and the check that
 // the address they paste really serves it.
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -11,30 +11,43 @@ export const folderPath = () => join(dataDir, "redirect-page");
 /** TikTok verification files the user added, kept apart so every regeneration still includes them. */
 const tiktokDir = () => join(dataDir, "tiktok-verification");
 
-const TEMPLATES = ["index.html", "forward.js", "terms.html", "privacy.html", "_headers"];
-const MARKER = '<meta name="freeposter-redirect" content="1">';
+/** Text files with {{PLACEHOLDERS}}, and files copied as they are (the icons, from scripts/site-icons.ts). */
+const TEMPLATES = ["index.html", "forward.js", "terms.html", "privacy.html", "site.css", "_headers"];
+const ASSETS = ["favicon.ico", "icon.svg", "icon.png", "apple-touch-icon.png"];
+const MAKER = "Loxi's Apps";
+const MARKER ='<meta name="freeposter-redirect" content="1">';
 const DONE_PREF = "redirect.done";
 
 const escHtml = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
 export const tiktokFiles = () => (existsSync(tiktokDir()) ? readdirSync(tiktokDir()).filter((f) => /^tiktok\w*\.txt$/.test(f)).sort() : []);
 
+/** Keeps each <!--if:KEY-->…<!--end:KEY--> block only when KEY has a value, then fills in every {{KEY}}. */
+export function fill(text: string, values: Record<string, string>) {
+  return text
+    .replace(/[ \t]*<!--if:(\w+)-->\r?\n?([\s\S]*?)[ \t]*<!--end:\1-->\r?\n?/g, (_m, key: string, body: string) => (values[key] ? body : ""))
+    .replace(/\{\{(\w+)\}\}/g, (m, key: string) => (key in values ? escHtml(values[key]) : m));
+}
+
 /** Writes the folder with the owner's details filled in; returns where it went. */
 export function makeFolder(now = new Date()): string {
   if (!config.siteOwner || !config.siteEmail) throw new Error("enter your name or business name and a contact email first");
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(config.siteEmail)) throw new Error("the contact email doesn't look like an email address");
+  // FreePoster is made by Loxi's Apps; anyone else running a site from these templates is named beside it.
+  const maker = /^loxi['’]?s apps$/i.test(config.siteOwner.trim());
   const values: Record<string, string> = {
     OWNER: config.siteOwner,
     EMAIL: config.siteEmail,
     DATE: now.toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" }),
+    JURISDICTION: config.siteGoverningLaw,
+    PARTIES: maker ? config.siteOwner : `${config.siteOwner}, ${MAKER}`,
+    RUN_BY: maker ? "" : ` · Site run by ${config.siteOwner}`,
   };
   const out = folderPath();
   rmSync(out, { recursive: true, force: true });
   mkdirSync(out, { recursive: true });
-  for (const name of TEMPLATES) {
-    const text = readFileSync(join(codeDir, "redirect-page", name), "utf8");
-    writeFileSync(join(out, name), text.replace(/\{\{(\w+)\}\}/g, (m, key: string) => (key in values ? escHtml(values[key]) : m)));
-  }
+  for (const name of TEMPLATES) writeFileSync(join(out, name), fill(readFileSync(join(codeDir, "redirect-page", name), "utf8"), values));
+  for (const name of ASSETS) copyFileSync(join(codeDir, "redirect-page", name), join(out, name));
   for (const f of tiktokFiles()) copyFileSync(join(tiktokDir(), f), join(out, f));
   return out;
 }

@@ -49,6 +49,7 @@ export const SETTINGS = {
   REDIRECT_PAGE_URL: { secret: false },
   SITE_OWNER_NAME: { secret: false },
   SITE_CONTACT_EMAIL: { secret: false },
+  SITE_GOVERNING_LAW: { secret: false },
   APP_PASSWORD: { secret: true },
   FFMPEG_PATH: { secret: false },
   FFPROBE_PATH: { secret: false },
@@ -114,6 +115,8 @@ function build() {
     redirectOff: setting("REDIRECT_PAGE_URL").toLowerCase() === "off",
     siteOwner: setting("SITE_OWNER_NAME"),
     siteEmail: setting("SITE_CONTACT_EMAIL"),
+    // Named in the Terms' governing-law clause, like "the State of California, USA"; blank leaves the clause out.
+    siteGoverningLaw: setting("SITE_GOVERNING_LAW"),
     ffmpeg: setting("FFMPEG_PATH", "ffmpeg"),
     ffprobe: setting("FFPROBE_PATH", "ffprobe"),
     whisperModel: setting("WHISPER_MODEL_PATH", join(dataDir, "models", "ggml-base.bin")),

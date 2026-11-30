@@ -45,7 +45,7 @@ await build({
 writeFileSync(join(out, "cli", "freeposter.cmd"), '@node "%~dp0freeposter-cli.mjs" %*\r\n');
 // The templates each user's redirect page is made from (setup's first step); not the maintainer's TikTok files.
 mkdirSync(join(out, "redirect-page"));
-for (const name of ["index.html", "forward.js", "terms.html", "privacy.html", "_headers"]) {
+for (const name of ["index.html", "forward.js", "terms.html", "privacy.html", "site.css", "_headers", "favicon.ico", "icon.svg", "icon.png", "apple-touch-icon.png"]) {
   copyFileSync(join(root, "redirect-page", name), join(out, "redirect-page", name));
 }
 // Only the Windows x64 binaries: the package carries every platform's (~300 MB).
@@ -64,7 +64,8 @@ writeFileSync(join(out, "package.json"), JSON.stringify({
   productName: "FreePoster",
   version: pkg.version,
   description: pkg.description,
-  author: "FreePoster contributors",
+  author: "Loxi's Apps",
+  license: "Apache-2.0",
   main: "main.cjs",
   // The installer ships only declared dependencies; everything else is bundled into main.cjs.
   dependencies: { "onnxruntime-node": ortPkg.version, "onnxruntime-common": ortPkg.dependencies["onnxruntime-common"] },
@@ -81,7 +82,7 @@ if (process.argv.includes("--package")) {
     config: {
       appId: APP_ID,
       productName: "FreePoster",
-      copyright: `Copyright © ${new Date().getFullYear()} FreePoster contributors`,
+      copyright: `Copyright © ${new Date().getFullYear()} Loxi's Apps`,
       electronVersion: JSON.parse(readFileSync(join(root, "node_modules", "electron", "package.json"), "utf8")).version,
       directories: { output: join(root, "dist") },
       // build/app is already complete (bundle, public/, the onnxruntime files): ship it as is.

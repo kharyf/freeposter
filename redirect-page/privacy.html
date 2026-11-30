@@ -4,64 +4,187 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
-<title>Privacy Policy · {{OWNER}}</title>
-<style>
-  :root { --bg: #f6f5f2; --ink: #1c1b19; --muted: #6b6862; --accent: #1f5eff; }
-  @media (prefers-color-scheme: dark) { :root { --bg: #161615; --ink: #ecebe7; --muted: #a09d96; --accent: #6d95ff; } }
-  body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif; }
-  main { max-width: 720px; margin: 0 auto; padding: 48px 20px 64px; }
-  h1 { font-size: 28px; margin: 0 0 4px; }
-  h2 { font-size: 19px; margin: 32px 0 8px; }
-  .muted { color: var(--muted); }
-  a { color: var(--accent); }
-  li { margin: 4px 0; }
-</style>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="description" content="How FreePoster handles information from you and from the platforms you connect.">
+<title>Privacy Policy · FreePoster</title>
+<link rel="icon" href="favicon.ico" sizes="any">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="stylesheet" href="site.css">
 </head>
 <body>
-<main>
+<header class="top">
+  <div class="wrap">
+    <a class="brand" href="./"><img src="icon.svg" alt="" width="32" height="32">FreePoster</a>
+    <nav aria-label="Site">
+      <a href="./">Home</a>
+      <a href="terms">Terms of Service</a>
+      <a href="privacy" aria-current="page">Privacy Policy</a>
+    </nav>
+  </div>
+</header>
+
+<main class="doc">
   <h1>Privacy Policy</h1>
-  <p class="muted">Effective {{DATE}}</p>
+  <p class="muted">Effective {{DATE}} · Last updated {{DATE}}</p>
 
-  <p>{{OWNER}} ("we") runs FreePoster, free open-source desktop software that publishes short videos you choose to your own TikTok, Instagram, Facebook, X and YouTube accounts through each platform's official API. This policy explains what information FreePoster handles and where it goes. In short: <strong>FreePoster runs on your computer and keeps your information there. We do not run servers that receive, store or sell your data.</strong></p>
+  <p>This Privacy Policy explains how information is collected, used, shared and protected when you use FreePoster through the developer apps registered by {{OWNER}} ("we", "us" or "our") with TikTok, Meta (Instagram and Facebook), X and Google (YouTube and Google Drive), and when you visit this website. FreePoster is a Loxi's Apps product: desktop software that publishes videos and photos you choose to your own social media accounts through each platform's official API.</p>
 
-  <h2>Information FreePoster handles</h2>
+  <div class="summary">
+    <p><strong>The short version</strong></p>
+    <ul>
+      <li>FreePoster runs on your own computer. Your videos, account details and access tokens are stored there, not on our servers. We do not run servers that receive them.</li>
+      <li>We use information only to do what you ask: connect your accounts, publish and schedule your posts, and show their status and statistics.</li>
+      <li>We do not sell or rent personal information, use it for advertising, or share it for cross-context behavioral advertising.</li>
+      <li>FreePoster contains no tracking, telemetry or third-party analytics, and this website sets no cookies.</li>
+      <li>You can disconnect an account, revoke access, or delete everything at any time.</li>
+    </ul>
+  </div>
+
+  <h2 id="contents">Contents</h2>
+  <ol class="toc">
+    <li><a href="#collect">Information we handle</a></li>
+    <li><a href="#tiktok">Information from TikTok</a></li>
+    <li><a href="#use">How we use information</a></li>
+    <li><a href="#legal">Legal bases (EEA and UK)</a></li>
+    <li><a href="#share">How information is shared</a></li>
+    <li><a href="#cookies">Cookies and tracking</a></li>
+    <li><a href="#retention">How long information is kept</a></li>
+    <li><a href="#choices">Your choices and deleting data</a></li>
+    <li><a href="#rights">Your privacy rights</a></li>
+    <li><a href="#california">California residents</a></li>
+    <li><a href="#security">Security</a></li>
+    <li><a href="#transfers">International transfers</a></li>
+    <li><a href="#children">Children</a></li>
+    <li><a href="#changes">Changes to this policy</a></li>
+    <li><a href="#contact">Contact us</a></li>
+  </ol>
+
+  <h2 id="collect">1. Information we handle</h2>
+
+  <h3>Information you provide</h3>
   <ul>
-    <li><strong>Account access tokens.</strong> When you connect an account, the platform gives FreePoster access and refresh tokens. They are stored on your computer, encrypted (AES-256-GCM), and used only to post the videos you choose and to keep the connection alive.</li>
-    <li><strong>Basic account details.</strong> To show which account you are posting to, FreePoster keeps the account's identifier and name. For TikTok, that is your open ID, username and nickname, read with the <code>user.info.basic</code> permission, along with your account's posting options (allowed privacy levels, whether comments, duets and stitches are allowed, and the longest video you may post).</li>
-    <li><strong>Your videos, captions and titles.</strong> FreePoster keeps a copy of each video you post, converts it to the format the platforms accept, and uploads it with your caption and title to the accounts you selected.</li>
-    <li><strong>Post history.</strong> Which posts went to which accounts, when, their links, and any error a platform returned.</li>
-    <li><strong>Your developer app keys</strong>, which you enter during setup.</li>
+    <li><strong>Your content.</strong> The videos and images you choose to post, and the captions, titles, hashtags, schedules and per-platform settings you enter.</li>
+    <li><strong>Setup details.</strong> The developer app keys you enter for each platform, and optional settings such as a Google Drive folder to post from, a Cloudflare R2 bucket for photo posts, AI service keys, and a Telegram chat for approving posts.</li>
+    <li><strong>Messages you send us.</strong> If you email us, we receive your email address and whatever you write.</li>
   </ul>
-  <p>All of this is stored only on your computer, in FreePoster's data folder (on Windows, <code>%APPDATA%\FreePoster</code>).</p>
 
-  <h2>How it is used</h2>
-  <p>Only to do what you ask: connect your accounts, publish and schedule your posts, show their status, and renew account connections before they expire. FreePoster does not use your information for advertising, profiling or analytics, and it contains no tracking, telemetry or third-party analytics.</p>
-
-  <h2>Who it is shared with</h2>
+  <h3>Information from the platforms you connect</h3>
+  <p>When you connect an account, you sign in on the platform's own page and the platform shows you what FreePoster is asking for. With your permission, the platform gives FreePoster:</p>
   <ul>
-    <li><strong>The platforms you choose.</strong> Your videos, captions and titles are sent directly from your computer to the platforms you select (TikTok, Meta, X, Google/YouTube), under their own privacy policies.</li>
-    <li><strong>This website.</strong> When you connect an account, the platform sends your browser to this website, which immediately passes the platform's response back to FreePoster on your computer. The page stores nothing. Its host, Cloudflare, may keep standard technical logs (such as IP addresses) as described in Cloudflare's privacy policy.</li>
-    <li><strong>AI agents you connect.</strong> If you connect an AI agent to FreePoster's built-in MCP server, that agent can see your connected account names and post history and can post on your behalf. It never receives your access tokens or keys.</li>
+    <li><strong>Access and refresh tokens</strong>, which let FreePoster act on your instructions without your password. FreePoster never sees or stores your password.</li>
+    <li><strong>Basic account information</strong> that shows which account you are posting to, such as the account's ID, username, display name and profile picture, and the posting options the platform allows for it.</li>
+    <li><strong>Information about the posts FreePoster publishes for you</strong>, such as each post's ID, link and processing status, and statistics such as views, likes, comments and shares.</li>
   </ul>
-  <p>We do not sell or rent information, and no one else receives it.</p>
+  <p>The permissions FreePoster requests are: TikTok <code>user.info.basic</code>, <code>video.publish</code> and <code>video.list</code>; YouTube upload, read-only and YouTube Analytics read-only access; Google Drive read-only access to the folder you choose (optional); Instagram and Facebook permissions to publish to, and read statistics for, the Instagram professional account and Facebook Page you choose; and X permissions to read and write posts, upload media and keep you signed in.</p>
 
-  <h2>Keeping and deleting your information</h2>
-  <p>Your information stays on your computer until you remove it. To disconnect an account, press <strong>Remove</strong> next to it in FreePoster, which deletes its tokens and post history from your computer. You can also revoke FreePoster's access in the platform's own settings (on TikTok: Settings and privacy → Security → Manage app permissions). To delete everything, uninstall FreePoster and delete its data folder. Videos you published stay on the platforms until you delete them there.</p>
+  <h3>Information created on your computer</h3>
+  <ul>
+    <li><strong>Post history</strong>: which posts went to which accounts, when, their links and statistics, and any error a platform returned.</li>
+    <li><strong>Working files</strong>: converted copies of your videos, and transcripts that FreePoster makes on your computer when it drafts captions or edits.</li>
+  </ul>
 
-  <h2>Security</h2>
-  <p>Access tokens are encrypted at rest with a key kept on your computer, FreePoster's local server accepts connections only from your own computer, and every connection to a platform uses HTTPS.</p>
+  <h3>Information from this website</h3>
+  <p>This website does not ask for any information and does not use cookies, analytics or advertising. It is hosted by Cloudflare, which processes standard technical data such as IP addresses, browser type and request times to deliver and protect the site, as described in <a href="https://www.cloudflare.com/privacypolicy/">Cloudflare's Privacy Policy</a>. When a platform returns you here after you connect an account, the page passes the platform's response straight to FreePoster on your computer and stores nothing.</p>
 
-  <h2>Children</h2>
-  <p>FreePoster is not directed to children under 13 (or the minimum age required in your country), and we do not knowingly handle their information.</p>
+  <h3>Where it is stored</h3>
+  <p>Everything in this section except messages you email us is stored only on your own computer, in FreePoster's data folder (on Windows, <code>%APPDATA%\FreePoster</code>). We do not receive copies of it.</p>
 
-  <h2>Changes</h2>
-  <p>If this policy changes, the updated version will be posted on this page with a new effective date.</p>
+  <h2 id="tiktok">2. Information from TikTok</h2>
+  <p>When you connect a TikTok account through TikTok Login Kit, FreePoster receives and uses the following, and nothing else:</p>
+  <ul>
+    <li><strong>Your TikTok open ID, access token and refresh token</strong>, to post on your behalf when you tell it to and to keep the connection active.</li>
+    <li><strong>Your username, nickname and profile picture</strong> (<code>user.info.basic</code>), shown in FreePoster so you can see which account a post is going to.</li>
+    <li><strong>Your account's posting options</strong>: the privacy levels you may choose, whether comments, Duet and Stitch are turned off in your TikTok settings, and the longest video you may post. FreePoster checks these again right before each post so it only offers choices TikTok allows.</li>
+    <li><strong>The videos and photos you choose to publish</strong>, with the caption, privacy level, interaction settings and commercial content disclosure you select (<code>video.publish</code>).</li>
+    <li><strong>The ID, view count, like count, comment count and share count of videos you published</strong> (<code>video.list</code>), shown in FreePoster's Analytics tab.</li>
+  </ul>
+  <p>We use TikTok data only to provide the features you use in FreePoster. We do not sell it, use it for advertising or profiling, combine it with data from other sources to build profiles, or use it to train AI models. It is stored only on your computer and is deleted from there when you disconnect the account. TikTok's own handling of your information is described in <a href="https://www.tiktok.com/legal/privacy-policy">TikTok's Privacy Policy</a>.</p>
 
-  <h2>Contact</h2>
-  <p>Questions about this policy: email <a href="mailto:{{EMAIL}}">{{EMAIL}}</a>.</p>
+  <h2 id="use">3. How we use information</h2>
+  <p>FreePoster uses information only to:</p>
+  <ul>
+    <li>connect your accounts and keep those connections active;</li>
+    <li>convert, check and publish the videos and photos you choose, now or at the time you schedule;</li>
+    <li>show which account you are posting to, the options each platform allows, and each post's status and link;</li>
+    <li>show statistics for the posts FreePoster published for you;</li>
+    <li>draft captions with an AI service, if you turn that on (see <a href="#share">section 5</a>);</li>
+    <li>send posts to you for approval before they are published, if you set that up;</li>
+    <li>prevent duplicate posts and recover from errors; and</li>
+    <li>reply to messages you send us, and comply with the law.</li>
+  </ul>
+  <p>We do not use information for advertising, marketing, profiling or automated decisions that have legal or similarly significant effects on you.</p>
 
-  <p class="muted"><a href="terms">Terms of Service</a></p>
+  <h2 id="legal">4. Legal bases (EEA and UK)</h2>
+  <p>If you are in the European Economic Area or the United Kingdom, information is processed because it is needed to provide the service you asked for (performance of a contract), because you consented (for example, when you connect an account or turn on an optional feature, which you can withdraw at any time by disconnecting it or turning it off), because of a legitimate interest in keeping the software and website secure and working, or to meet a legal obligation.</p>
+
+  <h2 id="share">5. How information is shared</h2>
+  <p>We do not sell or rent personal information, and we do not share it for cross-context behavioral advertising. Information leaves your computer only as follows:</p>
+  <ul>
+    <li><strong>The platforms you post to.</strong> Your content and settings are sent directly from your computer to the platforms you choose (TikTok, Meta, X, Google), under their own terms and privacy policies.</li>
+    <li><strong>Cloudflare.</strong> Hosts this website. If you set up photo posting, your images are put in your own Cloudflare R2 storage bucket just long enough for TikTok, Instagram or Facebook to download them, then deleted.</li>
+    <li><strong>AI services you choose (optional).</strong> If you have FreePoster draft captions, it sends the AI service you selected (for example Anthropic, OpenAI, Google, Microsoft, Cursor or OpenRouter) the video's transcript text and file name, or, for a video without speech, a few still frames. The video file itself is not sent. Those services handle it under their own terms.</li>
+    <li><strong>Telegram (optional).</strong> If you approve posts through Telegram, FreePoster sends the video, its caption and its details to your own Telegram chat through Telegram's bot service.</li>
+    <li><strong>AI agents you connect (optional).</strong> If you connect an AI agent to FreePoster's built-in tools, it can see your connected account names and post history and can ask to post. It never receives your access tokens or keys, and you approve what it posts.</li>
+    <li><strong>Legal and safety reasons.</strong> We may disclose information we hold if required by law or legal process, or to protect the rights, property or safety of users, the public or us. Because your FreePoster data stays on your computer, the only information we hold is what you email us.</li>
+  </ul>
+
+  <h2 id="cookies">6. Cookies and tracking</h2>
+  <p>This website uses no cookies, local storage, tracking pixels, analytics or advertising. FreePoster itself contains no telemetry and sends no usage data to us. FreePoster's own window keeps your preferences on your computer.</p>
+
+  <h2 id="retention">7. How long information is kept</h2>
+  <p>Information on your computer is kept until you delete it: disconnecting an account deletes its tokens and post history, and deleting FreePoster's data folder removes everything. Images put in your R2 bucket for a photo post are deleted once the platforms have them, and any left behind by an interruption are deleted within about 48 hours. Emails you send us are kept as long as needed to answer them and for our records, and then deleted. Posts you publish stay on each platform until you delete them there.</p>
+
+  <h2 id="choices">8. Your choices and deleting data</h2>
+  <ul>
+    <li><strong>Disconnect an account</strong>: press <strong>Remove</strong> next to it in FreePoster. Its tokens, account details and post history are deleted from your computer.</li>
+    <li><strong>Revoke access on the platform</strong>: on TikTok, go to <em>Settings and privacy → Security → Manage app permissions</em>. Google, Meta and X each have a similar page in their account settings.</li>
+    <li><strong>Turn off optional features</strong> such as AI captions, Telegram approvals or a Google Drive folder in FreePoster's settings.</li>
+    <li><strong>Delete everything</strong>: uninstall FreePoster and delete its data folder.</li>
+    <li><strong>Delete published posts</strong> on each platform directly.</li>
+  </ul>
+
+  <h2 id="rights">9. Your privacy rights</h2>
+  <p>Depending on where you live, you may have the right to access, correct, delete or receive a copy of your personal information, to object to or restrict its processing, to withdraw consent, and to complain to your data protection authority. Because FreePoster keeps your information on your own computer, you can exercise most of these rights directly as described in <a href="#choices">section 8</a>. For anything else, including information in emails you sent us, contact us at <a href="mailto:{{EMAIL}}">{{EMAIL}}</a>. We will respond within the time the law requires, and we will not discriminate against you for exercising your rights. We may need to verify your identity before acting on a request.</p>
+
+  <h2 id="california">10. California residents</h2>
+  <p>If you live in California, the California Consumer Privacy Act (as amended by the CPRA) gives you the right to know what personal information is collected, used and disclosed; to delete it; to correct it; to opt out of its sale or sharing; to limit the use of sensitive personal information; and not to be discriminated against for using these rights.</p>
+  <ul>
+    <li><strong>Categories handled</strong>: identifiers (account IDs, usernames, email if you contact us), audiovisual information (the videos and images you choose to post), and internet activity related to your own posts (post statistics). Their sources, purposes and recipients are described in sections 1, 3 and 5.</li>
+    <li><strong>No sale or sharing.</strong> We have not sold personal information or shared it for cross-context behavioral advertising in the past 12 months, and we do not do so, including for consumers under 16.</li>
+    <li><strong>Sensitive personal information.</strong> We do not use or disclose it for any purpose that would give you a right to limit it. Account access tokens are used only to provide the service you asked for.</li>
+    <li><strong>"Shine the Light"</strong> (Civil Code §1798.83): we do not disclose personal information to third parties for their direct marketing purposes.</li>
+    <li><strong>Do Not Track.</strong> This website and FreePoster do not track you across sites, so they respond the same way whether or not your browser sends a Do Not Track or Global Privacy Control signal.</li>
+  </ul>
+  <p>You or an agent you authorize can make a request by emailing <a href="mailto:{{EMAIL}}">{{EMAIL}}</a>.</p>
+
+  <h2 id="security">11. Security</h2>
+  <p>Access tokens and secrets are encrypted at rest on your computer (AES-256-GCM) with a key kept on that computer. FreePoster's local window accepts connections only from your own computer unless you set a password for remote access. Every connection to a platform uses HTTPS. The authorization code this website passes to FreePoster cannot be used without secrets that never leave your computer. No method of storage or transmission is completely secure, so keep your computer, your user account and FreePoster's data folder protected.</p>
+
+  <h2 id="transfers">12. International transfers</h2>
+  <p>Your information stays on your computer except when you send it to the services described in <a href="#share">section 5</a>, which may process it in the United States or other countries with different data protection laws. Those transfers happen at your direction, under each service's own terms and safeguards.</p>
+
+  <h2 id="children">13. Children</h2>
+  <p>FreePoster is not directed to children under 13, or under the minimum age required to use the connected platforms in your country, and we do not knowingly collect information from them. If you believe a child has sent us information, contact us and we will delete it.</p>
+
+  <h2 id="changes">14. Changes to this policy</h2>
+  <p>We may update this policy. The updated version will be posted on this page with a new effective date, and if the changes are significant we will make that clear here. Using FreePoster after an update means the updated policy applies.</p>
+
+  <h2 id="contact">15. Contact us</h2>
+  <p>Questions or requests about this policy or your information:<br>
+  {{OWNER}}<br>
+  Email: <a href="mailto:{{EMAIL}}">{{EMAIL}}</a></p>
 </main>
+
+<footer class="foot">
+  <div class="wrap">
+    <span>FreePoster · A Loxi's Apps product{{RUN_BY}}</span>
+    <nav aria-label="Legal">
+      <a href="./">Home</a>
+      <a href="terms">Terms of Service</a>
+      <a href="privacy">Privacy Policy</a>
+    </nav>
+  </div>
+</footer>
 </body>
 </html>

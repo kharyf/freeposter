@@ -1,5 +1,6 @@
 // Platforms send the browser here after an account is connected (they need an https address); this forwards
-// the platform's response, unchanged, to the FreePoster app running on this same computer.
+// the platform's response, unchanged, to the FreePoster app running on this same computer. Loaded in <head>, so
+// a returning sign-in moves on before the homepage draws; anyone else simply sees the homepage.
 //
 // FreePoster starts every connection with state = "<port>.<random>", so the port says where the app listens.
 // The only place this page ever sends anyone is http://localhost:<port>/callback. The authorization code it
@@ -13,9 +14,12 @@
     location.replace("http://localhost:" + port + "/callback?" + params.toString());
     return;
   }
-
-  document.getElementById("title").textContent = "Nothing to do here";
-  document.getElementById("text").textContent = params.toString()
-    ? "This link didn't come from FreePoster. Start again from the Connect button in FreePoster."
-    : "The FreePoster app uses this page when it connects TikTok, Instagram, Facebook, X and YouTube accounts. You don't need to open it yourself.";
+  // A sign-in response that didn't come from FreePoster: say so above the homepage.
+  if (params.has("code") || params.has("error") || params.has("state")) {
+    document.addEventListener("DOMContentLoaded", function () {
+      document.getElementById("noticeText").textContent =
+        "This sign-in link didn't come from FreePoster. To connect an account, start again from the Connect button in the FreePoster app.";
+      document.getElementById("notice").className = "notice show";
+    });
+  }
 })();

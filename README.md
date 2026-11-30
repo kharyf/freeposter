@@ -4,7 +4,8 @@
 
 <p align="center">
   <b>Upload one vertical video. Publish it everywhere.</b><br>
-  Official APIs only: no browser automation, no copy-paste.
+  Official APIs only: no browser automation, no copy-paste.<br>
+  <sub>A Loxi's Apps product · Apache 2.0</sub>
 </p>
 
 <p align="center">
@@ -128,3 +129,9 @@ node scripts/reconcile.ts --n 10  # compares the tab's 7d views with a fresh pla
 Post with the installed app day to day. Update it by installing a newer release, or your own `npm run build:app` from a commit you trust. The checkout starts empty: connect test accounts, or run `npm run dev:copy-home` to copy the installed app's settings, accounts and media into it (`-- --replace` sets an existing development folder aside first). The copy never acts by itself: nothing is left queued to post, campaigns are off, Google Drive and Telegram are disconnected, and the agent webhook is cleared. X and TikTok accounts keep working there until their access token expires, then need reconnecting. Those platforms can rotate refresh tokens, and a refresh in one copy would sign the other out. To point an agent or the CLI at the checkout, use port 4401 (`FREEPOSTER_URL=http://localhost:4401`). `FREEPOSTER_HOME` picks a different folder for either copy.
 
 Releases are built and attested by GitHub Actions: `npm version <x.y.z> && git push --follow-tags`.
+
+<img src="docs/assets/divider.svg" width="100%" height="6" alt="">
+
+## 🔷 License
+
+FreePoster is a [Loxi's Apps](mailto:development@loxisapps.com) product, licensed under the [Apache License 2.0](LICENSE). Copyright 2026 Loxi's Apps.

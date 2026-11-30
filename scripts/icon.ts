@@ -76,5 +76,5 @@ function ico(): Buffer {
   return Buffer.concat([header, ...images.map((i) => i.data)]);
 }
 
-export const iconPng = () => png(256);
+export const iconPng = (size = 256) => png(size);
 export const iconIco = ico;

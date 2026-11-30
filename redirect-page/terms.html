@@ -4,58 +4,162 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
-<title>Terms of Service · {{OWNER}}</title>
-<style>
-  :root { --bg: #f6f5f2; --ink: #1c1b19; --muted: #6b6862; --accent: #1f5eff; }
-  @media (prefers-color-scheme: dark) { :root { --bg: #161615; --ink: #ecebe7; --muted: #a09d96; --accent: #6d95ff; } }
-  body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif; }
-  main { max-width: 720px; margin: 0 auto; padding: 48px 20px 64px; }
-  h1 { font-size: 28px; margin: 0 0 4px; }
-  h2 { font-size: 19px; margin: 32px 0 8px; }
-  .muted { color: var(--muted); }
-  a { color: var(--accent); }
-  li { margin: 4px 0; }
-</style>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="description" content="The terms that apply when you use FreePoster and this website.">
+<title>Terms of Service · FreePoster</title>
+<link rel="icon" href="favicon.ico" sizes="any">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="stylesheet" href="site.css">
 </head>
 <body>
-<main>
+<header class="top">
+  <div class="wrap">
+    <a class="brand" href="./"><img src="icon.svg" alt="" width="32" height="32">FreePoster</a>
+    <nav aria-label="Site">
+      <a href="./">Home</a>
+      <a href="terms" aria-current="page">Terms of Service</a>
+      <a href="privacy">Privacy Policy</a>
+    </nav>
+  </div>
+</header>
+
+<main class="doc">
   <h1>Terms of Service</h1>
-  <p class="muted">Effective {{DATE}}</p>
+  <p class="muted">Effective {{DATE}} · Last updated {{DATE}}</p>
 
-  <p>{{OWNER}} ("we") runs FreePoster, free open-source desktop software that publishes videos you choose to your own TikTok, Instagram, Facebook, X and YouTube accounts, through developer apps that {{OWNER}} registered with those platforms. These terms apply to your use of FreePoster through those apps, and to this website. By using it you agree to them. If you don't agree, don't use it.</p>
+  <p>These Terms of Service ("Terms") are an agreement between you and {{OWNER}} ("we", "us" or "our"). They apply to your use of FreePoster through the developer apps we registered with TikTok, Meta (Instagram and Facebook), X and Google (YouTube and Google Drive), and to this website (together, the "Service"). By connecting an account to FreePoster, using the Service or visiting this website, you agree to these Terms and to our <a href="privacy">Privacy Policy</a>. If you do not agree, do not use the Service.</p>
+  <p class="caps"><strong>Please read sections 13 to 16 carefully. They limit our liability and explain how disputes are resolved.</strong></p>
 
-  <h2>What FreePoster does</h2>
-  <p>FreePoster runs on your computer. You connect your own accounts, choose a video, write its caption and pick where it goes; FreePoster then uploads it through each platform's official API, now or at the time you schedule. How your information is handled is described in the <a href="privacy">Privacy Policy</a>.</p>
+  <h2 id="contents">Contents</h2>
+  <ol class="toc">
+    <li><a href="#service">The Service</a></li>
+    <li><a href="#eligibility">Eligibility</a></li>
+    <li><a href="#accounts">Your accounts and authorization</a></li>
+    <li><a href="#content">Your content</a></li>
+    <li><a href="#acceptable">Acceptable use</a></li>
+    <li><a href="#platforms">Third-party platforms and services</a></li>
+    <li><a href="#ai">AI features and agents</a></li>
+    <li><a href="#software">The software</a></li>
+    <li><a href="#ip">Names, logos and trademarks</a></li>
+    <li><a href="#fees">Fees</a></li>
+    <li><a href="#privacy">Privacy</a></li>
+    <li><a href="#termination">Suspension and termination</a></li>
+    <li><a href="#disclaimers">Disclaimers</a></li>
+    <li><a href="#liability">Limitation of liability</a></li>
+    <li><a href="#indemnity">Indemnification</a></li>
+    <li><a href="#disputes">Governing law and disputes</a></li>
+    <li><a href="#california">Notice for California users</a></li>
+    <li><a href="#changes">Changes to these Terms</a></li>
+    <li><a href="#general">General</a></li>
+    <li><a href="#contact">Contact us</a></li>
+  </ol>
 
-  <h2>Your responsibilities</h2>
+  <h2 id="service">1. The Service</h2>
+  <p>FreePoster is a Loxi's Apps product: desktop software that runs on your computer. You connect your own social media accounts, choose a video or photos, write a caption, choose where it goes and set each platform's options; FreePoster then publishes it through each platform's official API, immediately or at the time you schedule. FreePoster can also show statistics for posts it published, draft captions with an AI service you choose, and send posts to you for approval. This website describes FreePoster, hosts these Terms and the Privacy Policy, and returns you to FreePoster after you connect an account.</p>
+  <p>We may change, add or remove features of the Service at any time.</p>
+
+  <h2 id="eligibility">2. Eligibility</h2>
+  <p>You must be at least 13 years old, and old enough to use each platform you connect under its own terms, to use the Service. If you are under the age of majority where you live, you may use it only with the permission of a parent or legal guardian who agrees to these Terms. If you use the Service on behalf of a business or other organization, you confirm that you have authority to accept these Terms for it, and "you" includes that organization. You may not use the Service if you are barred from doing so under applicable law.</p>
+
+  <h2 id="accounts">3. Your accounts and authorization</h2>
   <ul>
-    <li>Only connect accounts you own or are authorized to manage, and only post content you have the rights to publish.</li>
-    <li>You are responsible for everything you post, including captions, privacy settings and any commercial content disclosures, and for following each platform's own terms, community guidelines and branded-content policies, including <a href="https://www.tiktok.com/legal/terms-of-service">TikTok's Terms of Service</a> and <a href="https://www.tiktok.com/community-guidelines">Community Guidelines</a>.</li>
-    <li>Don't use FreePoster to post spam, mislead people, infringe others' rights, break the law, or get around a platform's limits or rules.</li>
-    <li>If you connect an AI agent to FreePoster, you are responsible for what it posts on your behalf.</li>
-    <li>Keep your computer, your FreePoster data folder and your developer app keys secure.</li>
+    <li>You may connect only accounts that you own or are authorized to manage.</li>
+    <li>When you connect an account, you authorize FreePoster to access it, with the permissions the platform showed you, in order to carry out your instructions: publishing the content you choose with the settings you choose, keeping the connection active, and reading information about the posts it published for you.</li>
+    <li>FreePoster publishes only content that you, or an AI agent acting for you that you approved, told it to publish. You can review the content and settings before each post.</li>
+    <li>You are responsible for everything that happens through your accounts and your copy of FreePoster, and for keeping your computer, FreePoster's data folder, and any app keys and passwords secure. Tell us promptly at <a href="mailto:{{EMAIL}}">{{EMAIL}}</a> if you believe the Service has been used without your permission.</li>
   </ul>
 
-  <h2>The platforms</h2>
-  <p>TikTok, Instagram, Facebook, X and YouTube are run by other companies, which decide what they accept and may reject, remove, limit or change posts, permissions or their APIs at any time. FreePoster is not affiliated with or endorsed by any of them, and cannot guarantee that any post will be accepted, published on time, or stay up.</p>
+  <h2 id="content">4. Your content</h2>
+  <p>You keep all rights to the videos, images, captions and other material you publish with FreePoster ("Your Content"). We do not claim ownership of it, and because FreePoster runs on your computer, we do not receive it. You give FreePoster permission only to copy, convert and transmit Your Content as needed to publish it where and how you direct.</p>
+  <p>You are solely responsible for Your Content and confirm that you own it or have every right, license and permission needed to publish it, including from anyone who appears in it and for any music, footage or other material it uses, and that publishing it does not violate any law, any platform's rules, or anyone's rights. You are also responsible for the privacy level, interaction settings and commercial content disclosures you choose for each post, including disclosing paid partnerships and branded content where required.</p>
 
-  <h2>No warranty</h2>
-  <p>FreePoster is provided free of charge, "as is" and "as available", without warranties of any kind, express or implied, including merchantability, fitness for a particular purpose and non-infringement.</p>
+  <h2 id="acceptable">5. Acceptable use</h2>
+  <p>You agree not to use the Service to:</p>
+  <ul>
+    <li>publish content that is illegal, infringing, defamatory, harassing, hateful, sexually exploitative, violent, deceptive, or otherwise in violation of any platform's terms, community guidelines or branded content policies, including <a href="https://www.tiktok.com/legal/terms-of-service">TikTok's Terms of Service</a> and <a href="https://www.tiktok.com/community-guidelines">Community Guidelines</a>;</li>
+    <li>send spam, post repetitive or unsolicited content, artificially inflate engagement, or manipulate a platform's features or recommendations;</li>
+    <li>impersonate anyone, misrepresent your affiliation, or post to an account you are not authorized to use;</li>
+    <li>get around a platform's rate limits, posting limits, age restrictions, privacy settings or other technical or policy restrictions;</li>
+    <li>collect, scrape or store other people's personal information;</li>
+    <li>interfere with, disrupt or attempt to gain unauthorized access to the Service, a platform, or anyone's accounts or systems, or probe, scan or test their vulnerabilities without permission;</li>
+    <li>introduce malware, or use the Service for any unlawful, fraudulent or harmful purpose; or</li>
+    <li>use our developer app credentials or this website for any purpose other than using FreePoster as described here, or sell, resell, sublicense or provide the Service to others as a commercial hosted service.</li>
+  </ul>
+  <p>We may report suspected illegal activity to the relevant authorities and cooperate with platforms investigating misuse of their APIs.</p>
 
-  <h2>Limitation of liability</h2>
-  <p>To the fullest extent the law allows, {{OWNER}}, the FreePoster project and its contributors are not liable for any indirect, incidental, special, consequential or punitive damages, or for lost data, content, followers, revenue or profits, arising from your use of FreePoster or from anything posted with it. Where liability cannot be excluded, it is limited to the amount you paid for FreePoster, which is zero.</p>
+  <h2 id="platforms">6. Third-party platforms and services</h2>
+  <p>TikTok, Instagram, Facebook, X, YouTube, Google Drive, Cloudflare, Telegram and the AI services FreePoster can use are operated by other companies. Your use of each is governed by its own terms and privacy policy, which you must follow. Those companies decide what they accept and may reject, remove, restrict, delay or label posts, limit or revoke FreePoster's access, or change their APIs at any time. We do not control them and are not responsible for them, their availability or anything they do with your information or content. FreePoster is not affiliated with, sponsored by or endorsed by any of them.</p>
+  <p>We cannot guarantee that any post will be accepted, published on time, shown to any audience, or remain available.</p>
 
-  <h2>Stopping</h2>
-  <p>You can stop using FreePoster at any time: remove your accounts in the app, revoke its access in each platform's settings, and uninstall it. Access to this website may be ended if it is being misused.</p>
+  <h2 id="ai">7. AI features and agents</h2>
+  <p>Captions and other text drafted with an AI service may be inaccurate, incomplete or inappropriate. Review them before publishing; you are responsible for anything you publish, whether or not an AI drafted it. If you connect an AI agent to FreePoster, you are responsible for its instructions and actions, and for any post it publishes that you approved or allowed to post automatically.</p>
 
-  <h2>Changes</h2>
-  <p>These terms may be updated. The updated version will be posted on this page with a new effective date, and continuing to use FreePoster afterwards means you accept it.</p>
+  <h2 id="software">8. The software</h2>
+  <p>FreePoster is developed by Loxi's Apps. Its source code is published at <a href="https://github.com/kharyf/freeposter">github.com/kharyf/freeposter</a> under the <a href="https://www.apache.org/licenses/LICENSE-2.0">Apache License, Version 2.0</a>, which governs your rights to use, copy, modify and distribute that code. These Terms govern your use of the Service, including our developer apps and this website, and do not limit any rights the Apache License gives you in the code. You are responsible for installing FreePoster from a source you trust and for keeping it up to date. Updates may change or remove features.</p>
 
-  <h2>Contact</h2>
-  <p>Questions about these terms: email <a href="mailto:{{EMAIL}}">{{EMAIL}}</a>.</p>
+  <h2 id="ip">9. Names, logos and trademarks</h2>
+  <p>The FreePoster name and logo belong to Loxi's Apps. The Apache License does not grant permission to use them, and they may not be used to suggest that Loxi's Apps or we endorse or are affiliated with you or your product without written permission. TikTok, Instagram, Facebook, X, YouTube and other platform names and logos are trademarks of their respective owners and are used only to identify the services FreePoster works with. If you send us suggestions or feedback, we may use them without any obligation to you.</p>
 
-  <p class="muted"><a href="privacy">Privacy Policy</a></p>
+  <h2 id="fees">10. Fees</h2>
+  <p>FreePoster is free. We do not charge for the Service. Platforms, AI services, Cloudflare or other providers you choose to use may charge you under their own terms, and you are responsible for those charges.</p>
+
+  <h2 id="privacy">11. Privacy</h2>
+  <p>Our <a href="privacy">Privacy Policy</a> explains what information FreePoster handles, how it is used and shared, and the choices and rights you have. It is part of these Terms.</p>
+
+  <h2 id="termination">12. Suspension and termination</h2>
+  <p>You may stop using the Service at any time: remove your accounts in FreePoster, revoke its access in each platform's settings, and uninstall it. We may suspend or end your access to our developer apps or this website, with or without notice, if we reasonably believe you have violated these Terms or a platform's rules, if required by law or by a platform, or if we stop offering the Service. Sections 4, 6, 7 and 9 and sections 13 to 19 continue to apply after termination.</p>
+
+  <h2 id="disclaimers">13. Disclaimers</h2>
+  <p class="caps">The Service is provided "as is" and "as available", without warranties of any kind, whether express, implied or statutory, including implied warranties of merchantability, fitness for a particular purpose, title, non-infringement and any warranties arising from course of dealing or usage of trade. We do not warrant that the Service will be uninterrupted, timely, secure or error-free, that it will publish any content successfully or at any particular time, that defects will be corrected, or that it is free of viruses or other harmful components. You use the Service at your own risk and are responsible for backing up your content. Some jurisdictions do not allow the exclusion of certain warranties, so some of these exclusions may not apply to you.</p>
+
+  <h2 id="liability">14. Limitation of liability</h2>
+  <p class="caps">To the fullest extent permitted by law, {{PARTIES}}, the FreePoster project, its contributors and their respective affiliates, agents and licensors will not be liable for any indirect, incidental, special, consequential, exemplary or punitive damages, or for any loss of profits, revenue, data, content, followers, audience, goodwill or business opportunities, arising out of or relating to these Terms or the Service, including anything published, not published, removed or restricted through it, whether based on contract, tort (including negligence), strict liability or any other theory, even if advised of the possibility of such damages. Our total liability for all claims arising out of or relating to these Terms or the Service will not exceed the greater of the amount you paid us for the Service in the 12 months before the claim (which is zero) or fifty U.S. dollars (US$50).</p>
+  <p>These limits apply even if a remedy fails of its essential purpose, and they do not limit liability that cannot be limited by law, such as liability for fraud, gross negligence or willful misconduct where that law applies.</p>
+
+  <h2 id="indemnity">15. Indemnification</h2>
+  <p>To the extent permitted by law, you will defend, indemnify and hold harmless {{PARTIES}}, the FreePoster project and its contributors from any claims, damages, losses, liabilities, costs and expenses (including reasonable attorneys' fees) arising out of or relating to Your Content, your use of the Service, your violation of these Terms or of any platform's rules, or your violation of anyone's rights. We may take control of the defense of any such claim at your expense, and you will cooperate with us.</p>
+
+  <h2 id="disputes">16. Governing law and disputes</h2>
+  <p>Before filing a claim, you agree to contact us at <a href="mailto:{{EMAIL}}">{{EMAIL}}</a> and try to resolve the dispute informally for at least 30 days.</p>
+  <!--if:JURISDICTION-->
+  <p>These Terms and any dispute arising out of or relating to them or the Service are governed by the laws of {{JURISDICTION}}, without regard to its conflict-of-laws rules. Any such dispute that is not resolved informally will be brought exclusively in the state or federal courts located in {{JURISDICTION}}, and you and we consent to their personal jurisdiction and venue. Either party may still bring an individual claim in small claims court where it qualifies, or seek injunctive relief to protect its intellectual property.</p>
+  <!--end:JURISDICTION-->
+  <p>To the extent permitted by law, any claim must be brought within one year after it arises, and claims may be brought only individually, not as a plaintiff or class member in any purported class or representative proceeding. Nothing in this section takes away rights you have under the mandatory consumer protection laws of the place where you live.</p>
+
+  <h2 id="california">17. Notice for California users</h2>
+  <p>Under California Civil Code §1789.3, California users are entitled to the following notice: the Service is provided by {{OWNER}}, who can be reached at <a href="mailto:{{EMAIL}}">{{EMAIL}}</a>, and it is free of charge. To resolve a complaint about the Service or to receive further information about its use, you may contact the Complaint Assistance Unit of the Division of Consumer Services of the California Department of Consumer Affairs in writing at 1625 North Market Blvd., Suite N 112, Sacramento, CA 95834, or by telephone at (800) 952-5210.</p>
+
+  <h2 id="changes">18. Changes to these Terms</h2>
+  <p>We may update these Terms. The updated version will be posted on this page with a new effective date, and if the changes are significant we will make that clear here. Continuing to use the Service after an update means you accept the updated Terms. If you do not agree, stop using the Service.</p>
+
+  <h2 id="general">19. General</h2>
+  <ul>
+    <li><strong>Entire agreement.</strong> These Terms and the Privacy Policy are the entire agreement between you and us about the Service and replace any earlier agreements about it.</li>
+    <li><strong>Severability.</strong> If any part of these Terms is found unenforceable, it will be enforced to the maximum extent permitted and the rest will remain in effect.</li>
+    <li><strong>No waiver.</strong> Our failure to enforce any part of these Terms is not a waiver of our right to enforce it later.</li>
+    <li><strong>Assignment.</strong> You may not transfer your rights or obligations under these Terms without our consent. We may transfer ours as part of a reorganization, merger or transfer of the Service.</li>
+    <li><strong>Force majeure.</strong> We are not responsible for any delay or failure caused by events beyond our reasonable control, including platform outages, API changes and internet or power failures.</li>
+    <li><strong>No third-party beneficiaries.</strong> These Terms do not give any rights to anyone other than you and us.</li>
+    <li><strong>Relationship.</strong> Nothing in these Terms creates a partnership, joint venture, employment or agency relationship.</li>
+    <li><strong>Headings</strong> are for convenience only, and "including" means "including without limitation".</li>
+  </ul>
+
+  <h2 id="contact">20. Contact us</h2>
+  <p>Questions about these Terms:<br>
+  {{OWNER}}<br>
+  Email: <a href="mailto:{{EMAIL}}">{{EMAIL}}</a></p>
 </main>
+
+<footer class="foot">
+  <div class="wrap">
+    <span>FreePoster · A Loxi's Apps product{{RUN_BY}}</span>
+    <nav aria-label="Legal">
+      <a href="./">Home</a>
+      <a href="terms">Terms of Service</a>
+      <a href="privacy">Privacy Policy</a>
+    </nav>
+  </div>
+</footer>
 </body>
 </html>

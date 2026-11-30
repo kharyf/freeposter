@@ -4,28 +4,129 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
-<meta name="robots" content="noindex">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="freeposter-redirect" content="1">
-<title>FreePoster redirect</title>
-<style>
-  :root { --bg: #f6f5f2; --ink: #1c1b19; --muted: #6b6862; --accent: #1f5eff; --bad: #b42318; }
-  @media (prefers-color-scheme: dark) { :root { --bg: #161615; --ink: #ecebe7; --muted: #a09d96; --accent: #6d95ff; --bad: #ff6b5e; } }
-  body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
-  main { max-width: 520px; margin: 15vh auto; padding: 0 20px; }
-  h1 { font-size: 22px; margin: 0 0 8px; }
-  p { color: var(--muted); }
-  a { color: var(--accent); }
-  .err { color: var(--bad); }
-</style>
+<meta name="description" content="FreePoster is free, open-source desktop software that publishes one vertical video to TikTok, Instagram Reels, Facebook Reels, X and YouTube Shorts through each platform's official API.">
+<title>FreePoster · Publish one vertical video everywhere</title>
+<link rel="icon" href="favicon.ico" sizes="any">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="stylesheet" href="site.css">
+<!-- Runs before the page draws: a platform returning from a sign-in goes straight on to the app (see forward.js). -->
+<script src="forward.js"></script>
 </head>
 <body>
+<div class="notice" id="notice" role="status"><div class="wrap" id="noticeText"></div></div>
+
+<header class="top">
+  <div class="wrap">
+    <a class="brand" href="./"><img src="icon.svg" alt="" width="32" height="32">FreePoster</a>
+    <nav aria-label="Site">
+      <a href="#features">Features</a>
+      <a href="#how">How it works</a>
+      <a href="#tiktok">TikTok</a>
+      <a href="#privacy">Your data</a>
+      <a href="https://github.com/kharyf/freeposter/releases">Download</a>
+    </nav>
+  </div>
+</header>
+
 <main>
-  <h1 id="title">Returning to FreePoster…</h1>
-  <p id="text">This page passes the platform's response back to the FreePoster app on your computer. Nothing is stored here.</p>
-  <p><a href="terms">Terms of Service</a> · <a href="privacy">Privacy Policy</a></p>
-  <noscript><p class="err">Turn on JavaScript for this page so it can return you to FreePoster.</p></noscript>
+  <div class="wrap">
+    <section class="hero">
+      <div>
+        <h1>Upload one vertical video. Publish it everywhere.</h1>
+        <p class="lead">FreePoster is free, open-source desktop software for creators from Loxi's Apps. Pick a video, write one caption, choose your accounts, and FreePoster publishes it to each of them through the platforms' official APIs, now or on a schedule.</p>
+        <div class="cta">
+          <a class="btn primary" href="https://github.com/kharyf/freeposter/releases">Download for Windows</a>
+          <a class="btn ghost" href="https://github.com/kharyf/freeposter">View the source</a>
+        </div>
+        <ul class="chips" aria-label="Supported platforms">
+          <li>TikTok</li><li>Instagram Reels</li><li>Facebook Reels</li><li>X</li><li>YouTube Shorts</li>
+        </ul>
+      </div>
+      <div class="mark"><img src="icon.svg" alt="FreePoster logo" width="260" height="260"></div>
+    </section>
+  </div>
+
+  <div class="wrap">
+    <section class="block" id="features">
+      <h2>What FreePoster does</h2>
+      <p class="sub">Everything runs on your own computer. There is no FreePoster account to create and nothing to subscribe to.</p>
+      <div class="grid">
+        <div class="card"><h3>One render, every platform</h3><p>FreePoster converts your clip to 1080×1920 and checks it against each platform's rules before anything is uploaded.</p></div>
+        <div class="card"><h3>Problems caught before posting</h3><p>Caption length, hashtags, duration and privacy settings are checked when you press Publish, not after a platform rejects the upload.</p></div>
+        <div class="card"><h3>Never posts twice</h3><p>Every step is saved as it happens, so a crash or a retry picks up where it stopped instead of publishing a duplicate.</p></div>
+        <div class="card"><h3>Scheduling</h3><p>Queue posts up to a year ahead. They go out from your computer at the time you set.</p></div>
+        <div class="card"><h3>Photo posts</h3><p>Publish a set of images as a TikTok photo carousel, an Instagram carousel, a Facebook multi-photo post or an X post.</p></div>
+        <div class="card"><h3>You approve what gets posted</h3><p>AI helpers can draft posts, but nothing goes out until you see the exact file and tap Approve.</p></div>
+        <div class="card"><h3>Captions</h3><p>Write your own, or have FreePoster draft one with an AI service you already use. You can edit every caption.</p></div>
+        <div class="card"><h3>Analytics for your own posts</h3><p>See views, likes, comments and shares for the videos you posted with FreePoster, compared with your own history.</p></div>
+        <div class="card"><h3>Open source</h3><p>The full source code is public on GitHub under the Apache License 2.0, so anyone can read exactly what FreePoster does with an account.</p></div>
+      </div>
+    </section>
+
+    <section class="block" id="how">
+      <h2>How it works</h2>
+      <p class="sub">FreePoster uses only the official sign-in and posting APIs each platform offers. It never asks for your password and never automates a browser.</p>
+      <ol class="steps">
+        <li><strong>Install FreePoster on your computer</strong><span>Download the Windows installer from GitHub Releases. Setup walks you through each platform you want to use, and you can skip the rest.</span></li>
+        <li><strong>Connect your accounts</strong><span>Press Connect next to a platform. You sign in on that platform's own page and choose whether to give FreePoster access. You can disconnect at any time.</span></li>
+        <li><strong>Choose a video and write the caption</strong><span>Pick the video, write or edit the caption, choose which accounts it goes to, and set each platform's options.</span></li>
+        <li><strong>Publish or schedule</strong><span>FreePoster uploads the video from your computer to each platform you chose, then shows you the status and a link to each finished post.</span></li>
+      </ol>
+    </section>
+
+    <section class="block" id="tiktok">
+      <h2>Posting to TikTok</h2>
+      <p class="sub">FreePoster connects through TikTok Login Kit and publishes with the TikTok Content Posting API. Before every TikTok post you see, and decide:</p>
+      <div class="grid">
+        <div class="card"><h3>Which account</h3><p>The connected account's name and profile picture are shown, so you can see where the video is going.</p></div>
+        <div class="card"><h3>Who can view it</h3><p>You choose the privacy level yourself from the options TikTok allows for your account. FreePoster never picks one for you.</p></div>
+        <div class="card"><h3>Comments, Duet and Stitch</h3><p>You switch each interaction on or off. Any that your TikTok settings disable stay off.</p></div>
+        <div class="card"><h3>Commercial content</h3><p>If the video promotes your own brand or a third party, you say so, and TikTok labels it as TikTok requires.</p></div>
+        <div class="card"><h3>A preview</h3><p>You see the video and its caption before you press Publish. Nothing is posted without that step.</p></div>
+        <div class="card"><h3>The result</h3><p>After you publish, FreePoster shows whether TikTok is still processing the video, has published it, or has rejected it.</p></div>
+      </div>
+      <p class="small after">FreePoster requests these TikTok permissions: <code>user.info.basic</code> to show which account you're posting to, <code>video.publish</code> to post the videos you choose, and <code>video.list</code> to show view, like, comment and share counts for those posts. FreePoster is not affiliated with or endorsed by TikTok.</p>
+    </section>
+
+    <section class="block">
+      <h2>Supported platforms</h2>
+      <div class="table-scroll">
+        <table class="plat">
+          <thead><tr><th>Platform</th><th>Videos post as</th><th>Photo posts</th></tr></thead>
+          <tbody>
+            <tr><td>TikTok</td><td>A TikTok video</td><td>A photo carousel (1–35 images)</td></tr>
+            <tr><td>Instagram</td><td>A Reel</td><td>A carousel (1–10 images)</td></tr>
+            <tr><td>Facebook</td><td>A Reel on your Page</td><td>A multi-photo Page post</td></tr>
+            <tr><td>X</td><td>A post with video</td><td>A post with up to 4 images</td></tr>
+            <tr><td>YouTube</td><td>A Short</td><td>Not supported</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="block" id="privacy">
+      <h2>Your data stays on your computer</h2>
+      <p class="sub">FreePoster has no servers that collect your videos, account details or access tokens. Account access is stored encrypted on your own computer and used only to post what you choose. There is no advertising, tracking or selling of data. The <a href="privacy">Privacy Policy</a> lists everything FreePoster handles and where it goes.</p>
+      <div class="cta">
+        <a class="btn ghost" href="privacy">Privacy Policy</a>
+        <a class="btn ghost" href="terms">Terms of Service</a>
+      </div>
+    </section>
+  </div>
 </main>
-<script src="forward.js"></script>
+
+<footer class="foot">
+  <div class="wrap">
+    <span>FreePoster is a Loxi's Apps product, licensed under Apache 2.0{{RUN_BY}} · Contact: <a href="mailto:{{EMAIL}}">{{EMAIL}}</a></span>
+    <nav aria-label="Legal">
+      <a href="terms">Terms of Service</a>
+      <a href="privacy">Privacy Policy</a>
+      <a href="https://github.com/kharyf/freeposter">GitHub</a>
+    </nav>
+  </div>
+</footer>
 </body>
 </html>

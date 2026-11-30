@@ -65,15 +65,35 @@ test("the redirect folder is made from the templates with the owner's details, a
   const res = await post("/api/redirect-page/folder");
   assert.equal(res.statusCode, 200, res.body);
   const dir = res.json().path;
-  assert.deepEqual(readdirSync(dir).sort(), ["_headers", "forward.js", "index.html", "privacy.html", "terms.html"]);
-  for (const name of ["terms.html", "privacy.html"]) {
+  assert.deepEqual(readdirSync(dir).sort(), [
+    "_headers", "apple-touch-icon.png", "favicon.ico", "forward.js", "icon.png", "icon.svg", "index.html", "privacy.html", "site.css", "terms.html",
+  ]);
+  for (const name of ["index.html", "terms.html", "privacy.html"]) {
     const text = readFileSync(join(dir, name), "utf8");
     assert.ok(!text.includes("{{"), `${name} has no placeholders left`);
     assert.match(text, /Kim &amp; Co/);
     assert.match(text, /mailto:kim@example\.com/);
-    assert.ok(!/sign-in/i.test(text));
+    assert.match(text, /<link rel="icon" href="favicon\.ico"/, `${name} shows the app icon as its favicon`);
   }
+  for (const name of ["terms.html", "privacy.html"]) assert.ok(!/sign-in/i.test(readFileSync(join(dir, name), "utf8")));
   assert.match(readFileSync(join(dir, "index.html"), "utf8"), /<meta name="freeposter-redirect" content="1">/);
+  assert.deepEqual(readFileSync(join(dir, "icon.png")).subarray(16, 24), Buffer.from([0, 0, 4, 0, 0, 0, 4, 0]), "a 1024×1024 app icon");
+  // no governing law set: the Terms leave that clause out
+  assert.doesNotMatch(readFileSync(join(dir, "terms.html"), "utf8"), /governed by the laws|<!--if:/);
+  await app.inject({ method: "PUT", url: "/api/settings", headers: { host: `localhost:${config.port}` }, payload: { values: { SITE_GOVERNING_LAW: "the State of California, USA" } } });
+  await post("/api/redirect-page/folder");
+  const terms = readFileSync(join(dir, "terms.html"), "utf8");
+  assert.match(terms, /governed by the laws of the State of California, USA,/);
+  assert.doesNotMatch(terms, /<!--(if|end):/);
+  // FreePoster's maker is named beside anyone else who runs a site, and only once on its own
+  assert.match(terms, /Kim &amp; Co, Loxi&#39;s Apps, the FreePoster project/);
+  assert.match(readFileSync(join(dir, "index.html"), "utf8"), /Site run by Kim &amp; Co/);
+  await app.inject({ method: "PUT", url: "/api/settings", headers: { host: `localhost:${config.port}` }, payload: { values: { SITE_OWNER_NAME: "Loxi's Apps" } } });
+  await post("/api/redirect-page/folder");
+  const own = readFileSync(join(dir, "terms.html"), "utf8");
+  assert.match(own, /harmless Loxi&#39;s Apps, the FreePoster project/);
+  assert.doesNotMatch(own + readFileSync(join(dir, "index.html"), "utf8"), /Site run by|Loxi&#39;s Apps, Loxi/);
+  await app.inject({ method: "PUT", url: "/api/settings", headers: { host: `localhost:${config.port}` }, payload: { values: { SITE_OWNER_NAME: "Kim & Co" } } });
 
   assert.equal((await post("/api/redirect-page/tiktok-file", { name: "evil.html", content: "x" })).statusCode, 400);
   assert.equal((await post("/api/redirect-page/tiktok-file", { name: "tiktokAbc123.txt", content: "tiktok-developers-site-verification=abc" })).statusCode, 200);
