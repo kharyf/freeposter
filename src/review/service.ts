@@ -1,6 +1,6 @@
-// What a review does, whoever asks and wherever the user answers: an agent (or the window) asks for one, FreePoster
-// makes the exact file and writes the caption, the user decides on Telegram or in the window, and only an approval
-// makes a post: of that file, which the runner uploads only while it still has the approved hash.
+// What a review does, whoever asks: an agent (or the window) asks for one, FreePoster makes the exact file and writes
+// the caption, the user decides in the window, and only an approval makes a post: of that file, which the runner
+// uploads only while it still has the approved hash.
 import { publicSettings } from "../edit/settings.ts";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -13,21 +13,24 @@ import type { EditSettings } from "../edit/settings.ts";
 import type { Transcript, Word } from "../edit/transcribe.ts";
 import { queueEvent, type EventType } from "../notify.ts";
 import type { Publisher } from "../platforms/base.ts";
+import { photoSetSha, type PhotoSet } from "../photos.ts";
 import { captionTopicFor, checkDraft, coverOf, DuplicateError, type Draft } from "../posts.ts";
 import type { ProductionStore } from "../produce/store.ts";
 import type { Account, Platform, TikTokOptions } from "../types.ts";
-import { hashFile, makeMaster, makeViewCopy } from "./media.ts";
+import { hashFile, makeMaster } from "./media.ts";
 import { OPEN_STATES, ReviewStore, type Decision, type Reason, type Review, type ReviewDraft } from "./store.ts";
 
 export const DEFAULT_EXPIRY_HOURS = 72;
 const MIN_LIFETIME_MS = 15 * 60_000;
-/** A redo that's the agent's to make and no agent has read in this long: the user is told, once. */
-export const NUDGE_AFTER_MS = 10 * 60_000;
+/** A redo that's the agent's to make and no agent has read in this long: the window points it out to the user. */
+export const UNPICKED_AFTER_MS = 10 * 60_000;
 /** How long a redo counts as waiting for an agent (the event log keeps a week). */
 const AGENT_WINDOW_MS = 7 * 86_400_000;
 
 /** A file's `name` is the user's own file name (the path is FreePoster's copy): a blank caption is written about it. */
-export type Subject = { kind: "edit"; id: number } | { kind: "production"; id: number } | { kind: "file"; path: string; name?: string };
+export type Subject = { kind: "edit"; id: number } | { kind: "production"; id: number } | { kind: "file"; path: string; name?: string }
+  /** a campaign's photo carousel: image resources, in order, posted as they are */
+  | { kind: "photos"; photos: PhotoSet };
 
 export interface ReviewRequest {
   subject: Subject;
@@ -48,7 +51,6 @@ export interface ReviewRequest {
 export interface Prepared {
   masterPath: string;
   masterSha256: string;
-  viewPath: string;
   durationSec: number;
 }
 
@@ -58,14 +60,14 @@ export interface ReviewDeps {
   productions?: () => ProductionStore | undefined;
   /** data/reviews */
   dir?: string;
-  /** makes the master and the viewing copy (ffmpeg; a stand-in in tests) */
+  /** makes the master (ffmpeg; a stand-in in tests) */
   prepare?: (source: string, key: string, dir: string) => Promise<Prepared>;
   /** the master's speech, for a caption left blank */
   transcribe?: (path: string, sha256: string) => Promise<Transcript>;
   caption?: CaptionDeps;
 }
 
-/** What a decision call reports, for the Telegram toast and the window. */
+/** What a decision call reports, for the window. */
 export interface Outcome {
   ok: boolean;
   message: string;
@@ -76,8 +78,23 @@ const log = (id: number, msg: string) => console.log(`[review ${id}] ${msg}`);
 
 async function realPrepare(source: string, key: string, dir: string): Promise<Prepared> {
   const master = await makeMaster(source, key, dir);
-  const viewPath = await makeViewCopy(master.path, master.durationSec, join(dir, `view-${key}.mp4`));
-  return { masterPath: master.path, masterSha256: master.sha256, viewPath, durationSec: master.durationSec };
+  return { masterPath: master.path, masterSha256: master.sha256, durationSec: master.durationSec };
+}
+
+/** The set's hash, or null when an image is gone or changed since the post was made. */
+async function photosSha(photos: PhotoSet): Promise<string | null> {
+  for (const item of photos.items) {
+    if (!existsSync(item.path) || (await hashFile(item.path)) !== item.sha256) return null;
+  }
+  return photoSetSha(photos);
+}
+
+/** A photo post's "exact file": its images as they are (nothing is re-encoded until each platform's copy is made). */
+async function preparePhotos(photos: PhotoSet): Promise<Prepared> {
+  const sha = await photosSha(photos);
+  if (!sha) throw new Error("an image of this photo post changed or is gone since it was picked");
+  const cover = photos.items[photos.coverIndex]?.path ?? photos.items[0].path;
+  return { masterPath: cover, masterSha256: sha, durationSec: 0 };
 }
 
 /** "0:14", "1:02.5", "14s", "at 14 seconds" → seconds; null when the note names no time. */
@@ -102,18 +119,11 @@ export class ReviewService {
   dir: string;
   /** reviews being prepared in this process, and the work under way */
   busy = new Map<number, Promise<void>>();
-  /** called whenever a review's card needs sending or updating (the Telegram side pokes its sync) */
-  onChange: () => void = () => {};
   /**
    * Given a redo just decided, carries it out when FreePoster can by itself (Drive intake does, for its own edits)
    * and says what it did; null leaves it to the agent, which the redo event asks to make the change.
    */
   autoRedo: (r: Review) => string | null = () => null;
-  /**
-   * Tells the user that no agent has picked up a redo that's theirs to make (the Telegram side sends it under the
-   * card). Resolves true once the user was told; false leaves it to try again later.
-   */
-  nudge: (r: Review, text: string) => Promise<boolean> = async () => false;
   /**
    * Whether a campaign task is making this video right now (the campaign worker answers). Such a video goes to review
    * only from its campaign, so it can never be approved, and posted, twice.
@@ -170,6 +180,10 @@ export class ReviewService {
       const title = this.productions?.get(r.subjectId!)?.spec.title;
       return `Production ${r.subjectId}${title ? ` (${title})` : ""}`;
     }
+    if (r.subjectKind === "photos") {
+      const n = r.draft.photos?.items.length ?? 0;
+      return `The photo post (${n} ${n === 1 ? "photo" : "photos"})`;
+    }
     return r.subjectKind === "edit" ? `Edit ${r.subjectId}` : "The video";
   }
 
@@ -221,15 +235,21 @@ export class ReviewService {
       subjectId = p.id;
       revision = p.revision;
       topicName = p.spec.title ?? "";
+    } else if (q.subject.kind === "photos") {
+      if (q.via !== "campaign") throw new Error("only a campaign sends photo posts for review");
+      if (!q.subject.photos.items.length) throw new Error("a photo post needs at least one image");
+      source = q.subject.photos.items[q.subject.photos.coverIndex]?.path ?? q.subject.photos.items[0].path;
     } else {
       source = q.subject.path;
       topicName = q.subject.name ?? source;
     }
-    const captionTopic = captionTopicFor(q.caption, q.title, topicName);
+    const photos = q.subject.kind === "photos" ? q.subject.photos : undefined;
+    // A photo post has no speech to write a caption from: it keeps the caption it was sent with.
+    const captionTopic = photos ? null : captionTopicFor(q.caption, q.title, topicName);
     // Everything but the duplicate check, which needs the exact file's hash (it runs when the file is made).
     await checkDraft(this.store, this.deps.publishers, {
       sourcePath: source, sha256: "", caption: q.caption, title: q.title, accountIds: q.accountIds, tiktok: q.tiktok,
-      scheduledAt: q.scheduledAt, captionTopic,
+      scheduledAt: q.scheduledAt, captionTopic, ...(photos ? { photos } : {}),
     }, true);
 
     const now = Date.now();
@@ -240,13 +260,13 @@ export class ReviewService {
     const draft: ReviewDraft = {
       accountIds: q.accountIds, caption: q.caption, title: q.title, scheduledAt: q.scheduledAt, tiktok: q.tiktok,
       allowDuplicate: q.allowDuplicate, captionTopic, ...(q.keep !== undefined ? { keep: q.keep } : {}), ...(autoTypes ? { autoTypes } : {}),
+      ...(photos ? { photos } : {}),
     };
     const { review, superseded } = this.reviews.create({ subjectKind: q.subject.kind, subjectId, revision, sourcePath: source, draft, expiresAt, requestedVia: q.via });
     for (const id of superseded) log(id, `replaced by review ${review.id}`);
     log(review.id, `requested by ${q.via === "drive" ? "Drive intake" : q.via === "campaign" ? "a campaign" : `the ${q.via}`} for ${this.label(review).toLowerCase()}${autoTypes ? " (its types may post it without approval)" : ""}`);
     // Started before anything else can see it preparing, so it's prepared once.
     const work = autoTypes ? this.prepare(review) : null;
-    this.onChange();
     return { review, work };
   }
 
@@ -255,7 +275,6 @@ export class ReviewService {
   async tick() {
     this.resumeApproved();
     this.sweep();
-    await this.nudgeUnpicked().catch((err) => console.error(`reviews: nudge: ${(err as Error).message}`));
     // Each review is prepared once at a time; a tick also waits for preparations already under way.
     await Promise.all(this.reviews.inState("preparing").map((r) => this.busy.get(r.id) ?? this.prepare(r)));
   }
@@ -283,15 +302,11 @@ export class ReviewService {
         if (this.reviews.close(r.id, "expired")) {
           log(r.id, "expired");
           this.event(r, "review.expired", `Review ${r.id} of ${this.label(r).toLowerCase()} expired without a decision; ask for a new one if it should still go out.`);
-          this.onChange();
         }
         continue;
       }
       const stale = this.current(r);
-      if (stale && this.reviews.close(r.id, "superseded", stale)) {
-        log(r.id, `superseded: ${stale}`);
-        this.onChange();
-      }
+      if (stale && this.reviews.close(r.id, "superseded", stale)) log(r.id, `superseded: ${stale}`);
     }
   }
 
@@ -307,8 +322,8 @@ export class ReviewService {
       const stale = this.current(r);
       if (stale) { this.reviews.close(r.id, "superseded", stale); return; }
       const key = `${r.subjectKind}-${r.subjectId ?? `r${r.id}`}-r${r.revision}`;
-      log(r.id, "making the exact file");
-      const made = await (this.deps.prepare ?? realPrepare)(r.sourcePath, key, this.dir);
+      log(r.id, r.draft.photos ? "checking the photos" : "making the exact file");
+      const made = r.draft.photos ? await preparePhotos(r.draft.photos) : await (this.deps.prepare ?? realPrepare)(r.sourcePath, key, this.dir);
       const draft = { ...r.draft };
       if (draft.captionTopic) {
         const accounts = draft.accountIds.map((id) => this.store.account(id)).filter((a): a is Account => Boolean(a));
@@ -335,7 +350,6 @@ export class ReviewService {
             const why = (err as Error).message;
             log(r.id, `approved by its types, but couldn't be carried out yet: ${why}`);
             this.event(r, "review.failed", `Review ${r.id} of ${this.label(r).toLowerCase()} was approved by its types, but FreePoster couldn't finish it yet: ${why}. It tries again.`, { error: why, auto: true });
-            this.onChange();
           }
           return;
         }
@@ -346,19 +360,26 @@ export class ReviewService {
       log(r.id, "waiting for the user");
       this.event(r, "review.waiting", `${this.label(r)} is waiting for the user's decision (review ${r.id}). Don't ask them to approve in chat: they decide on the review itself.`,
         { duration_sec: made.durationSec, master_sha256: made.masterSha256 });
-      this.onChange();
     } catch (err) {
       const message = err instanceof DuplicateError ? `${err.message} (ask again with allow_duplicate if the user wants it posted again)` : (err as Error).message;
       log(r.id, `couldn't be prepared: ${message}`);
       if (this.reviews.close(r.id, "failed", message)) {
         this.event(r, "review.failed", `Review ${r.id} of ${this.label(r).toLowerCase()} couldn't be prepared: ${message}`, { error: message });
-        this.onChange();
       }
     }
   }
 
   /** The post the review covers, as checkDraft and createPost take it. */
   postDraft(r: Pick<Review, "draft" | "subjectKind" | "subjectId">, masterPath: string, masterSha256: string): Draft {
+    const photos = r.draft.photos;
+    if (photos) {
+      // A photo post's source is its first image and its hash the set's (as a window photo post's), so duplicate
+      // checks and the runner's per-image check work the same.
+      return {
+        sourcePath: photos.items[0].path, sha256: masterSha256, caption: r.draft.caption, title: r.draft.title, accountIds: r.draft.accountIds,
+        tiktok: r.draft.tiktok, scheduledAt: r.draft.scheduledAt, editId: null, requireEdit: false, captionTopic: null, cover: null, photos,
+      };
+    }
     return {
       sourcePath: masterPath, sha256: masterSha256, caption: r.draft.caption, title: r.draft.title, accountIds: r.draft.accountIds,
       tiktok: r.draft.tiktok, scheduledAt: r.draft.scheduledAt, editId: null, requireEdit: false, captionTopic: null,
@@ -374,13 +395,12 @@ export class ReviewService {
     if (r.expiresAt <= Date.now()) {
       if (this.reviews.close(r.id, "expired")) {
         this.event(r, "review.expired", `Review ${r.id} of ${this.label(r).toLowerCase()} expired without a decision.`);
-        this.onChange();
       }
       return "This review expired. Ask for it again.";
     }
     const stale = this.current(r);
     if (stale) {
-      if (this.reviews.close(r.id, "superseded", stale)) this.onChange();
+      this.reviews.close(r.id, "superseded", stale);
       return `There's a newer version: ${stale}.`;
     }
     return null;
@@ -406,12 +426,11 @@ export class ReviewService {
     const refused = await this.stillDecidable(r);
     if (refused) return { ok: false, message: refused, review: this.reviews.get(id) };
     // The file must still be the one that was shown.
-    const sha = r.masterPath && existsSync(r.masterPath) ? await hashFile(r.masterPath) : null;
+    const sha = r.draft.photos ? await photosSha(r.draft.photos) : r.masterPath && existsSync(r.masterPath) ? await hashFile(r.masterPath) : null;
     if (!sha || sha !== r.masterSha256) {
       const why = "the approved file changed or is gone";
       if (this.reviews.close(r.id, "failed", why)) {
         this.event(r, "review.failed", `Review ${r.id} can't be approved: ${why}. Ask for a new review.`, { error: why });
-        this.onChange();
       }
       return { ok: false, message: "The file changed since it was sent. Ask for it again.", review: this.reviews.get(id) };
     }
@@ -422,7 +441,6 @@ export class ReviewService {
       const why = (err as Error).message;
       if (this.reviews.close(r.id, "failed", why)) {
         this.event(r, "review.failed", `Review ${r.id} can't be posted any more: ${why}`, { error: why });
-        this.onChange();
       }
       return { ok: false, message: `It can't be posted: ${why}`, review: this.reviews.get(id) };
     }
@@ -442,11 +460,9 @@ export class ReviewService {
       // Kept for a later "post" line (or the user): approved, and nothing goes out.
       if (r.subjectKind === "edit") this.store.approveEdit(r.subjectId!);
       this.event(r, "review.approved", `${this.approver(r)} ${this.label(r).toLowerCase()} (review ${r.id}); it's kept in the library as ${r.draft.keep}, not posted.`, { kept_as: r.draft.keep, auto: r.auto });
-      this.onChange();
       return { ok: true, message: `Approved. It's kept in the library as ${r.draft.keep}; nothing was posted.`, review: this.reviews.get(r.id) };
     }
     const postId = this.makePost(r);
-    this.onChange();
     return { ok: postId !== null, message: postId !== null ? `Approved. Post ${postId} is going out.` : "Approved, but the post couldn't be made.", review: this.reviews.get(r.id) };
   }
 
@@ -505,7 +521,6 @@ export class ReviewService {
     const why = [d.reason && d.reason !== "none" ? d.reason : "", d.note ?? ""].filter(Boolean).join(": ");
     this.event(r, "review.rejected", `The user rejected ${this.label(r).toLowerCase()} (review ${r.id})${why ? ` (${why})` : ""}. Nothing was posted.`,
       { reason: d.reason ?? null, note: d.note ?? null });
-    this.onChange();
     return { ok: true, message: "Rejected. Nothing was posted.", review: this.reviews.get(id) };
   }
 
@@ -527,7 +542,12 @@ export class ReviewService {
     }
     const asked = `The user wants ${this.label(r).toLowerCase()} redone (review ${r.id})${d.reason ? `: ${d.reason}` : ""}${d.note ? `. Note: "${d.note}"` : ""}.`;
     const film = !done && this.agentFilm(decided);
-    if (film) {
+    if (!done && r.subjectKind === "photos" && r.requestedVia === "campaign") {
+      done = "its campaign picks the photos and writes the caption again";
+      log(r.id, done);
+      this.event(decided, "review.redo", `${asked} FreePoster is redoing it itself (${done}); the new photo post comes back to them for review. Nothing for you to do.`,
+        { reason: d.reason ?? null, note: d.note ?? null, at_sec: atSec, context, handled_by: "freeposter" });
+    } else if (film) {
       done = "FreePoster asked the agent for a new film";
       log(r.id, done);
       this.event(decided, "review.redo", `${asked} FreePoster asked the agent for a new film, with the note; it comes back to them for review. Nothing for you to do.`,
@@ -544,7 +564,6 @@ export class ReviewService {
       this.event(decided, "review.redo", `${asked} Call get_review, make the change with ${tool}, and tell them what you changed; ${next}.`,
         { reason: d.reason ?? null, note: d.note ?? null, at_sec: atSec, context, handled_by: "agent" });
     }
-    this.onChange();
     return { ok: true, message: done ? `Sent back for a redo: ${done}. The new version will come to you for review.` : "Sent back for a redo. The new version will come to you for review.", review: decided };
   }
 
@@ -579,19 +598,21 @@ export class ReviewService {
     return this.reviews.inState("redo").filter((r) => this.awaitingAgent(r)).sort((a, b) => (b.decidedAt ?? 0) - (a.decidedAt ?? 0));
   }
 
-  /** Tells the user about redos no agent has read for a while (by the feed, the webhook, or get_review). */
-  private async nudgeUnpicked() {
-    const before = Date.now() - NUDGE_AFTER_MS;
-    for (const r of this.reviews.inState("redo")) {
-      if (!r.decidedAt || r.decidedAt > before || !this.awaitingAgent(r)) continue;
-      const ev = this.redoEvent(r)!;
-      if (ev.readAt || ev.sentAt || ev.nudgedAt) continue;
-      const text = `No agent has picked up your redo of ${this.label(r).toLowerCase()} yet. Ask your agent to check FreePoster (it reads the redo with list_events or get_review ${r.id}), or open FreePoster to see it.`;
-      if (await this.nudge(r, text)) {
-        this.store.markEventNudged(ev.id);
-        log(r.id, "told the user no agent has picked up the redo yet");
-      }
-    }
+  /**
+   * Redos that are an agent's to make and that no agent has read for a while (by the feed, the webhook, or
+   * get_review), newest first, each with what to tell the user. The window shows them, so a redo never stalls silently.
+   */
+  unpicked(): { review: Review; message: string }[] {
+    const before = Date.now() - UNPICKED_AFTER_MS;
+    return this.agentTodo()
+      .filter((r) => r.decidedAt !== null && r.decidedAt <= before && !this.agentRead(r))
+      .map((r) => ({ review: r, message: `No agent has picked up your redo of ${this.label(r).toLowerCase()} yet. Ask your agent to check FreePoster (it reads the redo with list_events or get_review ${r.id}).` }));
+  }
+
+  /** Whether an agent has read the redo's event, from the feed or the webhook. */
+  private agentRead(r: Review): boolean {
+    const ev = this.redoEvent(r);
+    return Boolean(ev && (ev.readAt || ev.sentAt));
   }
 
   // ---- what an agent needs to act on a redo ----
@@ -666,7 +687,7 @@ export class ReviewService {
     return {
       id: r.id,
       state: r.state,
-      waiting_for: r.state === "pending" ? (r.step === "redo_note" ? "the user's redo note" : "the user's decision") : this.awaitingAgent(r) ? "the agent to make the redo" : null,
+      waiting_for: r.state === "pending" ? "the user's decision" : this.awaitingAgent(r) ? "the agent to make the redo" : null,
       subject: this.subjectView(r),
       label: this.label(r),
       accounts: r.draft.accountIds.map((id) => {
@@ -678,10 +699,11 @@ export class ReviewService {
       title: r.draft.title,
       schedule_at: iso(r.draft.scheduledAt),
       duration_sec: r.durationSec,
+      /** a photo post: how many images it has (the window shows each from /api/reviews/:id/photos/:index) */
+      photo_count: r.draft.photos ? r.draft.photos.items.length : null,
       master_sha256: r.masterSha256,
       expires_at: iso(r.expiresAt),
       requested_via: r.requestedVia,
-      sent_to_telegram: r.cardMessageId !== null,
       decided_at: iso(r.decidedAt),
       decided_via: r.decidedVia,
       reason: r.reason,

@@ -32,7 +32,7 @@ export function productionTools(opts: {
   producer: () => ProductionWorker | undefined;
   store: Store;
   publishers: Record<Platform, Publisher>;
-  /** where the user reviews: Telegram (paired or not) and the window */
+  /** where the user reviews: the window */
   reviewChannel: () => Record<string, unknown>;
   fail: (message: string) => Error;
 }): ToolDef[] {

@@ -95,6 +95,7 @@
   .tiktok-box .check input { margin: 0; }
   .banner { padding: 10px 14px; border-radius: 8px; margin: 0 24px; margin-top: 16px; white-space: pre-line; }
   .banner.err { background: color-mix(in srgb, var(--bad) 12%, transparent); color: var(--bad); }
+  #reviews .banner.warn { margin: 0 0 10px; background: color-mix(in srgb, var(--warn) 12%, transparent); color: var(--warn); }
   .banner.ok { background: color-mix(in srgb, var(--ok) 12%, transparent); color: var(--ok); }
   .banner:has(> .banner-close) { display: flex; align-items: flex-start; gap: 12px; }
   .banner-text { flex: 1; min-width: 0; }
@@ -247,6 +248,8 @@
   .filebtn span { display: inline-block; border: 1px solid var(--line); background: var(--bg); padding: 4px 10px; border-radius: 6px; cursor: pointer; font-size: 13px; }
 .review { border: 1px solid var(--line, #8883); border-radius: 10px; padding: 12px; margin-bottom: 12px; }
 .review video { display: block; width: 100%; max-height: 420px; background: #000; border-radius: 8px; margin: 8px 0; }
+  .review-photos { display: flex; gap: 6px; overflow-x: auto; margin: 8px 0; }
+  .review-photos img { height: 220px; width: auto; flex: none; border-radius: 8px; background: #000; }
 .review .review-cover { display: block; width: 120px; border-radius: 6px; margin: 4px 0; }
 .review .cap { white-space: pre-wrap; margin: 6px 0; }
 .review .fp { font-family: ui-monospace, monospace; font-size: 12px; }
@@ -447,6 +450,8 @@
   .cp-killed { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; background: var(--bad); color: #fff; border-radius: 8px; padding: 10px 14px; margin-bottom: 16px; font-weight: 600; }
   .cp-killed span { flex: 1; min-width: 200px; }
   .cp-killed button { background: #fff; color: var(--bad); border-color: #fff; font-weight: 600; }
+  .cp-stopall { display: flex; justify-content: flex-end; margin-bottom: 12px; }
+  .cp-stopall button { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 45%, var(--line)); }
   .cp-note { font-size: 13px; margin-top: 8px; white-space: pre-line; overflow-wrap: anywhere; }
   .cp-note.err { color: var(--bad); } .cp-note.ok { color: var(--ok); }
   .cp-note ul { margin: 4px 0 0; padding-left: 18px; }
@@ -501,24 +506,25 @@
   .cp-days button { width: 26px; height: 26px; padding: 0; font-size: 12px; font-weight: 600; }
   .cp-days button[aria-pressed=true] { background: var(--accent); border-color: var(--accent); color: #fff; }
   /* the model a change just switched: lit briefly so the user sees it moved (a fade only when motion is welcome) */
-  .cp-table select.cp-flash { outline: 2px solid var(--accent); outline-offset: 1px; background: color-mix(in srgb, var(--accent) 18%, var(--panel)); }
-  @media (prefers-reduced-motion: no-preference) { .cp-table select.cp-flash { animation: cp-flash 1.2s ease-out; } }
+  .cp-table select.cp-flash, .cp-table input.cp-flash { outline: 2px solid var(--accent); outline-offset: 1px; background: color-mix(in srgb, var(--accent) 18%, var(--panel)); }
+  @media (prefers-reduced-motion: no-preference) { .cp-table select.cp-flash, .cp-table input.cp-flash { animation: cp-flash 1.2s ease-out; } }
   @keyframes cp-flash { from { background: color-mix(in srgb, var(--accent) 40%, var(--panel)); } }
   .cp-table td.cp-id { font-family: ui-monospace, Consolas, monospace; color: var(--muted); white-space: nowrap; }
   .cp-table .cp-bad { outline: 2px solid var(--bad); outline-offset: 1px; border-radius: 4px; }
   .cp-table tr.idle td { background: color-mix(in srgb, var(--warn) 6%, transparent); }
-  /* the row whose film Claude is making now: a ring of light runs round it (a still ring when motion isn't welcome) */
+  /* a row (or Calendar entry) whose video is being made now: a ring of light runs round it (a still ring when motion isn't welcome) */
   @property --cp-ring { syntax: "<angle>"; inherits: false; initial-value: 0deg; }
-  .cp-table tr.cp-making { position: relative; }
+  .cp-table tr.cp-making, .cal .entry.making { position: relative; }
   .cp-table tr.cp-making td { background: color-mix(in srgb, var(--accent) 7%, transparent); }
-  .cp-table tr.cp-making::after {
+  .cp-table tr.cp-making::after, .cal .entry.making::after {
     content: ""; position: absolute; inset: 0; border-radius: 6px; padding: 2px; pointer-events: none;
     background: conic-gradient(from var(--cp-ring), transparent 0 55%, var(--trim) 75%, var(--accent) 88%, transparent 100%);
     -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor;
     mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); mask-composite: exclude;
   }
-  @media (prefers-reduced-motion: no-preference) { .cp-table tr.cp-making::after { animation: cp-ring 2.4s linear infinite; } }
-  @media (prefers-reduced-motion: reduce) { .cp-table tr.cp-making::after { background: var(--accent); } }
+  .cal .entry.making::after { border-radius: 4px; }
+  @media (prefers-reduced-motion: no-preference) { .cp-table tr.cp-making::after, .cal .entry.making::after { animation: cp-ring 2.4s linear infinite; } }
+  @media (prefers-reduced-motion: reduce) { .cp-table tr.cp-making::after, .cal .entry.making::after { background: var(--accent); } }
   @keyframes cp-ring { to { --cp-ring: 360deg; } }
   .cp-tasks .st.cp-making-now { color: var(--accent); font-weight: 600; }
   .cp-table .cp-del { padding: 2px 8px; }
@@ -599,7 +605,7 @@
 </div>
 <div class="panel" id="panel-agents" data-tab="agents" role="tabpanel" hidden>
   <div id="agents">
-      <p class="muted" style="margin-top:0">Claude Code, Codex, Cursor, Hermes or any other agent that speaks MCP can work with FreePoster through its MCP server, built in while FreePoster runs. Point your agent at this address:</p>
+      <p class="muted" style="margin-top:0">Claude Code, Codex, Cursor or any other agent that speaks MCP can work with FreePoster through its MCP server, built in while FreePoster runs. Point your agent at this address:</p>
       <div id="agentsBody"></div>
   </div>
 </div>
@@ -677,7 +683,7 @@
 </div>
 <div class="panel" id="panel-reviews" data-tab="reviews" role="tabpanel" hidden>
   <div id="reviewsSection">
-      <p class="muted" style="margin-top:0">Videos your agent asked to post, and edits of videos from your Drive folder. Nothing goes out until you approve it, here or on Telegram.</p>
+      <p class="muted" style="margin-top:0">Videos your agent asked to post, and edits of videos from your Drive folder. Nothing goes out until you approve it here.</p>
       <div id="reviews"></div>
   </div>
 </div>
@@ -1250,6 +1256,13 @@ function onTabShown(id) {
   else if (id === "analytics") showAnalytics();
   else if (id === "campaigns") loadCampaigns();
   else if (id === "console") startConsolePoll();
+  else if (id === "newpost") resourcesChanged();
+}
+
+/** Resources were added, removed or renamed (here, or maybe by an agent): New Post's pickers show the sets as they are now. */
+function resourcesChanged() {
+  if (photosMode()) void loadPhotoResources();
+  if (editSets.length) void loadEditResources();
 }
 
 // ---- Console tab: live, read-only, searchable view of this session's output (GET /api/console) ----
@@ -1600,20 +1613,19 @@ function stepHtml(step) {
       </div></details>
       <h2 style="margin-top:16px">Your agent</h2>
       <p>Any agent connected to FreePoster (see <em>AI agents</em> on the home screen) learns what happened from FreePoster's event feed: when a video is ready, how you decided on a review, what to redo, which posts went out. It reads the feed with its <code>list_events</code> and <code>wait_for_events</code> tools, so nothing here is needed for that.</p>
-      <p>If your agent runs all the time and takes webhooks (Hermes Agent, n8n, your own server), FreePoster can also push each event to it the moment it happens. Each one is signed with the secret below, both the <a href="https://www.standardwebhooks.com/" target="_blank" rel="noopener">Standard Webhooks</a> way and as <code>X-Webhook-Signature-V2</code>.</p>
+      <p>If your agent runs all the time and takes webhooks (n8n, your own server, any agent with a webhook receiver), FreePoster can also push each event to it the moment it happens. Each one is signed with the secret below, both the <a href="https://www.standardwebhooks.com/" target="_blank" rel="noopener">Standard Webhooks</a> way and as <code>X-Webhook-Signature-V2</code>.</p>
       <div class="grid2">
         ${field("NOTIFY_WEBHOOK_URL", "Webhook address", "Blank pushes nothing (agents still read the feed).")}
         ${field("NOTIFY_WEBHOOK_SECRET", "Webhook secret", "The same text as in your agent's webhook settings.")}
       </div>
-      <p><button type="button" data-produce="webhook-test">Send a test event</button> <button type="button" data-produce="webhook-hermes">Fill in Hermes Agent's address</button> <span id="webhookTest"></span></p>
+      <p><button type="button" data-produce="webhook-test">Send a test event</button> <span id="webhookTest"></span></p>
       <h3 style="margin-top:12px">Campaign films</h3>
       ${settings.prefs["agent.launch.status"] ? `<div class="muted">Claude Code: ${esc(settings.prefs["agent.launch.status"])}</div>` : ""}
       <div class="grid2"><div class="field"><label for="p_language">Film language</label>
         <input id="p_language" data-pref="agent.language" value="${esc(settings.prefs["agent.language"])}" autocomplete="off" spellcheck="false">
         <div class="hint">The language agent films are made in, like en or pt-BR.</div></div></div>
-      <h2 style="margin-top:16px">Review on Telegram</h2>
-      <p>Your agent can't post on its own, and Drive videos wait for you too. When a video is ready to post, FreePoster sends you the exact file on Telegram with <strong>Approve</strong>, <strong>Reject</strong> and <strong>Redo</strong> buttons, and shows it here under <em>Waiting for your review</em>. Only those buttons post anything; telling your agent "yes" doesn't.</p>
-      <div id="tgBody" class="muted">Loading…</div>`;
+      <h2 style="margin-top:16px">Reviews</h2>
+      <p>Your agent can't post on its own, and Drive videos wait for you too. When a video is ready to post, FreePoster shows you the exact file under <em>Waiting for your review</em> with <strong>Approve</strong>, <strong>Request changes</strong> and <strong>Reject</strong>. Only those buttons post anything; telling your agent "yes" doesn't.</p>`;
   }
   if (step.id === "limits") {
     return `<h1>Limits</h1>
@@ -1668,7 +1680,7 @@ function renderSetup() {
     </div>`;
   renderStepList();
   if (step.id === "drive") { if (driveView) renderDrive(driveView); else void loadDrive(); }
-  if (step.id === "production") { void loadProductionHealth(); void loadWangpModels(); void loadTelegram(); }
+  if (step.id === "production") { void loadProductionHealth(); void loadWangpModels(); }
 }
 
 /** The side list of steps and the dropdown that stands in for it in a narrow area. */
@@ -1768,8 +1780,6 @@ $("setup").addEventListener("click", async (e) => {
   if (redirect === "folder") return makeRedirectFolder();
   if (redirect === "show") return fetch("/api/redirect-page/show", { method: "PUT" });
   if (e.target.closest("[data-r2-test]")) return testPhotoHosting();
-  const tgButton = e.target.closest("[data-tg]");
-  if (tgButton) return void telegramAction(tgButton);
   const produce = e.target.closest("[data-produce]");
   if (produce) return produceAction(produce);
   if (nav === "next" || nav === "skip" || nav === "accept") {
@@ -1817,83 +1827,6 @@ async function loadProductionHealth() {
     + (h.webhook.lastError ? `<div class="banner err" style="margin:8px 0 0">The webhook last failed: ${esc(h.webhook.lastError)}</div>` : "");
 }
 
-// ---- Telegram reviews (setup) ----
-
-let tgPoll;
-async function loadTelegram() {
-  const box = $("tgBody");
-  clearTimeout(tgPoll);
-  if (!box) return;
-  const res = await fetch("/api/telegram");
-  if (!res.ok) { box.textContent = "Telegram reviews aren't available in this FreePoster."; return; }
-  const t = await res.json();
-  box.classList.remove("muted");
-  const err = t.error ? `<div class="banner err" style="margin:8px 0">${esc(t.error)}</div>` : "";
-  if (!t.configured) {
-    box.innerHTML = `
-      <div class="field"><label>Which bot</label>
-        <label class="row" style="font-weight:400"><input type="radio" name="tgMode" value="own" checked style="width:auto;margin:0"> A separate bot only FreePoster uses</label>
-        <label class="row" style="font-weight:400"><input type="radio" name="tgMode" value="shared" style="width:auto;margin:0"> The bot my agent already talks to me through</label>
-        <div class="hint">A separate bot comes from @BotFather and works with any agent: FreePoster reads its messages itself, and reviews stay out of your agent's chat. With your agent's own bot, reviews arrive in the same chat, but only one program can read a bot's messages, so your agent must pass FreePoster's taps on to it (its relay, see docs/agents.md).${t.hermes?.detected ? " Hermes Agent has a ready-made plugin for this; its token is <code>TELEGRAM_BOT_TOKEN</code> in <code>%LOCALAPPDATA%\\hermes\\.env</code>." : ""}</div></div>
-      <div class="field"><label for="tgToken">Bot token</label><input id="tgToken" type="password" autocomplete="off" placeholder="123456789:AA…"></div>
-      <p><button type="button" data-tg="connect">Connect</button></p>${err}`;
-    return;
-  }
-  const shared = t.mode === "shared";
-  const p = t.hermes;
-  const pairLine = t.paired
-    ? `<span class="check-ok">✓ Paired with ${esc(t.paired)}</span>`
-    : t.pairCode
-      ? `To pair, send <code>${shared ? `/freeposter ${esc(t.pairCode)}` : esc(t.pairCode)}</code> to <strong>@${esc(t.bot)}</strong> in a private chat (within 15 minutes).${shared ? ` Set up your agent's relay first${p?.detected ? " (for Hermes, install and enable the plugin below)" : ""}: it passes the code on.` : ""}`
-      : `<button type="button" data-tg="pair">Get a pairing code</button>`;
-  const relay = shared ? `
-      <div style="margin-top:10px"><strong>Your agent's relay</strong>
-        <div class="muted">Your agent reads this bot's messages, so it passes FreePoster's on: taps on buttons whose data starts with <code>fp:</code>, replies to messages starting "🔁 FreePoster redo", and <code>/freeposter</code>. It POSTs each raw Telegram update to the address below, signed with the relay secret (docs/agents.md).</div>
-        ${copyBox(t.relayUrl)}
-        <div id="tgRelaySecret"><button type="button" data-tg="secret">Show the relay secret</button></div>
-        ${t.lastRelay ? `<div class="muted">Last update passed on ${new Date(t.lastRelay).toLocaleString()}</div>` : `<div class="muted">Nothing passed on yet.</div>`}</div>` : "";
-  const plugin = shared && p?.detected ? `
-      <div style="margin-top:10px"><strong>Hermes Agent plugin</strong> <span class="muted">(a ready-made relay)</span>
-        <div>${p.installed && p.configured ? `<span class="check-ok">✓ installed</span>` : `<span class="check-bad">✗ not installed</span>`} <span class="muted">${esc(p.dir)}</span></div>
-        <div>${p.enabled ? `<span class="check-ok">✓ enabled in Hermes</span>` : `<span class="check-bad">✗ not enabled</span> <span class="muted">run <code>hermes plugins enable freeposter-review</code>, then restart Hermes</span>`}</div>
-        <p><button type="button" data-tg="plugin">${p.installed && p.configured ? "Reinstall the plugin" : "Install the plugin"}</button></p></div>` : "";
-  box.innerHTML = `
-      <div><span class="check-ok">✓ @${esc(t.bot)}</span> <span class="muted">${shared ? "your agent's bot: it reads the messages and passes FreePoster's on" : "FreePoster's own bot"}</span></div>
-      <div style="margin-top:6px">${pairLine}</div>${relay}${plugin}${err}
-      <p><button type="button" data-tg="test" ${t.paired ? "" : "disabled"}>Send a test message</button> <button type="button" data-tg="disconnect">Disconnect</button> <span id="tgResult"></span></p>`;
-  if (!t.paired) tgPoll = setTimeout(loadTelegram, 3000);
-}
-
-async function telegramAction(button) {
-  const action = button.dataset.tg;
-  button.disabled = true;
-  const call = async (method, url, body) => {
-    const res = await fetch(url, { method, ...(body ? { headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : {}) });
-    if (!res.ok) throw new Error((await res.json()).error);
-    return res.json();
-  };
-  try {
-    if (action === "connect") {
-      const mode = document.querySelector("input[name=tgMode]:checked")?.value ?? "own";
-      await call("PUT", "/api/telegram", { token: $("tgToken").value, mode });
-    } else if (action === "pair") await call("POST", "/api/telegram/pair");
-    else if (action === "plugin") await call("POST", "/api/telegram/plugin");
-    else if (action === "secret") {
-      const { secret } = await call("GET", "/api/telegram/relay-secret");
-      $("tgRelaySecret").innerHTML = copyBox(secret);
-      return;
-    }
-    else if (action === "test") { await call("POST", "/api/telegram/test"); }
-    else if (action === "disconnect") { if (!confirm("Stop sending reviews to Telegram? They'll still show here.")) return; await call("DELETE", "/api/telegram"); }
-    await loadTelegram();
-    if (action === "test" && $("tgResult")) $("tgResult").innerHTML = `<span class="check-ok">✓ sent</span>`;
-  } catch (err) {
-    $("setupError").innerHTML = `<div class="banner err" style="margin:16px 0 0">${esc(err.message)}</div>`;
-  } finally {
-    button.disabled = false;
-  }
-}
-
 // ---- reviews waiting for the user ----
 
 const REASONS = [["cuts", "Cuts"], ["captions", "Captions"], ["framing", "Framing"], ["sound", "Sound"], ["zooms", "Zooms"], ["other", "Something else"]];
@@ -1906,9 +1839,9 @@ let reviewCount = null; // unknown until the first load, so page load never puls
 async function loadReviews() {
   const res = await fetch("/api/reviews");
   if (!res.ok) return;
-  const { pending } = await res.json();
+  const { pending, unpicked = [] } = await res.json();
   // Redraw only when the list changes, so a playing video or a half-typed note isn't wiped.
-  const key = JSON.stringify(pending.map((r) => [r.id, r.state, r.waiting_for, r.sent_to_telegram]));
+  const key = JSON.stringify([pending.map((r) => [r.id, r.state, r.waiting_for]), unpicked.map((u) => u.id)]);
   if (key === reviewsShown) return;
   reviewsShown = key;
   const grew = reviewCount !== null && pending.length > reviewCount;
@@ -1918,19 +1851,21 @@ async function loadReviews() {
     const holder = collapsedHolder();
     if (holder) pulseToggle(holder); else pulseTab("reviews");
   }
-  $("reviews").innerHTML = !pending.length ? `<div class="muted">Nothing waiting for review.</div>` : pending.map((r) => `
+  // Redos you asked for that no agent has picked up: said here, so they never stall silently.
+  const stalled = unpicked.map((u) => `<div class="banner warn" data-unpicked="${u.id}">${esc(u.message)}</div>`).join("");
+  $("reviews").innerHTML = stalled + (!pending.length ? `<div class="muted">Nothing waiting for review.</div>` : pending.map((r) => `
     <div class="review" data-review="${r.id}">
       <div><strong>${esc(r.label)}</strong>${r.duration_sec ? ` <span class="muted">· ${r.duration_sec.toFixed(1)} s</span>` : ""}</div>
-      ${r.state === "preparing" ? `<div class="muted">Making the exact file${r.caption_pending ? " and writing the caption" : ""}…</div>` : `
-      <video src="${esc(r.videoUrl)}" controls playsinline preload="metadata"></video>
+      ${r.state === "preparing" ? `<div class="muted">${r.photo_count ? "Checking the photos" : "Making the exact file"}${r.caption_pending ? " and writing the caption" : ""}…</div>` : `
+      ${r.photoUrls ? `<div class="review-photos">${r.photoUrls.map((u, i) => `<img src="${esc(u)}" alt="Photo ${i + 1} of ${r.photoUrls.length}" loading="lazy">`).join("")}</div>`
+        : `<video src="${esc(r.videoUrl)}" controls playsinline preload="metadata"></video>`}
       <div>${r.accounts.map((a) => `<span class="row" style="display:inline-flex">${a.platform ? icon(a.platform) : ""}${esc(a.name)}</span>`).join(" ")}</div>
-      <div class="muted">${r.schedule_at ? `Posts ${new Date(r.schedule_at).toLocaleString()}` : "Posts as soon as you approve"} · decide by ${new Date(r.expires_at).toLocaleString()}${r.sent_to_telegram ? " · also on Telegram" : ""}</div>
+      <div class="muted">${r.schedule_at ? `Posts ${new Date(r.schedule_at).toLocaleString()}` : "Posts as soon as you approve"} · decide by ${new Date(r.expires_at).toLocaleString()}</div>
       ${r.title && r.title !== r.caption ? `<div><span class="muted">Title:</span> ${esc(r.title)}</div>` : ""}
       <div class="cap">${esc(r.caption)}</div>
       ${(r.notes ?? []).map((n) => `<div class="muted">Note: ${esc(n)}</div>`).join("")}
       ${r.coverUrl ? `<div class="muted">Cover</div><img class="review-cover" src="${esc(r.coverUrl)}" alt="The cover frame" loading="lazy">` : ""}
       <div class="muted fp">File ${esc((r.master_sha256 ?? "").slice(0, 16))}…</div>
-      ${r.waiting_for === "the user's redo note" ? `<div class="muted">Waiting for your redo note on Telegram.</div>` : ""}
       <div class="decide">
         <button type="button" class="primary" data-decide="approve">Approve</button>
         <button type="button" data-decide="redo" aria-pressed="false">Request changes</button>
@@ -1943,7 +1878,7 @@ async function loadReviews() {
         <textarea></textarea>
         <div class="decide"><button type="button" class="go" data-decide="send"></button><button type="button" data-decide="cancel">Cancel</button></div>
       </div>`}
-    </div>`).join("");
+    </div>`).join(""));
 }
 
 $("reviews").addEventListener("click", async (e) => {
@@ -2001,11 +1936,6 @@ async function produceAction(button) {
       settings = await saved.json();
       const res = await fetch("/api/notify/test", { method: "POST" });
       $("webhookTest").innerHTML = res.ok ? `<span class="check-ok">✓ delivered</span>` : `<span class="check-bad">✗ ${esc((await res.json()).error)}</span>`;
-    } else if (action === "webhook-hermes") {
-      // Hermes Agent's webhook adapter, with a route named freeposter (docs/hermes.md); the secret is still the user's.
-      const url = $("stepBody").querySelector("[data-key='NOTIFY_WEBHOOK_URL']");
-      if (url) url.value = "http://localhost:8644/webhooks/freeposter";
-      $("webhookTest").innerHTML = `<span class="muted">Now set the secret to the one in Hermes's <code>freeposter</code> route, and send a test event.</span>`;
     }
   } catch (err) {
     $("setupError").innerHTML = `<div class="banner err" style="margin:16px 0 0">${esc(err.message)}</div>`;
@@ -2536,16 +2466,22 @@ function syncPostKind() {
   $("captionHint").textContent = photos ? "(required for photo posts)" : "(leave blank and your AI provider writes it, and the title if that's blank too)";
   $("caption").placeholder = photos ? "Describe the photos (required for photo posts)" : "Blank: your AI provider writes it from what's said, or from the on-screen text, before it posts";
   applyPhotoTargets();
-  if (photos && !photoSets.length) void loadPhotoResources();
+  if (photos) void loadPhotoResources();
   syncTikTokKind();
   updateCounters();
   renderTikTok();
   syncWhen();
 }
 
+/** The last /api/resources answer the picker drew, so a reload that finds nothing new leaves it alone. */
+let photoSetsSig = null;
 async function loadPhotoResources() {
-  let fallback;
-  try { const body = await (await fetch("/api/resources")).json(); photoSets = body.sets; fallback = String(body.defaultSetId); } catch { photoSets = []; }
+  let fallback, sets;
+  try { const body = await (await fetch("/api/resources")).json(); sets = body.sets; fallback = String(body.defaultSetId); } catch { return; }
+  const sig = JSON.stringify([sets, fallback]);
+  if (sig === photoSetsSig) return;
+  photoSetsSig = sig;
+  photoSets = sets;
   const was = $("photoSet").value;
   $("photoSet").innerHTML = photoSets.map((s) => `<option value="${s.id}">${esc(s.name)}</option>`).join("");
   const pick = was && photoSets.some((s) => String(s.id) === was) ? was : fallback;
@@ -2613,6 +2549,8 @@ $("photoPicker").addEventListener("change", (e) => {
   if (e.target.name === "photoCover") photoCover = Number(e.target.value);
 });
 $("photoSet").addEventListener("change", () => { photoPick = []; photoCover = null; drawPhotoPicker(); });
+// Resources an agent adds over the API or MCP show up too (a reload that finds nothing new redraws nothing).
+setInterval(() => { if (photosMode() && !panelEl("newpost").hidden) void loadPhotoResources(); }, 15000);
 for (const r of document.querySelectorAll('input[name="postKind"]')) r.addEventListener("change", syncPostKind);
 
 async function submitPhotos(allowDuplicate = false) {
@@ -2969,7 +2907,7 @@ function renderDrive(v) {
     <label for="driveFolder">Folder link</label>
     <input id="driveFolder" type="text" placeholder="https://drive.google.com/drive/folders/…" value="${esc(v.folderUrl ?? "")}">
     <div class="muted">Name each video <code>name_date_time_style_set_RAW</code>, like <code>Gatekeeping_11.1.26_5.30.pm_Basic_PersonalBrand</code>. Underscores only separate the parts, and every part after the name may be left off: no time posts as soon as possible that day; no date uses the day it was uploaded; no style uses the default <a href="#" class="link" data-open-tab="styles">editing style</a>; no set uses the <strong>Default</strong> account set (a set is written without its spaces). Add <code>_RAW</code> at the end for a video you've already edited: FreePoster posts it as it is, with no edit of its own. A name FreePoster can't read clearly is refused, with the reason. Videos already in the folder when you add it are left alone.</div>
-    <div class="muted" style="margin-top:8px">The style and set are fixed when a video arrives; changing a default later doesn't move videos already on their way. See them all on the <a href="#" class="link" data-open-tab="calendar">Calendar</a>. Each edit waits for your review first: on Telegram once it's set up (<a href="#" data-setup="production">Setup → Review on Telegram</a>), and under <strong>Waiting for your review</strong> here. Approve schedules it; Reject posts nothing; Redo makes a new edit that comes back to you. <code>_RAW</code> videos skip the review.</div>
+    <div class="muted" style="margin-top:8px">The style and set are fixed when a video arrives; changing a default later doesn't move videos already on their way. See them all on the <a href="#" class="link" data-open-tab="calendar">Calendar</a>. Each edit waits for your review first, under <strong>Waiting for your review</strong> here. Approve schedules it; Reject posts nothing; Redo makes a new edit that comes back to you. <code>_RAW</code> videos skip the review.</div>
     <div class="muted" style="margin-top:8px">Your AI providers (see <strong>AI Providers</strong>) write each video's title and caption from what's said in it, or, when nobody speaks, from its on-screen text and what it shows (a few still frames are sent to the provider). If they can't tell what a video is about, the caption is <code>#fyp</code>; you can change it under Upcoming before it posts.</div>
     <div class="actions"><button type="button" id="driveSave">Save</button><button type="button" id="driveDisconnect">Disconnect</button></div>`;
 }
@@ -3119,6 +3057,7 @@ async function showResources() {
       </form>
       ${s.resources.length ? `<div class="res-grid">${s.resources.map(resourceCard).join("")}</div>` : `<div class="muted">${esc(RES_EMPTY)}</div>`}
     </section>`).join("");
+  resourcesChanged();
 }
 
 async function uploadResources(setId, files) {
@@ -3362,7 +3301,7 @@ async function loadCalendar() {
     const items = (byDay.get(dayKey(d)) ?? []).sort((a, b) => a.at - b.at);
     cells.push(`<div class="day ${d.getMonth() !== calMonth.getMonth() ? "other" : ""} ${dayKey(d) === today ? "today" : ""}">
       <span class="num">${d.getDate()}</span>
-      ${items.map((e) => `<button type="button" class="entry ${entryKind(e)}" data-entry="${esc(e.key)}" title="${esc(`${calTime(e.at)} ${e.name} — ${entrySettings(e)} — ${e.status}`)}">
+      ${items.map((e) => `<button type="button" class="entry ${entryKind(e)}${e.making ? " making" : ""}" data-entry="${esc(e.key)}" title="${esc(`${calTime(e.at)} ${e.name} — ${entrySettings(e)} — ${e.status}`)}">
         <div class="n"><span class="t">${esc(calTime(e.at))}</span> ${esc(e.name)}</div>
         <div class="s">${esc(entrySettings(e))}</div></button>`).join("")}
     </div>`);
@@ -3932,7 +3871,8 @@ function renderCampaigns() {
     $("cpAi").title = "Campaigns and labels stop for the day at either limit; captions and edits aren't counted against it";
   }
   $("cpKilled").innerHTML = cp.killed ? `<div class="cp-killed" role="status"><span>Campaigns are stopped. Nothing is made or posted for any campaign until you resume.</span>
-    <button type="button" id="cpResume">Resume</button></div>` : "";
+    <button type="button" id="cpResume">Resume</button></div>`
+    : cp.campaigns.length ? `<div class="cp-stopall"><button type="button" class="danger" id="cpStopAll">Stop all campaigns</button></div>` : "";
   renderCpLibrary();
   // Each table keeps its sideways scroll across a redraw (the wide tables are read scrolled to the right).
   const scrolled = {};
@@ -4091,7 +4031,9 @@ function cpChip(c) {
 
 const CP_DAY_LETTER = { sun: "S", mon: "M", tue: "T", wed: "W", thu: "T", fri: "F", sat: "S" };
 const CP_DAY_NAME = { sun: "Sunday", mon: "Monday", tue: "Tuesday", wed: "Wednesday", thu: "Thursday", fri: "Friday", sat: "Saturday" };
-const CP_QTY = [1, 10], CP_SEC = [5, 300];
+const CP_QTY = [1, 10], CP_SEC = [5, 300], CP_PHOTOS = [1, 35];
+/** A row's Length bounds: a Create row with a Slideshow style counts photos, any other seconds. */
+const cpLengthRange = (r) => (FreePosterRows.isPhotoRow(r, cpCtx()) ? CP_PHOTOS : CP_SEC);
 
 /** The table as this window has it: an edit not yet saved, else the campaign's own. */
 const cpRowsOf = (c) => cpRows[c.id] ?? c.rows ?? [];
@@ -4103,7 +4045,7 @@ const cpDefaultStyle = () => (status.editingStyles ?? []).find((s) => s.isDefaul
 
 /** What the table's rules (public/campaign-rows.js) know about this window: the styles, Lemo styles and models it can offer. */
 const cpCtx = () => ({
-  styles: (status.editingStyles ?? []).map((s) => ({ id: s.id, name: s.name })),
+  styles: (status.editingStyles ?? []).map((s) => ({ id: s.id, name: s.name, photos: Boolean(s.photos) })),
   lemo: cp?.looks ?? [],
   lemoInstalled: cp?.lemoInstalled ?? false,
   models: cp?.models ?? [],
@@ -4148,6 +4090,7 @@ function cpRowHtml(c, r, withModel, withVideo) {
   const ctx = cpCtx();
   const agent = r.origin === "agent";
   const drive = r.origin === "drive";
+  const photoRow = FreePosterRows.isPhotoRow(r, ctx); // a Slideshow row: a photo carousel, its Length counting photos
   // An Agent row's style can still be unchosen: say so rather than show the first style as if it were picked.
   const styleOpts = (agent && r.style === null ? `<option value="" selected>Choose a Lemo style</option>` : "") + cpGroupOptions(FreePosterRows.styleGroups(r, ctx), r.style);
   const lemo = FreePosterRows.isLemo(r.style) ? ctx.lemo.find((l) => l.key === r.style) : null;
@@ -4171,7 +4114,9 @@ function cpRowHtml(c, r, withModel, withVideo) {
     title="${CP_DAY_NAME[d]}" aria-label="${CP_DAY_NAME[d]}">${CP_DAY_LETTER[d]}</button>`).join("");
   const issues = cpRowIssues(r);
   const making = cp?.making && cp.making.campaignId === c.id && cp.making.rowId === r.id ? cp.making : null;
-  return `<tr class="${[issues.length ? "idle" : "", making ? "cp-making" : ""].join(" ").trim()}"${making ? ` title="${esc(cpMakingWords(making))}"` : ""}>
+  const producing = making ? null : (cp?.producing ?? []).find((p) => p.campaignId === c.id && p.rowId === r.id);
+  const makingTitle = making ? cpMakingWords(making) : producing ? cpProducingWords(producing) : "";
+  return `<tr class="${[issues.length ? "idle" : "", makingTitle ? "cp-making" : ""].join(" ").trim()}"${makingTitle ? ` title="${esc(makingTitle)}"` : ""}>
     <td class="cp-id" title="This video's id">${FreePosterRows.hexId(r.id)}</td>
     <td><select ${f("origin")} aria-label="Origin">${cpGroupOptions([{ label: "", options: FreePosterRows.originOptions(r, ctx) }], r.origin)}</select></td>
     ${withModel ? `<td>${modelCell}</td>` : ""}
@@ -4186,10 +4131,10 @@ function cpRowHtml(c, r, withModel, withVideo) {
     <td><span class="cp-time${marked && !tp ? " cp-bad" : ""}" title="${tp ? "" : "A post time is needed"}"><select ${f("hour")} aria-label="Hour">${hours.join("")}</select>:<select ${f("minute")} aria-label="Minute" ${tp ? "" : "disabled"}>${minutes.join("")}</select>
       <select ${f("ampm")} aria-label="AM or PM" ${tp ? "" : "disabled"}><option value="am" ${tp?.pm ? "" : "selected"}>AM</option><option value="pm" ${tp?.pm ? "selected" : ""}>PM</option></select></span></td>
     <td><div class="cp-days${marked && !r.days.length ? " cp-bad" : ""}" role="group" aria-label="Days">${days}</div></td>
-    <td><input type="number" ${f("sec")} min="${CP_SEC[0]}" max="${CP_SEC[1]}" step="1" value="${r.sec === null ? "" : esc(r.sec)}" aria-label="Length in seconds"
-      title="${drive ? "Seconds; for a Drive file, recorded for analytics only" : "Seconds"}"></td>
+    <td><input type="number" ${f("sec")}${flash === "sec" ? ` class="cp-flash"` : ""} min="${photoRow ? CP_PHOTOS[0] : CP_SEC[0]}" max="${photoRow ? CP_PHOTOS[1] : CP_SEC[1]}" step="1" value="${r.sec === null ? "" : esc(r.sec)}" aria-label="${photoRow ? "Number of photos" : "Length in seconds"}"
+      title="${photoRow ? "Photos in the carousel (1 to 35); they're picked from the images tagged in Instructions" : drive ? "Seconds; for a Drive file, recorded for analytics only" : "Seconds"}"></td>
     <td><input type="text" class="cp-rtext" ${f("text")} maxlength="2000" value="${esc(r.text)}"
-      aria-label="${drive ? "File name" : "Instructions"}" placeholder="${drive ? "File name, e.g. Gatekeeping" : agent ? "Instructions for the agent (optional)" : "Instructions for the script (optional)"}"></td>
+      aria-label="${drive ? "File name" : "Instructions"}" placeholder="${drive ? "File name, e.g. Gatekeeping" : agent ? "Instructions for the agent (optional)" : photoRow ? "Tag the photos to post, e.g. @storefront @menu" : "Instructions for the script (optional)"}"></td>
     <td><button type="button" class="cp-del" data-cp-del="${c.id}:${r.id}" data-focus="cp-del-${c.id}-${r.id}" title="Remove video" aria-label="Remove video">×</button></td>
   </tr>`;
 }
@@ -4213,6 +4158,11 @@ function cpMakingWords(m) {
   return `Claude is making it now (${how})`;
 }
 
+/** What FreePoster is doing on a video it's making itself: "FreePoster is making it now (making the video)". */
+function cpProducingWords(p) {
+  return `FreePoster is making it now (${CP_STATE_WORD[p.state] ?? p.state})`;
+}
+
 function cpTaskHtml(t) {
   const ch = t.choices ?? {};
   const name = ch.libraryName ? ` ${esc(ch.libraryName)}` : t.kind === "post" ? ` “${esc(ch.instruction?.name ?? "")}”` : t.kind === "rule" ? " (from a rule)" : "";
@@ -4225,8 +4175,9 @@ function cpTaskHtml(t) {
   if (waiting) notes.push(ch.waiting);
   const retry = t.state === "failed" ? ` <button type="button" data-cp-retry="${t.id}" data-focus="cp-retry-${t.id}" title="Run this video again from the step that failed">Retry</button>` : "";
   const making = cp?.making?.taskId === t.id ? cp.making : null;
+  const producing = !making && (cp?.producing ?? []).some((p) => p.taskId === t.id);
   const word = making ? cpMakingWords(making) : waiting ? "Waiting for tomorrow's AI budget" : CP_STATE_WORD[t.state] ?? t.state;
-  return `<li><span class="st ${esc(t.state)}${making ? " cp-making-now" : ""}">${esc(word)}</span> · ${esc(t.kind)}${name}${bits ? ` · ${bits}` : ""}${retry}
+  return `<li><span class="st ${esc(t.state)}${making || producing ? " cp-making-now" : ""}">${esc(word)}</span> · ${esc(t.kind)}${name}${bits ? ` · ${bits}` : ""}${retry}
     ${t.error ? `<span class="why err">${esc(t.error)}</span>` : ""}${notes.map((n) => `<span class="why">Note: ${esc(n)}</span>`).join("")}</li>`;
 }
 
@@ -4403,7 +4354,7 @@ function cpSetField(row, field, el, key) {
   const v = el.value;
   let value;
   if (field === "quantity") { const n = Number(v); value = v.trim() && Number.isFinite(n) ? cpClamp(n, CP_QTY) : row.quantity; }
-  else if (field === "sec") { const n = Number(v); value = !v.trim() ? null : Number.isFinite(n) ? cpClamp(n, CP_SEC) : row.sec; }
+  else if (field === "sec") { const n = Number(v); value = !v.trim() ? null : Number.isFinite(n) ? cpClamp(n, cpLengthRange(row)) : row.sec; }
   else if (field === "hook" || field === "angle" || field === "cta") value = v.startsWith("n:") ? { pick: "named", id: Number(v.slice(2)) } : { pick: v };
   else if (field === "style") value = v === "" ? null : v;
   else if (field === "type") value = v === "" ? null : Number(v);
@@ -4589,6 +4540,14 @@ $("cpArOk").addEventListener("click", async (e) => {
   cpApply(id, r, r.ok ? "Autorun is on. Its changes are listed under Changes, each with an Undo." : null);
 });
 $("cpKilled").addEventListener("click", async (e) => {
+  const stop = e.target.closest("#cpStopAll");
+  if (stop) {
+    if (!confirm("Stop all campaigns?\n\nNothing is made or posted for any campaign until you resume. Posts they already made are held, not deleted.")) return;
+    const r = await cpBusy(stop, () => cpCall("POST", "/api/campaigns/stop"));
+    if (!r.ok) return banner("err", `Couldn't stop the campaigns: ${r.error}`);
+    banner("ok", `Campaigns stopped.${r.body.held ? ` ${r.body.held} post${r.body.held === 1 ? "" : "s"} held.` : ""}`);
+    return loadCampaigns();
+  }
   const b = e.target.closest("#cpResume");
   if (!b || !confirm("Resume all campaigns?\n\nCampaigns that aren't stopped on their own start making videos again, and held posts go out: at their own time if it is still ahead, else as soon as possible.")) return;
   const r = await cpBusy(b, () => cpCall("POST", "/api/campaigns/resume"));
@@ -4860,7 +4819,6 @@ setInterval(() => { if (!aiBusy.size && !$("aiBody").contains(document.activeEle
 {
   const url = `${location.origin}/mcp`;
   const json = JSON.stringify({ mcpServers: { freeposter: { type: "http", url } } }, null, 2);
-  const hermesYaml = `mcp_servers:\n  freeposter:\n    url: ${url}\n    enabled: true`;
   $("agentsBody").innerHTML = `${copyBox(url)}
     <details><summary>How to add it</summary>
       <p><strong>Claude Code</strong></p>${copyBox(`claude mcp add --transport http freeposter ${url}`)}
@@ -4868,8 +4826,6 @@ setInterval(() => { if (!aiBusy.size && !$("aiBody").contains(document.activeEle
       <p><strong>Claude Desktop</strong>: Settings → Connectors → Add custom connector, with the address above.</p>
       <p><strong>Cursor, VS Code, Windsurf and others</strong>: add it to the app's MCP settings file:</p>
       <div class="copy"><code style="white-space:pre">${esc(json)}</code><button type="button" data-copy="${esc(json)}">Copy</button></div>
-      <p><strong>Hermes Agent</strong>: in its <code>config.yaml</code>, under <code>mcp_servers</code>:</p>
-      <div class="copy"><code style="white-space:pre">${esc(hermesYaml)}</code><button type="button" data-copy="${esc(hermesYaml)}">Copy</button></div>
       <p class="muted">An agent that only runs local commands can reach it through <code>npx mcp-remote ${esc(url)}</code>, or use the <code>freeposter</code> command line. With an app password set, agents must send it as HTTP Basic auth (any user name).</p>
       <p class="muted">Agents hear what happened (videos ready, your review decisions, redos to make, posts done) by reading FreePoster's events, so it works the same whichever agent you use. Ask yours to "check FreePoster" when you come back to it, or pick the <code>check_freeposter</code> prompt if it lists prompts.</p>
     </details>`;

@@ -82,6 +82,12 @@ export function allStyles(store: Store): EditingStyle[] {
   return [...BUILT_IN_STYLES, ...saved(store).filter((s) => !s.deleted).map(asStyle)];
 }
 
+/**
+ * Whether a style posts photos rather than a video: the Slideshow look (the built-in Slideshow, or a style made from
+ * it). A campaign row with such a style posts its tagged images as a photo carousel, its length counting photos.
+ */
+export const isPhotoStyle = (s: Pick<EditingStyle, "settings">): boolean => s.settings.look === "slideshow";
+
 /** Any style a video may have been given, deleted ones included (a video on its way keeps its style). */
 export function styleById(store: Store, id: string | null | undefined): EditingStyle | undefined {
   if (!id) return undefined;

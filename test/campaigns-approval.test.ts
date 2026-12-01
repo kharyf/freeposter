@@ -40,7 +40,7 @@ function setup() {
     publishers, runner: { tick() {} }, dir: tmp(),
     prepare: async (source) => {
       await hooks.beforePrepare?.();
-      return { masterPath: source, masterSha256: await hashFile(source), viewPath: source, durationSec: 4 };
+      return { masterPath: source, masterSha256: await hashFile(source), durationSec: 4 };
     },
   });
   const ps = new ProductionStore(store);
@@ -151,8 +151,7 @@ test("every type allowed: it posts without approval, recorded as an auto review 
   assert.ok(r.decidedAt);
   assert.ok(r.postId);
   assert.equal(s.reviews.view(r).auto, true, "the history shows it posted unseen");
-  // No Telegram card is sent for a review nobody has to decide.
-  assert.equal(s.reviews.reviews.dueCards(Date.now() + 1e9).some((x) => x.id === r.id), false);
+  assert.equal(s.reviews.view(r).waiting_for, null, "nobody has to decide it");
   // The worker places it as any approved campaign post: held until then, at its time.
   await s.tick();
   const placed = s.cs.task(t.id)!;

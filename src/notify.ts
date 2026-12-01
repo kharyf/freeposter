@@ -5,7 +5,7 @@
 // Each webhook delivery carries two signatures over the same secret, so most receivers can check it as they stand:
 //  - Standard Webhooks (standardwebhooks.com): webhook-id, webhook-timestamp, and webhook-signature =
 //    "v1,<base64 HMAC-SHA256 of "<id>.<timestamp>.<body>">" (a secret starting "whsec_" is base64 after the prefix);
-//  - the plain scheme (Hermes Agent's webhook platform, among others): X-Webhook-Timestamp and
+//  - the plain scheme many agents' webhook receivers take: X-Webhook-Timestamp and
 //    X-Webhook-Signature-V2 = hex HMAC-SHA256 of "<timestamp>.<body>".
 import { createHmac } from "node:crypto";
 import { EventEmitter } from "node:events";

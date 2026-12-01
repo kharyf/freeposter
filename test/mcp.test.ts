@@ -20,7 +20,7 @@ test("MCP handshake and tool list", async () => {
   assert.ok(init.body.result.capabilities.tools);
   assert.ok(init.body.result.capabilities.prompts);
   assert.match(init.body.result.serverInfo.version, /^\d+\.\d+\.\d+/);
-  assert.doesNotMatch(init.body.result.instructions, /hermes/i, "the instructions suit any agent");
+  assert.doesNotMatch(init.body.result.instructions, /claude code|codex|cursor/i, "the instructions suit any agent");
   // an unknown version gets the newest
   assert.equal((await rpc("initialize", { protocolVersion: "1999-01-01" })).body.result.protocolVersion, "2025-11-25");
 

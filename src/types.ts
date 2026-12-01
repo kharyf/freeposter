@@ -79,7 +79,7 @@ export type DriveFileState =
   | "queued" // handed to the intake
   | "ignored" | "invalid" | "late"
   | "downloading" | "transcribing" | "processing"
-  | "reviewing" // the edit waits for the user's decision (a review: Telegram and the window)
+  | "reviewing" // the edit waits for the user's decision (a review, in the window)
   | "held" // a campaign's "post" line names it: the campaign posts it, never its filename
   | "rejected" // the user rejected the edit; nothing posts
   | "unreviewed" // its review expired or couldn't be made; "Send for review again" asks again

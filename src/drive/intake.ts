@@ -1,6 +1,6 @@
 // What happens to a video dropped in the watched Drive folder: read the posting time from its name (or its upload day),
 // download it, transcribe it, edit it while the AI providers write its title and caption, then send the edit to the
-// user for review (on Telegram, through FreePoster's own bot or one it shares with the user's agent, and in the window). The name also picks
+// user for review in the window. The name also picks
 // the editing style and the account set (else the defaults); those are fixed when the file arrives. Approve schedules
 // it to that set's accounts at the time in its name (at once if that has passed); Reject posts nothing; Redo
 // makes a new edit (FreePoster does it when the reason is one setting and there's no note, the user's agent

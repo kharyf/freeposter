@@ -7,7 +7,7 @@ import { accountSets, setToken } from "./accounts.ts";
 import { lookByKey } from "./campaigns/looks.ts";
 import { ROW_INSTRUCTION_BASE } from "./campaigns/rows.ts";
 import { DAYS, type MakeInstruction, type PostInstruction } from "./campaigns/spec.ts";
-import type { CampaignStore, TaskState } from "./campaigns/store.ts";
+import { PRODUCING, type CampaignStore, type TaskState } from "./campaigns/store.ts";
 import { dayKey, lineTime, localAt } from "./campaigns/time.ts";
 import type { Store } from "./db.ts";
 import { styleById } from "./edit/styles.ts";
@@ -33,6 +33,8 @@ export interface CalendarEntry {
   stopped: boolean;
   accounts: { platform: string; name: string; state: string; url: string | null }[];
   note: string | null;
+  /** a campaign video FreePoster or its launched Claude is making right now (the Calendar rings it) */
+  making?: boolean;
 }
 
 const DRIVE_STATUS: Partial<Record<DriveFileRecord["state"], string>> = {
@@ -111,9 +113,10 @@ function lineName(ins: MakeInstruction | PostInstruction): string {
 /**
  * Each running campaign's videos in [from, to) that aren't a post yet: those being made (at the time they're meant
  * to post), and on the days still to come, each line's videos at their time ("planned"). Their real time can still
- * move: a review approved late, or a day at the campaign's cap, puts a post later.
+ * move: a review approved late, or a day at the campaign's cap, puts a post later. `makingTaskId` is the task FreePoster's
+ * launched Claude is filming now, if any: it is marked `making` like those FreePoster is making itself.
  */
-export function campaignPlan(store: Store, cs: CampaignStore, from: number, to: number, now = Date.now()): CalendarEntry[] {
+export function campaignPlan(store: Store, cs: CampaignStore, from: number, to: number, now = Date.now(), makingTaskId?: number): CalendarEntry[] {
   const out: CalendarEntry[] = [];
   const killed = cs.killed();
   for (const c of cs.campaigns()) {
@@ -134,6 +137,7 @@ export function campaignPlan(store: Store, cs: CampaignStore, from: number, to: 
       out.push({
         ...base, key: `task:${t.id}`, at, name: lineName(ch.instruction), style: lineStyle(store, ch.instruction),
         status: TASK_STATUS[t.state] ?? t.state, note: `Being made by campaign ${c.name}.`,
+        making: PRODUCING.includes(t.state) || t.id === makingTaskId,
       });
     }
     // Planned: the days still to come. Today's lines become tasks within seconds, so today counts only those not made
@@ -166,7 +170,7 @@ export function campaignPlan(store: Store, cs: CampaignStore, from: number, to: 
   return out;
 }
 
-export function calendar(store: Store, from: number, to: number, cs?: CampaignStore, now = Date.now()): CalendarEntry[] {
+export function calendar(store: Store, from: number, to: number, cs?: CampaignStore, now = Date.now(), makingTaskId?: number): CalendarEntry[] {
   const setName = (id: number | undefined) => setNameOf(store, id);
   const fromDrive = (f: DriveFileRecord | undefined) => ({
     style: f?.choice?.styleId ? (styleById(store, f.choice.styleId)?.name ?? f.choice.styleId) : null,
@@ -203,6 +207,6 @@ export function calendar(store: Store, from: number, to: number, cs?: CampaignSt
     note: f.note,
   }));
 
-  const planned = cs ? campaignPlan(store, cs, from, to, now) : [];
+  const planned = cs ? campaignPlan(store, cs, from, to, now, makingTaskId) : [];
   return [...posts, ...waiting, ...planned].sort((a, b) => a.at - b.at || a.key.localeCompare(b.key));
 }

@@ -26,7 +26,6 @@ import { ProductionStore } from "./produce/store.ts";
 import { ProductionWorker } from "./produce/worker.ts";
 import { ReviewService } from "./review/service.ts";
 import { ReviewStore } from "./review/store.ts";
-import { TelegramReview } from "./review/telegram.ts";
 import { Runner } from "./runner.ts";
 import { buildServer, type ServerOptions } from "./server.ts";
 import { R2Host, r2Configured, sweepR2 } from "./hosting/r2.ts";
@@ -88,8 +87,8 @@ export async function startApp(options: ServerOptions = {}): Promise<RunningApp>
     transcribe: speech,
     speechFor: (src) => editor.speechFor(src),
   });
-  // Reviews: the only way an edited video gets posted (an agent's, or a Drive video's). The user decides on
-  // Telegram or in the window.
+  // Reviews: the only way an edited video gets posted (an agent's, or a Drive video's). The user decides in the
+  // window (agents and scripts can't decide; they see the outcome in the event feed).
   const reviews = new ReviewService(store, {
     publishers,
     runner,
@@ -134,9 +133,7 @@ export async function startApp(options: ServerOptions = {}): Promise<RunningApp>
       console.error(`campaign rules: ${(err as Error).message}`);
     }
   };
-  // /stop from the paired Telegram user is the campaigns' kill switch.
-  const telegram = new TelegramReview(store, reviews, { stopCampaigns: () => campaigns.stopAll() });
-  const app = buildServer(store, runner, publishers, options, { intake, poll: () => watcher.poll(), sync: () => watcher.sync() }, ai, producer, { service: reviews, telegram }, campaigns);
+  const app = buildServer(store, runner, publishers, options, { intake, poll: () => watcher.poll(), sync: () => watcher.sync() }, ai, producer, { service: reviews }, campaigns);
 
   try {
     await app.listen({ port: config.port, host: "127.0.0.1" });
@@ -152,7 +149,6 @@ export async function startApp(options: ServerOptions = {}): Promise<RunningApp>
   producer.start();
   captioner.start();
   reviews.start();
-  telegram.start();
   campaigns.start();
   launcher.start();
   void intake.resume().catch((err) => console.error(`drive resume: ${(err as Error).message}`));
@@ -182,7 +178,6 @@ export async function startApp(options: ServerOptions = {}): Promise<RunningApp>
       producer.stop();
       captioner.stop();
       reviews.stop();
-      telegram.stop();
       campaigns.stop();
       launcher.stop();
       watcher.stop();

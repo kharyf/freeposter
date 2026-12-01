@@ -30,7 +30,7 @@ function installedHome() {
   db.exec(`
     INSERT INTO accounts (platform, refresh_token, refresh_expires_at) VALUES ('x', 'rx', 1), ('tiktok', 'rt', 1), ('youtube', 'ry', NULL);
     INSERT INTO jobs (state) VALUES ('queued'), ('retry'), ('published'), ('failed');
-    INSERT INTO prefs VALUES ('telegram.token', 't'), ('accounts.sets', '[]');
+    INSERT INTO prefs VALUES ('accounts.sets', '[]');
     INSERT INTO campaigns (enabled, autorun) VALUES (1, 1);
     INSERT INTO drive_connection (id) VALUES (1);
   `);
@@ -54,7 +54,7 @@ test("the development folder becomes a quiet copy of the installed one, which is
   assert.equal(post.source_path, moved, "paths point at the copy's own files");
   assert.equal(JSON.parse(post.meta).file, moved, "including paths inside JSON");
   assert.deepEqual(db.prepare("SELECT state FROM jobs ORDER BY id").all().map((r: any) => r.state), ["published", "failed"], "nothing left to post");
-  assert.deepEqual(db.prepare("SELECT key FROM prefs").all().map((r: any) => r.key), ["accounts.sets"], "Telegram unpaired");
+  assert.deepEqual(db.prepare("SELECT key FROM prefs").all().map((r: any) => r.key), ["accounts.sets"], "settings come too");
   assert.deepEqual({ ...(db.prepare("SELECT enabled, autorun FROM campaigns").get() as object) }, { enabled: 0, autorun: 0 });
   assert.equal((db.prepare("SELECT COUNT(*) AS n FROM drive_connection").get() as { n: number }).n, 0, "Drive disconnected");
   assert.deepEqual(db.prepare("SELECT platform, refresh_token FROM accounts ORDER BY id").all().map((r: any) => [r.platform, r.refresh_token]),

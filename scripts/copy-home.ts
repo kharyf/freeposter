@@ -4,8 +4,7 @@
 //
 // The copy is made quiet, so running it never acts on its own beside the installed app:
 // - nothing waiting to post: queued and retrying jobs are dropped (else both copies would publish them);
-// - campaigns are switched off, Google Drive is disconnected and Telegram review is unpaired
-//   (two copies polling one bot take each other's messages), and the agent webhook is cleared;
+// - campaigns are switched off, Google Drive is disconnected, and the agent webhook is cleared;
 // - X and TikTok accounts lose their refresh tokens. X rotates them (refreshing in one copy signs the other out)
 //   and TikTok may too, so the development copy can use them until the access token expires, then shows them
 //   as needing reconnection. Reconnect those in development only with test accounts if you can.
@@ -20,7 +19,6 @@ export const hasData = (home: string) => existsSync(join(home, ".env")) || exist
 const QUIET = [
   "DELETE FROM jobs WHERE state IN ('queued', 'running', 'retry', 'waiting_quota')",
   "DELETE FROM drive_connection",
-  "DELETE FROM prefs WHERE key LIKE 'telegram.%'",
   "UPDATE campaigns SET enabled = 0, autorun = 0",
   "DELETE FROM notify_outbox",
   "UPDATE accounts SET refresh_token = NULL, refresh_expires_at = NULL WHERE platform IN ('x', 'tiktok')",
@@ -99,7 +97,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
     const { backup } = copyHome(from, to, { replace: process.argv.includes("--replace") });
     console.log(`Copied ${from}\n    to ${to}`);
     if (backup) console.log(`The development folder that was there is now ${backup}`);
-    console.log(`The copy is quiet: nothing queued to post, campaigns off, Drive and Telegram disconnected, webhook cleared.
+    console.log(`The copy is quiet: nothing queued to post, campaigns off, Drive disconnected, webhook cleared.
 X and TikTok accounts work until their access token expires, then need reconnecting (use test accounts in development).
 Quit any running development copy before starting it again.`);
   } catch (e) {

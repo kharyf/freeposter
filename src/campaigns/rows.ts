@@ -32,7 +32,10 @@ export interface Row {
   /** 24-hour "HH:MM" it posts at (a saved row always has one) */
   time: string | null;
   days: Day[];
-  /** seconds: a Create video's length; a Drive row's, recorded for analytics. Null until it's filled in. */
+  /**
+   * seconds: a Create video's length; a Drive row's, recorded for analytics. A Create row with a Slideshow style posts
+   * photos, and this is how many (PHOTOS_MIN to PHOTOS_MAX). Null until it's filled in.
+   */
   sec: number | null;
   origin: "create" | "drive" | "agent";
   /** Drive: the file name (the `{name}` part of the Drive filename). Create and Agent: instructions for the script writer or the agent. */
@@ -42,6 +45,8 @@ export interface Row {
 export const ROWS_MAX = 100;
 export const QTY_MIN = 1, QTY_MAX = 10;
 export const SEC_MIN = 5, SEC_MAX = 300;
+/** A Slideshow row's length: how many photos its carousel posts (TikTok takes the most, 35). */
+export const PHOTOS_MIN = 1, PHOTOS_MAX = 35;
 export const ROW_TEXT_MAX = 2000;
 /** A row's tasks number their instructions from here (this + the row's id), apart from older line-indexed tasks. */
 export const ROW_INSTRUCTION_BASE = 100_000;
@@ -164,7 +169,12 @@ export function parseRows(raw: unknown, vocab: Vocabulary, known?: Set<number>):
     if (!Array.isArray(r.days) || r.days.some((d) => !DAYS.includes(d as Day))) problem(`days must be a list of ${DAYS.join(", ")}`);
     else days = DAYS.filter((d) => (r.days as unknown[]).includes(d)); // Sunday first, each once
     if (Array.isArray(r.days) && !days.length) problems.push(`${name}: needs at least one day`);
-    if (r.sec !== null && r.sec !== undefined && !int(r.sec, SEC_MIN, SEC_MAX)) problem(`length must be a whole number of seconds from ${SEC_MIN} to ${SEC_MAX}, or null`);
+    // A Create row with a Slideshow style posts photos: its length is how many.
+    const photoRow = r.origin === "create" && typeof style === "string" && vocab.styles.some((s) => s.id === style && s.photos);
+    if (r.sec !== null && r.sec !== undefined) {
+      if (photoRow && !int(r.sec, PHOTOS_MIN, PHOTOS_MAX)) problem(`length must be a whole number of photos from ${PHOTOS_MIN} to ${PHOTOS_MAX} for a Slideshow row, or null`);
+      else if (!photoRow && !int(r.sec, SEC_MIN, SEC_MAX)) problem(`length must be a whole number of seconds from ${SEC_MIN} to ${SEC_MAX}, or null`);
+    }
     if (r.origin !== "create" && r.origin !== "drive" && r.origin !== "agent") problem('origin must be "create", "drive" or "agent"');
     let text = "";
     if (r.text === undefined) text = "";

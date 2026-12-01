@@ -6,7 +6,7 @@ import { createReadStream, existsSync, readFileSync, statSync, unlinkSync, write
 import { join } from "node:path";
 import { accountSets, createAccountSet, defaultSetId, deleteAccountSet, noteSignInSet, placeInSet, takeSignInSet, defaultTikTokPrefs, renameAccountSet, setDefaultSet, setDefaultTikTokPrefs, setSharing, setToken, sharedFrom, sharingPairs, type Sharing } from "./accounts.ts";
 import { calendar, campaignPlan, postOutcome } from "./calendar.ts";
-import { allStyles, createStyle, defaultStyleId, deleteStyle, fancyToolNote, hasSample, type ToolHealth, MAX_THUMBNAIL_BYTES, sampleVideoPath, saveThumbnail, setDefaultStyle, STYLE_STEPS, styleById, styleToken, thumbnail, thumbnailProblem, thumbnailSvg, uploadedThumbnail } from "./edit/styles.ts";
+import { allStyles, createStyle, defaultStyleId, deleteStyle, fancyToolNote, hasSample, type ToolHealth, MAX_THUMBNAIL_BYTES, sampleVideoPath, saveThumbnail, setDefaultStyle, STYLE_STEPS, styleById, styleToken, thumbnail, thumbnailProblem, thumbnailSvg, uploadedThumbnail, isPhotoStyle } from "./edit/styles.ts";
 import * as openrouter from "./ai/openrouter.ts";
 import { AI_JOBS, PROVIDER_IDS, type AiJob, type ProviderId } from "./ai/providers.ts";
 import type { AiService } from "./ai/router.ts";
@@ -41,10 +41,10 @@ import { isSlideshow, parseEditSettings } from "./edit/settings.ts";
 import { parseRefs } from "./resources/use.ts";
 import { whisperHealth } from "./edit/transcribe.ts";
 import { captionTopicFor, checkDraft, coverOf, DuplicateError, editView, parseSchedule, postView, saveUpload, type Draft } from "./posts.ts";
-import { hermesDetected, hermesPluginStatus, installHermesPlugin } from "./integrations/hermes.ts";
+
 import { isReason } from "./review/store.ts";
 import { ReviewService } from "./review/service.ts";
-import type { TelegramReview } from "./review/telegram.ts";
+
 import { R2Host, r2Configured, testR2 } from "./hosting/r2.ts";
 import { photoSetFrom, photoSetSha } from "./photos.ts";
 import { acceptRedirect, addTikTokFile, checkRedirect, folderPath, makeFolder, redirectDone, tiktokFiles } from "./redirect-page.ts";
@@ -98,24 +98,16 @@ export interface DriveServices {
   sync: () => Promise<{ removed: string[]; cancelledPosts: number; busy: string[] } | null>;
 }
 
-/** Reviews, and Telegram when it's running: made by app.ts (a plain service is made here when absent, for tests). */
+/** Reviews: made by app.ts (a plain service is made here when absent, for tests). */
 export interface ReviewServices {
   service: ReviewService;
-  telegram?: TelegramReview;
 }
 
 export function buildServer(store: Store, runner: Runner, publishers: Record<Platform, Publisher>, options: ServerOptions = {}, drive?: DriveServices, ai?: AiService, producer?: ProductionWorker, review?: ReviewServices, campaigns?: CampaignWorker): FastifyInstance {
   const app = Fastify({ logger: false, bodyLimit: 1024 * 1024 });
   const reviews = review?.service ?? new ReviewService(store, { publishers, runner, productions: () => producer?.productions });
-  const telegram = review?.telegram;
   /** Where the user reviews, for agents (describe_production_tools) and the setup screen. */
-  const reviewChannel = () => {
-    const t = telegram?.status();
-    return {
-      telegram: t?.paired ? `sent to ${t.paired} via @${t.bot}` : t?.configured ? "bot connected, chat not paired yet" : "not set up",
-      window: "the FreePoster window always shows reviews waiting",
-    };
-  };
+  const reviewChannel = () => ({ window: "the FreePoster window shows reviews waiting; only the user's Approve there posts" });
   const resources = new ResourceStore(store);
   app.register(multipart, { limits: { fileSize: 4 * 1024 ** 3, files: 1, fields: 20 } });
 
@@ -124,7 +116,7 @@ export function buildServer(store: Store, runner: Runner, publishers: Record<Pla
     const password = config.appPassword;
     if (!password || req.url === "/api/ping") return;
     if (/^\/callback([/?]|$)/.test(req.url)) return; // protected by the one-time OAuth state instead
-    if (req.url === "/api/telegram/relay") return; // a shared bot's relayed updates: checked by their signature instead
+
     const given = Buffer.from(req.headers.authorization?.match(/^Basic (.+)$/)?.[1] ?? "", "base64").toString().split(":").slice(1).join(":");
     const a = Buffer.from(given);
     const b = Buffer.from(password);
@@ -152,6 +144,8 @@ export function buildServer(store: Store, runner: Runner, publishers: Record<Pla
       token: styleToken(s),
       description: s.description,
       builtIn: s.builtIn,
+      /** a Slideshow style: a campaign row with it posts photos, its length counting them */
+      photos: isPhotoStyle(s),
       steps: Object.fromEntries(STYLE_STEPS.map((step) => [step.key, s.settings[step.key]])),
       isDefault: s.id === defaultStyle,
       hasSample: hasSample(s.id),
@@ -603,74 +597,6 @@ export function buildServer(store: Store, runner: Runner, publishers: Record<Pla
     }
   });
 
-  // ---- Telegram reviews: the bot, the paired chat, and (with a shared bot) the relay and Hermes's ready-made plugin ----
-
-  const noTelegram = (reply: FastifyReply) => reply.code(404).send({ error: "Telegram reviews aren't available in this FreePoster" });
-
-  app.get("/api/telegram", async (_req, reply) => {
-    if (!telegram) return noTelegram(reply);
-    const shared = telegram.mode() === "shared";
-    // Hermes's ready-made relay is offered when Hermes is on this computer (or already chosen); other agents bring their own.
-    return { ...telegram.status(), relayUrl: telegram.relayUrl(), hermes: shared || hermesDetected() ? hermesPluginStatus(telegram.relayUrl(), telegram.relaySecret()) : null };
-  });
-
-  // For an agent's own relay (any agent but Hermes, whose plugin gets it written in): behind the app password like the rest.
-  app.get("/api/telegram/relay-secret", async (_req, reply) => {
-    if (!telegram) return noTelegram(reply);
-    const secret = telegram.mode() === "shared" ? telegram.relaySecret() : null;
-    return secret ? { secret } : reply.code(400).send({ error: "connect the shared bot first" });
-  });
-
-  app.put<{ Body: { token?: unknown; mode?: unknown } }>("/api/telegram", async (req, reply) => {
-    if (!telegram) return noTelegram(reply);
-    const mode = req.body?.mode === "shared" || req.body?.mode === "hermes" ? "shared" : "own";
-    try {
-      return await telegram.connect(String(req.body?.token ?? ""), mode);
-    } catch (err) {
-      return reply.code(400).send({ error: (err as Error).message });
-    }
-  });
-
-  app.delete("/api/telegram", async (_req, reply) => {
-    if (!telegram) return noTelegram(reply);
-    telegram.disconnect();
-    return { ok: true };
-  });
-
-  app.post("/api/telegram/pair", async (_req, reply) => (telegram ? telegram.startPairing() : noTelegram(reply)));
-
-  app.post("/api/telegram/plugin", async (_req, reply) => {
-    if (!telegram) return noTelegram(reply);
-    try {
-      if (telegram.mode() !== "shared") throw new Error("connect the shared bot first");
-      return installHermesPlugin(telegram.relayUrl(), telegram.relaySecret());
-    } catch (err) {
-      return reply.code(400).send({ error: (err as Error).message });
-    }
-  });
-
-  app.post("/api/telegram/test", async (_req, reply) => {
-    if (!telegram) return noTelegram(reply);
-    try {
-      await telegram.sendTest();
-      return { ok: true };
-    } catch (err) {
-      return reply.code(400).send({ error: (err as Error).message });
-    }
-  });
-
-  // A shared bot's relayed updates (from Hermes's plugin or any agent's relay), signed with the relay secret: the signature covers the exact bytes, so they're kept raw.
-  app.register(async (scope) => {
-    scope.addContentTypeParser("application/json", { parseAs: "string" }, (_req, body, done) => done(null, body));
-    scope.post("/api/telegram/relay", async (req, reply) => {
-      if (!telegram) return noTelegram(reply);
-      const header = (k: string) => (typeof req.headers[k] === "string" ? (req.headers[k] as string) : undefined);
-      const status = await telegram.relay(String(req.body ?? ""), header("x-webhook-timestamp"), header("x-webhook-signature-v2"),
-        { id: header("webhook-id"), timestamp: header("webhook-timestamp"), signature: header("webhook-signature") });
-      return reply.code(status).send(status === 200 ? { ok: true } : { error: status === 401 ? "bad signature" : "not accepted" });
-    });
-  });
-
   app.put<{ Body: { complete?: boolean } }>("/api/setup", async (req) => {
     if (req.body?.complete === false) { try { unlinkSync(setupMarker()); } catch {} }
     else {
@@ -820,8 +746,9 @@ export function buildServer(store: Store, runner: Runner, publishers: Record<Pla
     if (!Number.isFinite(from) || !Number.isFinite(to) || to <= from || to - from > 45 * 86_400_000) {
       return reply.code(400).send({ error: "from and to are times in ms, at most 45 days apart" });
     }
-    if (req.query.only === "campaign") return { entries: campaignPlan(store, campaignStore, from, to).sort((a, b) => a.at - b.at || a.key.localeCompare(b.key)) };
-    return { entries: calendar(store, from, to, campaignStore) };
+    const makingTaskId = campaigns?.making?.()?.taskId;
+    if (req.query.only === "campaign") return { entries: campaignPlan(store, campaignStore, from, to, Date.now(), makingTaskId).sort((a, b) => a.at - b.at || a.key.localeCompare(b.key)) };
+    return { entries: calendar(store, from, to, campaignStore, Date.now(), makingTaskId) };
   });
 
   // ---- edits: made in the background, previewed and approved here before they can be posted ----
@@ -935,26 +862,36 @@ export function buildServer(store: Store, runner: Runner, publishers: Record<Pla
     return sendVideo(req, reply, edit.outputPath);
   });
 
-  // ---- reviews: what agents asked to post, decided here as well as on Telegram ----
+  // ---- reviews: what agents asked to post, decided here ----
 
   app.get("/api/reviews", async () => ({
     pending: reviews.reviews.inState("preparing", "pending").map((r) => {
       const extras = reviews.editExtras(r);
       return {
         ...reviews.view(r),
-        videoUrl: r.state === "pending" ? `/api/reviews/${r.id}/video` : null,
+        videoUrl: r.state === "pending" && !r.draft.photos ? `/api/reviews/${r.id}/video` : null,
+        photoUrls: r.state === "pending" && r.draft.photos ? r.draft.photos.items.map((_, i) => `/api/reviews/${r.id}/photos/${i}`) : null,
         notes: extras.notes,
         coverUrl: extras.coverPath ? `/api/reviews/${r.id}/cover` : null,
       };
     }),
     recent: reviews.reviews.recent(10).filter((r) => r.state !== "preparing" && r.state !== "pending").map((r) => reviews.view(r)),
+    /** redos an agent should be making that no agent has read yet: the window tells the user */
+    unpicked: reviews.unpicked().map(({ review: r, message }) => ({ id: r.id, message })),
   }));
 
   app.get<{ Params: { id: string } }>("/api/reviews/:id/video", async (req, reply) => {
-    const r = reviews.reviews.get(Number(req.params.id));
-    const path = r?.viewPath ?? r?.masterPath;
+    const path = reviews.reviews.get(Number(req.params.id))?.masterPath;
     if (!path || !existsSync(path)) return reply.code(404).send({ error: "the review's video isn't ready" });
     return sendVideo(req, reply, path);
+  });
+
+  // A photo review's images, by their place in the post; only the paths the review itself names.
+  app.get<{ Params: { id: string; index: string } }>("/api/reviews/:id/photos/:index", async (req, reply) => {
+    const item = reviews.reviews.get(Number(req.params.id))?.draft.photos?.items[Number(req.params.index)];
+    if (!item || !existsSync(item.path)) return reply.code(404).send({ error: "no such photo" });
+    const mime = resources.get(item.resourceId)?.mime;
+    return reply.type(mime?.startsWith("image/") ? mime : "image/jpeg").send(readFileSync(item.path));
   });
 
   // Serves only the cover saved on an edit-subject review's edit, while its file exists; never a path from the request.

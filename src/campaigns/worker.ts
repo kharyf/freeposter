@@ -28,7 +28,10 @@ import { compareLabels, scoreVideos } from "../analytics/score.ts";
 import { AnalyticsStore } from "../analytics/store.ts";
 import { dataDir } from "../config.ts";
 import type { Store } from "../db.ts";
-import { styleById } from "../edit/styles.ts";
+import { isPhotoStyle, styleById } from "../edit/styles.ts";
+import { isPhotoProfile, PHOTO_PLATFORM_NAMES, photoSetFrom, type PhotoSet } from "../photos.ts";
+import { ResourceStore } from "../resources/store.ts";
+import { mentionedTags } from "../resources/use.ts";
 import { queueEvent } from "../notify.ts";
 import type { ProductionSpec } from "../produce/spec.ts";
 import { dayKey, lineTime, localAt, parseDay } from "./time.ts";
@@ -112,10 +115,15 @@ export interface TaskChoices {
   delivery?: Delivery;
   /** how far the agent said its film is (renew_brief's percent and step), for the round under way */
   progress?: Progress;
+  /** a Slideshow row's photo post: the tagged images picked for it, in order */
+  photos?: PhotoSet;
 }
 
 /** Whether a task's video is an agent film (a make line with a look: an Agent row, or a Create row with a Lemo style). */
 const isAgentFilm = (c: TaskChoices) => c.instruction?.kind === "make" && Boolean(c.instruction.look);
+
+/** What the script writer is told for a Slideshow row: only its caption and title are used. */
+const PHOTO_SCRIPT_NOTE = "This is a photo carousel post, not a video: only the caption and title are used. Write them for a set of still photos.";
 
 const DAY_LABELS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 /** States a task is still being worked on in. */
@@ -537,11 +545,19 @@ export class CampaignWorker {
   private async makeScript(id: number) {
     const c = this.choices(id);
     if (!c.script) {
+      // A Slideshow row that can't post (no image tagged, say) fails before any AI is spent on its caption.
+      const unusable = this.isPhotoTask(c) ? this.taggedImages(c) : [];
+      if (typeof unusable === "string") return this.fail(id, unusable);
       if (!this.ai) throw new Error("no AI provider is set up to write the script");
       log({ id }, "writing the script");
       let script: Script;
-      const targetSec = c.instruction.kind === "make" ? c.instruction.sec ?? undefined : undefined;
-      const instructions = c.instruction.kind === "make" ? c.instruction.instructions : undefined;
+      const photo = this.isPhotoTask(c);
+      // A photo post's length is its number of photos, and only the script's caption and title are used.
+      const targetSec = c.instruction.kind === "make" && !photo ? c.instruction.sec ?? undefined : undefined;
+      const given = c.instruction.kind === "make" ? c.instruction.instructions : undefined;
+      const instructions = photo
+        ? [PHOTO_SCRIPT_NOTE, given?.replace(/(^|[\s(,;])@([a-z0-9][a-z0-9-]{0,31})/gi, "$1$2")].filter(Boolean).join("\n")
+        : given;
       // The row's model, when it chose one, is the only one asked: its failure fails the task with its reason.
       const model = c.instruction.kind === "make" ? c.instruction.model : undefined;
       try {
@@ -557,8 +573,62 @@ export class CampaignWorker {
     // out the task stays scripting, and the next tick comes back here with the script already written.
     const written = this.choices(id);
     if (written.instruction.kind === "make" && written.instruction.look && written.instruction.scripted) return this.offerBrief(this.campaigns.task(id)!, written);
+    // A Slideshow row posts its tagged images as a photo carousel: no voiceover, music, video or edit.
+    if (this.isPhotoTask(written)) return this.pickPhotos(id);
     this.campaigns.updateTask(id, { state: "rendering" });
     await this.makeAudio(id);
+  }
+
+  /** Whether a task posts photos: a Create row (not a Lemo film) whose editing style is a Slideshow. */
+  private isPhotoTask(c: TaskChoices): boolean {
+    if (c.instruction?.kind !== "make" || c.instruction.look) return false;
+    const style = styleById(this.store, c.style);
+    return Boolean(style && isPhotoStyle(style));
+  }
+
+  /**
+   * A Slideshow row's photos: the images its instructions tag (@tag) in the campaign's account set, in the order
+   * tagged. Its length is how many photos it posts: with more tagged, that many are picked at random (kept in their
+   * tagged order), so its posts vary; with fewer, all of them. Then it goes for review as a photo post.
+   */
+  private pickPhotos(id: number) {
+    const c = this.choices(id);
+    const ins = c.instruction as MakeInstruction;
+    const setId = c.accountSetId ?? defaultSetId(this.store);
+    const rs = new ResourceStore(this.store);
+    const images = this.taggedImages(c);
+    if (typeof images === "string") return this.fail(id, images);
+    const tags = mentionedTags(ins.instructions);
+    const want = Math.max(1, ins.sec ?? images.length);
+    let chosen = images;
+    if (images.length > want) {
+      const pool = images.map((rid, i) => ({ rid, i, key: this.random() }));
+      chosen = pool.sort((a, b) => a.key - b.key).slice(0, want).sort((a, b) => a.i - b.i).map((p) => p.rid);
+    }
+    const photos = photoSetFrom(rs, setId, chosen, 0);
+    if (typeof photos === "string") return this.fail(id, photos);
+    const short = images.length < want
+      ? `only ${images.length} ${images.length === 1 ? "image is" : "images are"} tagged, so it posts ${images.length === 1 ? "that one" : `those ${images.length}`} (its length asks for ${want})`
+      : null;
+    this.setChoices(id, { photos, ...(short ? { notes: [...(c.notes ?? []), short] } : {}) });
+    this.campaigns.updateTask(id, { state: "reviewing", reviewId: null });
+    log({ id }, `${chosen.length} ${chosen.length === 1 ? "photo" : "photos"} picked (${tags.map((t) => `@${t}`).join(", ")})`);
+  }
+
+  /** A Slideshow row's tagged images (resource ids, in tagged order), or why it can't post. */
+  private taggedImages(c: TaskChoices): number[] | string {
+    const setId = c.accountSetId ?? defaultSetId(this.store);
+    const rs = new ResourceStore(this.store);
+    const tags = mentionedTags(c.instruction.kind === "make" ? c.instruction.instructions : undefined);
+    if (!tags.length) return "a Slideshow row posts a photo carousel of the images its instructions tag: write @tag for each image (from Resources) in the row's instructions";
+    const images: number[] = [];
+    for (const tag of tags) {
+      const r = rs.byTag(setId, tag);
+      if (!r) return `no resource tagged @${tag} in the campaign's account set`;
+      if (r.kind !== "image") return `@${tag} is ${r.kind === "video" ? "a video" : r.kind}: a Slideshow row posts images only`;
+      images.push(r.id);
+    }
+    return images;
   }
 
   /** The voiceover and the music, on the GPU lane when it's free; then the production. */
@@ -809,8 +879,13 @@ export class CampaignWorker {
   }
 
   private async requestReview(t: CampaignTask, c: TaskChoices) {
-    const accounts = setAccounts(this.store, c.accountSetId ?? defaultSetId(this.store));
-    if (!accounts.length) return this.fail(t.id, "the campaign's account set has no accounts to post to");
+    const all = setAccounts(this.store, c.accountSetId ?? defaultSetId(this.store));
+    if (!all.length) return this.fail(t.id, "the campaign's account set has no accounts to post to");
+    // A photo post goes only to the platforms that take photos (not YouTube).
+    const accounts = c.photos ? all.filter((a) => isPhotoProfile(a.platform)) : all;
+    if (!accounts.length) {
+      return this.fail(t.id, `a photo post goes to ${(["tiktok", "instagram", "facebook", "x"] as const).map((p) => PHOTO_PLATFORM_NAMES[p]).join(", ")}, and the campaign's account set has none of them`);
+    }
     // A held Drive file is captioned by intake; an agent's film by the agent (blank: the review writes one); a
     // campaign video by its script.
     const file = c.driveId ? this.store.driveFile(c.driveId) : undefined;
@@ -822,7 +897,8 @@ export class CampaignWorker {
     // An agent's film with no style is reviewed as it was delivered.
     // An agent's film goes under its look's name (or the kept video's), not its bare file name.
     const filmName = delivery ? lookByKey(this.store, delivery.manifest.look)?.name ?? c.libraryName ?? delivery.manifest.look : undefined;
-    const subject: Subject = file?.choice?.raw ? { kind: "file", path: file.sourcePath!, name: file.choice.name }
+    const subject: Subject = c.photos ? { kind: "photos", photos: c.photos }
+      : file?.choice?.raw ? { kind: "file", path: file.sourcePath!, name: file.choice.name }
       : delivery && t.editId === null ? { kind: "file", path: delivery.path, name: filmName } : { kind: "edit", id: t.editId! };
     const keep = t.kind !== "post" && c.libraryName ? c.libraryName : undefined;
     const planned = c.postTime ? localAt(t.date, c.postTime) : null;
@@ -831,7 +907,7 @@ export class CampaignWorker {
       accountIds: accounts.map((a) => a.id),
       caption: text.caption,
       title: text.title,
-      // What the card shows; the campaign places the post itself once it's approved.
+      // What the review shows; the campaign places the post itself once it's approved.
       scheduledAt: !keep && planned !== null && planned > this.now() ? planned : null,
       tiktok: accounts.some((a) => a.platform === "tiktok") ? defaultTikTok(this.store) : null,
       allowDuplicate: false,
@@ -846,11 +922,11 @@ export class CampaignWorker {
     const review = unseen ? await this.reviews.autoApprove(q, c.types) : await this.reviews.request(q);
     if (this.replaced(t.id)) {
       // Its row changed while the review was being made: nobody will place it.
-      if (this.reviews.reviews.close(review.id, "superseded")) this.reviews.reviews.markDirty(review.id);
+      this.reviews.reviews.close(review.id, "superseded");
       return;
     }
     this.campaigns.updateTask(t.id, { state: "reviewing", reviewId: review.id });
-    const what = subject.kind !== "file" ? `edit ${t.editId}` : file ? `the Drive file ${file.name}` : `the agent's film ${subject.path}`;
+    const what = subject.kind === "photos" ? `${subject.photos.items.length} photos` : subject.kind !== "file" ? `edit ${t.editId}` : file ? `the Drive file ${file.name}` : `the agent's film ${subject.path}`;
     log(t, `${what} sent for review (review ${review.id})${review.auto ? ", approved by its types" : ""}`);
   }
 
@@ -878,6 +954,13 @@ export class CampaignWorker {
       case "redo":
         // An agent film's redo is a new film: the agent gets a fresh brief with the user's note.
         if (isAgentFilm(c)) return this.redoFilm(t, c, r.note, r.reason);
+        // A photo post's redo: a new caption, and its photos picked again.
+        if (c.photos) {
+          this.setChoices(t.id, { script: undefined, photos: undefined });
+          this.campaigns.updateTask(t.id, { state: "queued", reviewId: null });
+          log(t, "redo: its caption is written and its photos picked again");
+          return;
+        }
       // falls through
       case "superseded": {
         // A redo makes a newer edit (the agent's revise_edit): review that one. (A _RAW file has no edit to redo.)
@@ -910,13 +993,14 @@ export class CampaignWorker {
     // film is its look's, at the version it was delivered in.
     this.analytics.setLabels({
       postId, source: c.driveId ? "recorded" : "generated", styleId: c.style,
-      producer: c.driveId ? null : src.brief?.producer ?? "freeposter-wangp",
+      producer: c.driveId ? null : src.brief?.producer ?? (c.photos ? "freeposter-photos" : "freeposter-wangp"),
       look: src.brief?.look ?? null, lookVersion: src.delivery?.manifest.libraryVersion ?? null,
       hookId: src.hook?.id ?? null, hookText: src.hook?.text ?? null,
       angleId: src.angle?.id ?? null, angleText: src.angle?.text ?? null,
       ctaId: src.cta?.id ?? null, ctaText: src.cta?.text ?? null,
       campaignId: t.campaignId, campaignTaskId: t.id, types: c.types, labelledBy: "campaign",
-      lengthSec: c.instruction?.sec ?? null,
+      // A photo post's "length" is its number of photos, not seconds.
+      lengthSec: c.photos ? null : c.instruction?.sec ?? null,
     });
     this.store.releasePost(postId, { at });
     this.campaigns.updateTask(t.id, { state: "scheduled", postId });
@@ -1130,7 +1214,12 @@ export class CampaignWorker {
     const production = t.productionId === null ? undefined : this.productions.productions.get(t.productionId);
     const edit = t.editId === null ? undefined : this.store.edit(t.editId);
     const patch: Partial<Pick<CampaignTask, "state" | "error" | "productionId" | "editId" | "reviewId" | "postId">> = { error: null, postId: null };
-    if (edit?.state === "ready") {
+    if (c.photos || (c.script && this.isPhotoTask(c))) {
+      // A photo post: its photos are picked again (its caption kept), then it goes back for approval.
+      patch.state = "queued";
+      patch.reviewId = null;
+      this.setChoices(id, { photos: undefined });
+    } else if (edit?.state === "ready") {
       // Its video is edited and ready: it goes back for approval (a fresh review).
       patch.state = "reviewing";
       patch.reviewId = null;
@@ -1284,7 +1373,6 @@ export class CampaignWorker {
     }
     if (r && (r.state === "preparing" || r.state === "pending")) {
       this.reviews.reviews.close(r.id, "superseded");
-      this.reviews.reviews.markDirty(r.id);
     }
     // A held post always stops (an upload that had tried is failed, with where to look for a leftover draft); a
     // released one never tried is cancelled whole, and should any of it survive, the task stays to follow it.
@@ -1489,6 +1577,7 @@ export class CampaignWorker {
       const hash = createHash("sha256").update(readFileSync(s.path)).digest("hex");
       return films.some((f) => f.hash === hash);
     }
+    if (s.kind === "photos") return false; // only a campaign sends photo posts for review (the review service refuses others)
     return campaignTaskFor(this.store, s.kind, s.id) !== null;
   }
 }

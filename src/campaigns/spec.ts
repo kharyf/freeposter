@@ -73,7 +73,8 @@ export interface CompiledCampaign {
 
 /** What the compiler may name: the user's styles, types and library. */
 export interface Vocabulary {
-  styles: { id: string; token: string }[];
+  /** photos: a Slideshow style, whose rows post photo carousels (their length is a number of photos) */
+  styles: { id: string; token: string; photos?: boolean }[];
   /** the editing style a make line takes when it names none (the user's default) */
   defaultStyle?: string;
   types: { id: number; name: string }[];

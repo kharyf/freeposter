@@ -1,4 +1,4 @@
-// FreePoster's MCP server: the one interface every agent uses (Claude Code, Codex, Cursor, Hermes, any other), to
+// FreePoster's MCP server: the one interface every agent uses (Claude Code, Codex, Cursor, any other), to
 // check accounts, edit, produce, ask for reviews and follow what happens. Served by the app itself at {BASE_URL}/mcp
 // over MCP's Streamable HTTP transport, stateless, answering with plain JSON (no streams or sessions: tools finish
 // quickly, posting goes on in the job runner, and wait_for_events holds one call open for at most a minute).
@@ -267,7 +267,7 @@ export function mcpTools(store: Store, runner: Runner, publishers: Record<Platfo
     {
       name: "publish_video",
       title: "Ask to publish a video",
-      description: "Asks the user to approve posting a video to the chosen accounts, now or at schedule_at: the same as request_review, for an edit (edit_id) or a file on this computer (video_path). Nothing posts until the user taps Approve on the review (Telegram or the FreePoster window). Returns the review at once; follow it with get_review. Any format works: the file is converted to 1080x1920 (letterboxing other shapes). Caption, length and TikTok rules are checked first and nothing is asked if any account would refuse it.",
+      description: "Asks the user to approve posting a video to the chosen accounts, now or at schedule_at: the same as request_review, for an edit (edit_id) or a file on this computer (video_path). Nothing posts until the user taps Approve on the review in the FreePoster window. Returns the review at once; follow it with get_review. Any format works: the file is converted to 1080x1920 (letterboxing other shapes). Caption, length and TikTok rules are checked first and nothing is asked if any account would refuse it.",
       inputSchema: {
         type: "object",
         properties: {
@@ -286,7 +286,7 @@ export function mcpTools(store: Store, runner: Runner, publishers: Record<Platfo
     {
       name: "request_review",
       title: "Ask the user to review a video",
-      description: "Sends a video to the user for review: a ready production (production_id), a ready edit (edit_id) or a video file (video_path), with the accounts, caption, title and schedule it would post with. FreePoster makes the exact file that will be uploaded, writes the caption if it's blank, and sends it to the user on Telegram (and the FreePoster window) with Approve, Reject and Redo. Only the user's Approve posts it. Returns the review at once (state preparing, then pending); follow it with get_review or wait_for_events. A new request for the same edit or production replaces an open one. For a production, fields left out come from its spec's post section.",
+      description: "Sends a video to the user for review: a ready production (production_id), a ready edit (edit_id) or a video file (video_path), with the accounts, caption, title and schedule it would post with. FreePoster makes the exact file that will be uploaded, writes the caption if it's blank, and shows it to the user in the FreePoster window with Approve, Reject and Redo. Only the user's Approve posts it. Returns the review at once (state preparing, then pending); follow it with get_review or wait_for_events. A new request for the same edit or production replaces an open one. For a production, fields left out come from its spec's post section.",
       inputSchema: {
         type: "object",
         properties: {

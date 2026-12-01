@@ -11,7 +11,7 @@ import { campaignVocabulary, disabledModelIds, modelIds, undoChange, videoModelI
 import { lemoIsInstalled, lemoSyncedAt, syncLemoLibrary } from "./lemo-library.ts";
 import { allLooks } from "./looks.ts";
 import { parseRows, ROW_INSTRUCTION_BASE } from "./rows.ts";
-import { CampaignStore, filesHeldBy, HIDDEN_CAP, releaseHeldFile, type Campaign, type LibraryKind, type TaskState } from "./store.ts";
+import { CampaignStore, filesHeldBy, HIDDEN_CAP, PRODUCING, releaseHeldFile, type Campaign, type LibraryKind, type TaskState } from "./store.ts";
 import { iso } from "./view.ts";
 import { dayKey, type CampaignWorker, type TaskChoices } from "./worker.ts";
 
@@ -88,6 +88,12 @@ function campaignRoutes(app: FastifyInstance, store: Store, worker?: CampaignWor
     };
   };
 
+  /** The tasks FreePoster is making itself now (writing the script, making the video, editing): the tab rings their rows too. */
+  const producingView = () => cs.tasksIn([...PRODUCING]).map((t) => ({
+    taskId: t.id, campaignId: t.campaignId, state: t.state,
+    rowId: t.instructionIndex >= ROW_INSTRUCTION_BASE ? t.instructionIndex - ROW_INSTRUCTION_BASE : null,
+  }));
+
   // ---- campaigns ----
 
   /** Every campaign; with ?today=1 each carries its tasks for today too (the tab's Today panels, in one call). */
@@ -113,6 +119,8 @@ function campaignRoutes(app: FastifyInstance, store: Store, worker?: CampaignWor
       defaultFilm: !claudeConnected(store) && googleConnected(store) ? "google:default" : DEFAULT_CLAUDE_MODEL_ID,
       /** the film FreePoster's own Claude is making now: its task, campaign, table row, and how far it says it is */
       making: makingView(),
+      /** the tasks FreePoster is making itself now: their task, campaign, table row and state */
+      producing: producingView(),
       /** the looks an Agent row can pick (hidden ones left out) */
       looks: allLooks(store).map((l) => ({ key: l.key, name: l.name, producer: l.producer, needsImageGen: l.needsImageGen, category: l.category, description: l.description })),
     };

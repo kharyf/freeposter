@@ -130,6 +130,9 @@ export interface Campaign {
 export type TaskKind = "make" | "post" | "rule";
 export type TaskState = "queued" | "awaiting_agent" | "scripting" | "rendering" | "editing" | "reviewing" | "scheduled" | "posted" | "kept" | "missed" | "failed" | "replaced";
 
+/** The states in which FreePoster itself is making a task's video (not waiting on an agent, the user or a post time). */
+export const PRODUCING: readonly TaskState[] = ["scripting", "rendering", "editing"];
+
 export interface CampaignTask {
   id: number;
   campaignId: number;

@@ -142,6 +142,11 @@
     return groups;
   }
 
+  /** A Create row with a Slideshow style: it posts a photo carousel, and its length is how many photos (1 to 35). */
+  function isPhotoRow(r, ctx) {
+    return r.origin === "create" && ctx.styles.some(function (s) { return s.id === r.style && s.photos; });
+  }
+
   /** The row after the user changed one field. `flash` ("model" or "style") asks the table to highlight the cell it just switched. */
   function applyChange(row, field, value, ctx) {
     var next = structuredClone(row);
@@ -165,6 +170,12 @@
     if (field === "model" && next.origin === "create" && !isFilmModel(next.model) && isLemo(next.style) && ctx.defaultStyle) {
       next.style = ctx.defaultStyle;
       flash = "style";
+    }
+    // Seconds and photos aren't the same length: switching between a video and a Slideshow row starts the length afresh
+    // (1 photo, or 30 seconds) rather than reading 30 seconds as 30 photos.
+    if ((field === "style" || field === "origin") && next.sec !== null && next.sec !== undefined && isPhotoRow(next, ctx) !== isPhotoRow(row, ctx)) {
+      next.sec = isPhotoRow(next, ctx) ? 1 : 30;
+      flash = flash || "sec";
     }
     return flash ? { row: next, flash: flash } : { row: next };
   }
@@ -259,7 +270,7 @@
   root.FreePosterRows = {
     reviveGone: reviveGone,
     newRow: newRow,    hexId: hexId, saveProblems: saveProblems,
-    isLemo: isLemo, isClaudeModel: isClaudeModel, isFilmModel: isFilmModel, claudeConnected: claudeConnected, filmAgentConnected: filmAgentConnected, originOptions: originOptions, showModelColumn: showModelColumn,
+    isLemo: isLemo, isPhotoRow: isPhotoRow, isClaudeModel: isClaudeModel, isFilmModel: isFilmModel, claudeConnected: claudeConnected, filmAgentConnected: filmAgentConnected, originOptions: originOptions, showModelColumn: showModelColumn,
     usesVideoModel: usesVideoModel, showVideoModelColumn: showVideoModelColumn, videoModelOptions: videoModelOptions,
     styleGroups: styleGroups, modelOptions: modelOptions, applyChange: applyChange, rowIssues: rowIssues, sameRows: sameRows,
   };

@@ -33,7 +33,7 @@
 - **Photo posts:** images from your Resources tab as a TikTok or Instagram carousel, a Facebook multi-photo post, or an X post with up to 4 images.
 - **AI captions** on the plan you already pay for (Claude, ChatGPT, Gemini, Copilot, Cursor) or OpenRouter.
 - **Productions:** render new videos from shots (HyperFrames, WanGP, Blender) on your own machine.
-- **You approve what agents post.** An agent can only ask: you get the exact file on Telegram (or in the window) with Approve, Reject and Redo. Everything waits for your approval unless you let a type post on its own.
+- **You approve what agents post.** An agent can only ask: you get the exact file in the window with Approve, Request changes and Reject. Everything waits for your approval unless you let a type post on its own.
 - **See what works.** The Analytics tab scores every video against your own history, and the Campaigns tab runs your weekly posting plan from plain text.
 
 <img src="docs/assets/divider.svg" width="100%" height="6" alt="">
@@ -99,7 +99,7 @@ Each campaign is a table in the Campaigns tab, one row per kind of video. Press 
 - **Types.** Define your own video types. A type can be allowed to post without approval; everything else waits for your approval.
 - **Stop Campaign / Start Campaign.** Stop Campaign is the red button on each campaign. It holds that campaign's scheduled posts and makes nothing new. Start Campaign lets the held posts go out again.
 - **Autorun** is off by default. When on, the connected agent may change that campaign's table within limits. It can't change CTAs or use one the campaign doesn't already use. It can't attach a type that posts without approval, start or stop the campaign, or switch Autorun. Every change comes with a reason and can be undone.
-- **Stop everything.** Send `/stop` on Telegram (or an agent calls `stop_campaigns`). Only the window's Resume starts them again.
+- **Stop everything.** Press **Stop all campaigns** on the Campaigns tab (or an agent calls `stop_campaigns`). Only the window's Resume starts them again.
 
 Generated videos use **WanGP** for video, speech and music (music is mixed at -18 dB). Choose its models in Setup, or set `WANGP_MODEL`, `WANGP_SPEECH_MODEL`, `WANGP_AUDIO_MODEL` and `WANGP_PRESENTER_MODEL`.
 
@@ -121,7 +121,7 @@ claude mcp add --transport http freeposter http://localhost:4400/mcp
 
 Agents with a shell can skip MCP: `GET /agent/v1` lists every op and `POST /agent/v1/<op>` runs one, or use the `freeposter` CLI. Over MCP the default is lean (two tools, `fp` and `fp_help`); add `?profile=full` for every tool typed, or `?tools=a,b,c` for a few.
 
-The app's **AI agents** panel shows the setup line for each agent. It works the same with any agent: they hear what happened through FreePoster's event feed (`list_events`, `wait_for_events`), with an optional webhook for agents that run all the time. Prefer a terminal? Run `freeposter help`. Analytics and campaign tools: `get_analytics`, `get_video_metrics`, `list_campaigns`, `get_campaign`, `update_campaign`, `list_library`, `add_library_entry`, `stop_campaigns`. See [docs/agents.md](docs/agents.md) for the event feed, webhooks and reviews on Telegram, and [docs/hermes.md](docs/hermes.md) for Hermes Agent.
+The app's **AI agents** panel shows the setup line for each agent. It works the same with any agent: they hear what happened through FreePoster's event feed (`list_events`, `wait_for_events`), with an optional webhook for agents that run all the time. Prefer a terminal? Run `freeposter help`. Analytics and campaign tools: `get_analytics`, `get_video_metrics`, `list_campaigns`, `get_campaign`, `update_campaign`, `list_library`, `add_library_entry`, `stop_campaigns`. See [docs/agents.md](docs/agents.md) for the event feed, webhooks and reviews.
 
 <img src="docs/assets/divider.svg" width="100%" height="6" alt="">
 
@@ -147,7 +147,7 @@ node scripts/reconcile.ts --n 10  # compares the tab's 7d views with a fresh pla
 | Address and MCP | `http://localhost:4400` | `http://localhost:4401` |
 | Window | FreePoster | FreePoster (dev) |
 
-Post with the installed app day to day. Update it by installing a newer release, or your own `npm run build:app` from a commit you trust. The checkout starts empty: connect test accounts, or run `npm run dev:copy-home` to copy the installed app's settings, accounts and media into it (`-- --replace` sets an existing development folder aside first). The copy never acts by itself: nothing is left queued to post, campaigns are off, Google Drive and Telegram are disconnected, and the agent webhook is cleared. X and TikTok accounts keep working there until their access token expires, then need reconnecting. Those platforms can rotate refresh tokens, and a refresh in one copy would sign the other out. To point an agent or the CLI at the checkout, use port 4401 (`FREEPOSTER_URL=http://localhost:4401`). `FREEPOSTER_HOME` picks a different folder for either copy.
+Post with the installed app day to day. Update it by installing a newer release, or your own `npm run build:app` from a commit you trust. The checkout starts empty: connect test accounts, or run `npm run dev:copy-home` to copy the installed app's settings, accounts and media into it (`-- --replace` sets an existing development folder aside first). The copy never acts by itself: nothing is left queued to post, campaigns are off, Google Drive is disconnected, and the agent webhook is cleared. X and TikTok accounts keep working there until their access token expires, then need reconnecting. Those platforms can rotate refresh tokens, and a refresh in one copy would sign the other out. To point an agent or the CLI at the checkout, use port 4401 (`FREEPOSTER_URL=http://localhost:4401`). `FREEPOSTER_HOME` picks a different folder for either copy.
 
 Releases are built and attested by GitHub Actions: `npm version <x.y.z> && git push --follow-tags`.
 

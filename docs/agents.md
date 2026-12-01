@@ -1,6 +1,6 @@
 # Using FreePoster from any AI agent
 
-FreePoster works with whichever agent you prefer: Claude Code, Codex, Cursor, Claude Desktop, Hermes Agent, or anything else that speaks MCP. You ask your agent for a video, it makes it with FreePoster (an edit or a production), and asks FreePoster to send it to you for review. Everything waits for your approval: your tap on **Approve**, on Telegram or in the FreePoster window, posts it. An agent can't post a video on its own unless you've let that type post without approval, and telling an agent "yes" still doesn't count.
+FreePoster works with whichever agent you prefer: Claude Code, Codex, Cursor, Claude Desktop, or anything else that speaks MCP. You ask your agent for a video, it makes it with FreePoster (an edit or a production), and asks FreePoster to send it to you for review. Everything waits for your approval: your click on **Approve** in the FreePoster window posts it. An agent can't post a video on its own unless you've let that type post without approval, and telling an agent "yes" still doesn't count.
 
 Every agent gets the same three things, and none of them is tied to one agent:
 
@@ -10,7 +10,7 @@ Every agent gets the same three things, and none of them is tied to one agent:
 | [The event feed](#2-the-event-feed) | Built in | The agent finds out what happened: a video is ready, you approved, rejected or asked for a redo, a post went out. |
 | [A webhook](#3-a-webhook-optional) | Optional | FreePoster pushes each event the moment it happens, for agents that run all the time. |
 
-Reviews on Telegram work with any agent too ([section 4](#4-reviews-on-telegram)). For Hermes's ready-made pieces, see [hermes.md](hermes.md).
+You decide on reviews in the FreePoster window ([section 4](#4-reviews)), whichever agent asked for them.
 
 ## 1. The MCP server, the API and the command line
 
@@ -91,11 +91,11 @@ Each event has an `id`, `event_type`, `at`, a one-sentence `summary` the agent c
 
 The MCP server's instructions tell the agent what to do with each one.
 
-**Redos nobody picks up.** When you ask for a change that's the agent's to make, `list_reviews` with `needs_agent: true` lists it until a new version exists. If no agent has read it within 10 minutes (through the feed, the webhook, or `get_review`), FreePoster tells you once on Telegram, under the review, so it never stalls silently. Ask your agent to "check FreePoster" and it picks it up.
+**Redos nobody picks up.** When you ask for a change that's the agent's to make, `list_reviews` with `needs_agent: true` lists it until a new version exists. If no agent has read it within 10 minutes (through the feed, the webhook, or `get_review`), the window says so above your reviews, so it never stalls silently. Ask your agent to "check FreePoster" and it picks it up.
 
 ## 3. A webhook (optional)
 
-If your agent runs all the time and takes webhooks (Hermes Agent, n8n, a server of your own), FreePoster can push each event to it as well. Set it in **Setup → Production tools → Your agent**:
+If your agent runs all the time and takes webhooks (n8n, a server of your own, any agent with a webhook receiver), FreePoster can push each event to it as well. Set it in **Setup → Production tools → Your agent**:
 
 - **Webhook address**: where to POST each event (JSON, the same fields as the feed, minus `id`).
 - **Webhook secret**: any long random text, also given to the receiver.
@@ -107,30 +107,13 @@ Each delivery is signed twice with that secret, so most receivers can check it a
 
 Failed deliveries are retried with backoff, 5 times in all. Events that happened while no webhook was set aren't pushed later: agents read those from the feed.
 
-## 4. Reviews on Telegram
+## 4. Reviews
 
-Set this up in **Setup → Production tools → Review on Telegram**. Each review arrives as the video, who it posts to and when, the caption, the file's fingerprint, and **Approve**, **Reject** and **Redo** buttons. There are two ways to set it up.
-
-### A separate bot (works with any agent)
-
-Make a bot with @BotFather, choose **A separate bot only FreePoster uses**, paste its token, and send it the 6-digit code. FreePoster reads that bot's messages itself, so taps never pass through any agent.
-
-### The bot your agent already uses (one chat)
-
-If your agent already talks to you through a Telegram bot and you want reviews in that chat, choose **The bot my agent already talks to me through**. Telegram lets only one program read a bot's messages, and that's your agent, so it has to pass FreePoster's part of them on. This is the **relay**:
-
-1. **Which updates.** Only these: callback queries whose `data` starts with `fp:`; text messages replying to a bot message that starts with `🔁 FreePoster redo`; the `/freeposter` command (pairing); and the `/stop` command (the campaigns' kill switch). Everything else stays your agent's.
-2. **Where.** POST each one, as the raw Telegram update JSON, to `http://localhost:4400/api/telegram/relay`. Setup shows the address, and **Show the relay secret** gives the secret.
-3. **Signed.** Sign the exact body bytes with the relay secret, either way the webhook is signed: `X-Webhook-Timestamp` + `X-Webhook-Signature-V2`, or Standard Webhooks headers. Timestamps more than 5 minutes off are refused.
-4. **Pair.** Send `/freeposter <code>` to the bot in your private chat with it. `/stop` works the same way: forward it and FreePoster stops every campaign (only the window resumes them).
-
-A tap counts only when Telegram itself confirms it (FreePoster calls `answerCallbackQuery`, which only succeeds for a tap Telegram really delivered). It must also come from your account in your chat, carry the current buttons' one-time code, and the review must still be waiting. So a relay that's tampered with can't approve anything with a made-up tap.
-
-Hermes Agent has this relay ready-made as a plugin ([hermes.md](hermes.md#reviews-on-hermess-telegram-bot)). For another agent, a relay is a few lines in whatever plugin or handler system it has. [templates/hermes/freeposter-review/__init__.py](../templates/hermes/freeposter-review/__init__.py) is a complete example.
+Each review shows up in the FreePoster window under **Waiting for your review**: the exact file that will be uploaded, who it posts to and when, the caption, the file's fingerprint, and **Approve**, **Request changes** and **Reject**. Only those buttons post anything. Agents can't decide a review; they follow the outcome through the event feed.
 
 ### Redo
 
-**Redo** asks what kind of change (cuts, captions, framing, sound, zooms, something else), then asks you to reply with a note (add a time like 0:14 for one spot). If you pick zooms, framing or sound with no note on a Drive video, FreePoster makes the new edit itself. Anything else goes to your agent as `review.redo`, with the time mapped to the source video and the words said there, and the new version comes back to you as a new review.
+**Request changes** asks what kind of change (cuts, captions, framing, sound, zooms, something else) and for a note (add a time like 0:14 for one spot). If you pick zooms, framing or sound with no note on a Drive video, FreePoster makes the new edit itself. Anything else goes to your agent as `review.redo`, with the time mapped to the source video and the words said there, and the new version comes back to you as a new review.
 
 ## 5. The command line
 
@@ -156,7 +139,7 @@ The installed app ships the CLI in `%LOCALAPPDATA%\Programs\FreePoster\resources
 
 ## 6. Making campaign films
 
-A campaign row can ask your agent to make the film, in one of the Lemo styles of the lemo-opuscar skill. FreePoster writes a **brief** and your agent makes the film; FreePoster doesn't edit a Lemo film afterwards. It reviews it and sends it to you on Telegram like any other campaign video. The agent never posts, schedules or labels anything, and `request_review` keeps refusing these videos.
+A campaign row can ask your agent to make the film, in one of the Lemo styles of the lemo-opuscar skill. FreePoster writes a **brief** and your agent makes the film; FreePoster doesn't edit a Lemo film afterwards. It reviews it and shows it to you in the window like any other campaign video. The agent never posts, schedules or labels anything, and `request_review` keeps refusing these videos.
 
 Once, and again whenever the skill's library changes, the agent can tell FreePoster which Lemo styles it offers. FreePoster also reads the library on this computer (`$LEMO_OPUSCAR_HOME`, else `~/lemo-opuscar`) at startup and when the Campaigns tab opens, so this is only needed for a library kept elsewhere:
 
@@ -173,9 +156,9 @@ The file must be portrait 9:16, pass FreePoster's usual video checks, and last w
 
 A Create row's Lemo film is offered 48 hours before its slot (at once, if it's saved closer than that). When a campaign row is saved with changes (by the user, or by Autorun), FreePoster makes that row's videos that haven't started posting again. A change to the time alone just moves them, and deleting a row, unticking a day or lowering its quantity removes the videos it no longer asks for. Either way it logs `campaign.remade`; it's news only, and the agent needs to do nothing.
 
-If it can't make the film, the agent calls `give_up_brief` with a reason: the task fails and you get a Telegram message saying the agent gave up and why.
+If it can't make the film, the agent calls `give_up_brief` with a reason: the task fails, and the Campaigns tab shows that the agent gave up and why.
 
-If you tap Redo on an agent film, FreePoster gives the agent a new round of the brief, with your note added to its instructions, for the same slot (the `review.redo` event says `handled_by: "freeposter"`).
+If you ask for changes to an agent film, FreePoster gives the agent a new round of the brief, with your note added to its instructions, for the same slot (the `review.redo` event says `handled_by: "freeposter"`).
 
 ## 7. Resources
 

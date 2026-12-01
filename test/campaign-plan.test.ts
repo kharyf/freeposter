@@ -59,6 +59,25 @@ test("a stopped campaign, the kill switch, or a day already made plans nothing m
   assert.deepEqual(campaignPlan(store, cs, from, to), []);
 });
 
+test("a campaign video FreePoster (or its launched Claude) is making now is marked making on the calendar", () => {
+  const { store, cs, id } = setup([row({ quantity: 2 })]);
+  const from = dayFromNow(2), to = from + DAY;
+  const add = (copy: number) => cs.addTask({ campaignId: id, date: dayKey(from), dayIndex: new Date(from).getDay(), instructionIndex: ROW_INSTRUCTION_BASE + 1, copy, kind: "make", choices: { postTime: "09:00", instruction: { kind: "make", post: { at: "09:00" } } } })!;
+  const [mine, agents] = [add(0), add(1)];
+  const makingOf = (makingTaskId?: number) => Object.fromEntries(campaignPlan(store, cs, from, to, Date.now(), makingTaskId).map((e) => [e.key, e.making]));
+  assert.deepEqual(makingOf(), { [`task:${mine}`]: false, [`task:${agents}`]: false }, "queued: nothing is being made yet");
+  for (const state of ["scripting", "rendering", "editing"] as const) {
+    cs.updateTask(mine, { state });
+    assert.equal(makingOf()[`task:${mine}`], true, state);
+  }
+  cs.updateTask(agents, { state: "awaiting_agent" });
+  assert.equal(makingOf()[`task:${agents}`], false, "waiting on another agent's film");
+  assert.equal(makingOf(agents)[`task:${agents}`], true, "FreePoster's launched Claude is filming it");
+  cs.updateTask(mine, { state: "reviewing" });
+  assert.equal(makingOf()[`task:${mine}`], false, "waiting for the user");
+  assert.equal(calendar(store, from, to, cs, Date.now(), agents).find((e) => e.key === `task:${agents}`)?.making, true);
+});
+
 test("a time already passed today isn't planned", () => {
   const { store, cs } = setup([row({ time: "09:00" })]);
   const today = dayFromNow(0);

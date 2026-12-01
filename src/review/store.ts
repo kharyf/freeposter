@@ -1,9 +1,12 @@
 // Reviews: the only way an agent gets a video posted. One row per request; the user approves, rejects or asks for
-// a redo on Telegram or in the window. Every change of state is one guarded UPDATE from 'pending', so a second tap,
-// a repeated Telegram update or a race between the window and the phone can decide a review only once.
+// a redo in the window (or through the same API the window uses). Every change of state is one guarded UPDATE from
+// 'pending', so a second click or two callers racing can decide a review only once.
 import type { Store } from "../db.ts";
+import type { PhotoSet } from "../photos.ts";
 import type { TikTokOptions } from "../types.ts";
 
+// Databases made before reviews were window-only still have columns for the cards sent to a chat app (view_path,
+// step, card_* and so on); nothing reads or writes them any more, and they all default to NULL or 0.
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS reviews (
   id INTEGER PRIMARY KEY,
@@ -13,26 +16,13 @@ CREATE TABLE IF NOT EXISTS reviews (
   source_path TEXT NOT NULL,
   master_path TEXT,
   master_sha256 TEXT,
-  view_path TEXT,
   duration_sec REAL,
   draft TEXT NOT NULL,
   state TEXT NOT NULL,
-  step TEXT,
   expires_at INTEGER NOT NULL,
   requested_via TEXT NOT NULL,
-  nonce_hash TEXT,
-  chat_id INTEGER,
-  card_message_id INTEGER,
-  card_dirty INTEGER NOT NULL DEFAULT 0,
-  card_version INTEGER NOT NULL DEFAULT 0,
-  send_attempts INTEGER NOT NULL DEFAULT 0,
-  next_send_at INTEGER NOT NULL DEFAULT 0,
-  send_error TEXT,
-  prompt_message_id INTEGER,
   decided_at INTEGER,
   decided_via TEXT,
-  decided_by INTEGER,
-  decision_update_id INTEGER UNIQUE,
   reason TEXT,
   note TEXT,
   at_sec REAL,
@@ -55,12 +45,9 @@ export type ReviewState = "preparing" | "pending" | "approved" | "rejected" | "r
 export const REVIEW_STATES: ReviewState[] = ["preparing", "pending", "approved", "rejected", "redo", "superseded", "expired", "failed"];
 export const OPEN_STATES: ReviewState[] = ["preparing", "pending"];
 
-export type SubjectKind = "edit" | "production" | "file";
+/** photos: a campaign's photo carousel (its images are in the draft) */
+export type SubjectKind = "edit" | "production" | "file" | "photos";
 
-/** Where a pending review's card is in Telegram's two-tap flows. */
-export type ReviewStep = "reject_reason" | "redo_reason" | "redo_note";
-
-/** One letter each, to keep Telegram's 64-byte callback_data short. */
 export const REASONS = { c: "cuts", k: "captions", f: "framing", s: "sound", z: "zooms", o: "other", n: "none" } as const;
 export type Reason = (typeof REASONS)[keyof typeof REASONS];
 export const isReason = (r: unknown): r is Reason => Object.values(REASONS).includes(r as Reason);
@@ -82,6 +69,8 @@ export interface ReviewDraft {
    * if they still all allow it then (see mayPostUnseen); otherwise it waits for the user like any review.
    */
   autoTypes?: number[];
+  /** a photo post (subject "photos"): its images in order and the cover; approving posts exactly these */
+  photos?: PhotoSet;
 }
 
 export interface Review {
@@ -92,29 +81,15 @@ export interface Review {
   sourcePath: string;
   masterPath: string | null;
   masterSha256: string | null;
-  viewPath: string | null;
   durationSec: number | null;
   draft: ReviewDraft;
   state: ReviewState;
-  step: ReviewStep | null;
   expiresAt: number;
   /** drive / campaign: Drive intake or the campaign worker sent its own edit, and follows the decision itself */
   requestedVia: "agent" | "window" | "drive" | "campaign";
-  nonceHash: string | null;
-  chatId: number | null;
-  cardMessageId: number | null;
-  cardDirty: boolean;
-  /** goes up with every change the card must show; a sync clears the dirty flag only for the version it showed */
-  cardVersion: number;
-  sendAttempts: number;
-  nextSendAt: number;
-  sendError: string | null;
-  promptMessageId: number | null;
   decidedAt: number | null;
   /** type: nobody decided; the video's types allow posting without approval (auto) */
-  decidedVia: "telegram" | "window" | "type" | null;
-  decidedBy: number | null;
-  decisionUpdateId: number | null;
+  decidedVia: "window" | "type" | null;
   reason: Reason | null;
   note: string | null;
   atSec: number | null;
@@ -128,20 +103,14 @@ export interface Review {
 
 const toReview = (r: any): Review => ({
   id: r.id, subjectKind: r.subject_kind, subjectId: r.subject_id, revision: r.revision, sourcePath: r.source_path,
-  masterPath: r.master_path, masterSha256: r.master_sha256, viewPath: r.view_path, durationSec: r.duration_sec,
-  draft: JSON.parse(r.draft), state: r.state, step: r.step, expiresAt: r.expires_at, requestedVia: r.requested_via,
-  nonceHash: r.nonce_hash, chatId: r.chat_id, cardMessageId: r.card_message_id, cardDirty: Boolean(r.card_dirty), cardVersion: r.card_version,
-  sendAttempts: r.send_attempts, nextSendAt: r.next_send_at, sendError: r.send_error, promptMessageId: r.prompt_message_id,
-  decidedAt: r.decided_at, decidedVia: r.decided_via, decidedBy: r.decided_by, decisionUpdateId: r.decision_update_id,
+  masterPath: r.master_path, masterSha256: r.master_sha256, durationSec: r.duration_sec,
+  draft: JSON.parse(r.draft), state: r.state, expiresAt: r.expires_at, requestedVia: r.requested_via,
+  decidedAt: r.decided_at, decidedVia: r.decided_via,
   reason: r.reason, note: r.note, atSec: r.at_sec, postId: r.post_id, error: r.error, auto: Boolean(r.auto), createdAt: r.created_at, updatedAt: r.updated_at,
 });
 
 export interface Decision {
-  via: "telegram" | "window";
-  /** Telegram from.id */
-  by?: number | null;
-  /** Telegram update_id of the tap or reply: a redelivered update can't decide again */
-  updateId?: number | null;
+  via: "window";
   reason?: Reason | null;
   note?: string | null;
   atSec?: number | null;
@@ -170,7 +139,7 @@ export class ReviewStore {
       const old = f.subjectId === null ? [] : (this.db
         .prepare("SELECT id FROM reviews WHERE subject_kind = ? AND subject_id = ? AND state IN ('preparing', 'pending')")
         .all(f.subjectKind, f.subjectId) as { id: number }[]).map((r) => r.id);
-      for (const id of old) this.db.prepare("UPDATE reviews SET state = 'superseded', card_dirty = 1, card_version = card_version + 1, updated_at = ? WHERE id = ?").run(now, id);
+      for (const id of old) this.db.prepare("UPDATE reviews SET state = 'superseded', updated_at = ? WHERE id = ?").run(now, id);
       const { lastInsertRowid } = this.db
         .prepare(`INSERT INTO reviews (subject_kind, subject_id, revision, source_path, draft, state, expires_at, requested_via, created_at, updated_at)
                   VALUES (?, ?, ?, ?, ?, 'preparing', ?, ?, ?, ?)`)
@@ -203,112 +172,53 @@ export class ReviewStore {
   }
 
   /** The exact file is made and the caption written: the review now waits for the user. */
-  prepared(id: number, f: { masterPath: string; masterSha256: string; viewPath: string; durationSec: number; draft: ReviewDraft }): boolean {
+  prepared(id: number, f: { masterPath: string; masterSha256: string; durationSec: number; draft: ReviewDraft }): boolean {
     const { changes } = this.db
-      .prepare(`UPDATE reviews SET state = 'pending', master_path = ?, master_sha256 = ?, view_path = ?, duration_sec = ?, draft = ?, updated_at = ?
+      .prepare(`UPDATE reviews SET state = 'pending', master_path = ?, master_sha256 = ?, duration_sec = ?, draft = ?, updated_at = ?
                 WHERE id = ? AND state = 'preparing'`)
-      .run(f.masterPath, f.masterSha256, f.viewPath, f.durationSec, JSON.stringify(f.draft), Date.now(), id);
+      .run(f.masterPath, f.masterSha256, f.durationSec, JSON.stringify(f.draft), Date.now(), id);
     return changes > 0;
   }
 
   /**
    * The exact file is made and the video's types allow it to post unseen: approved by them in the same step, so it
-   * never waits (and no card is sent). True only for the call that moved it out of 'preparing'.
+   * never waits. True only for the call that moved it out of 'preparing'.
    */
-  preparedAutoApproved(id: number, f: { masterPath: string; masterSha256: string; viewPath: string; durationSec: number; draft: ReviewDraft }): boolean {
+  preparedAutoApproved(id: number, f: { masterPath: string; masterSha256: string; durationSec: number; draft: ReviewDraft }): boolean {
     const now = Date.now();
     const { changes } = this.db
-      .prepare(`UPDATE reviews SET state = 'approved', auto = 1, decided_via = 'type', decided_at = ?, master_path = ?, master_sha256 = ?, view_path = ?,
+      .prepare(`UPDATE reviews SET state = 'approved', auto = 1, decided_via = 'type', decided_at = ?, master_path = ?, master_sha256 = ?,
                 duration_sec = ?, draft = ?, updated_at = ? WHERE id = ? AND state = 'preparing'`)
-      .run(now, f.masterPath, f.masterSha256, f.viewPath, f.durationSec, JSON.stringify(f.draft), now, id);
+      .run(now, f.masterPath, f.masterSha256, f.durationSec, JSON.stringify(f.draft), now, id);
     return changes > 0;
   }
 
   /** Closes an open review without a decision (superseded, expired, or it failed). */
   close(id: number, state: "superseded" | "expired" | "failed", error: string | null = null): boolean {
     const { changes } = this.db
-      .prepare("UPDATE reviews SET state = ?, error = ?, step = NULL, card_dirty = 1, card_version = card_version + 1, next_send_at = 0, updated_at = ? WHERE id = ? AND state IN ('preparing', 'pending')")
+      .prepare("UPDATE reviews SET state = ?, error = ?, updated_at = ? WHERE id = ? AND state IN ('preparing', 'pending')")
       .run(state, error, Date.now(), id);
     return changes > 0;
   }
 
   /**
-   * The user's decision. True only for the call that moved it out of 'pending': a second tap, a repeated update id
-   * or a decision on a review that was superseded or expired meanwhile changes nothing.
+   * The user's decision. True only for the call that moved it out of 'pending': a second click, or a decision on a
+   * review that was superseded or expired meanwhile, changes nothing.
    */
   decide(id: number, to: "approved" | "rejected" | "redo", d: Decision): boolean {
-    try {
-      const { changes } = this.db
-        .prepare(`UPDATE reviews SET state = ?, step = NULL, decided_at = ?, decided_via = ?, decided_by = ?, decision_update_id = ?,
-                  reason = ?, note = ?, at_sec = ?, card_dirty = 1, card_version = card_version + 1, next_send_at = 0, updated_at = ? WHERE id = ? AND state = 'pending'`)
-        .run(to, Date.now(), d.via, d.by ?? null, d.updateId ?? null, d.reason ?? null, d.note ?? null, d.atSec ?? null, Date.now(), id);
-      return changes > 0;
-    } catch (err) {
-      // The same Telegram update already decided a review.
-      if (/UNIQUE/.test((err as Error).message)) return false;
-      throw err;
-    }
+    const now = Date.now();
+    const { changes } = this.db
+      .prepare("UPDATE reviews SET state = ?, decided_at = ?, decided_via = ?, reason = ?, note = ?, at_sec = ?, updated_at = ? WHERE id = ? AND state = 'pending'")
+      .run(to, now, d.via, d.reason ?? null, d.note ?? null, d.atSec ?? null, now, id);
+    return changes > 0;
   }
 
   /** An approved review whose post couldn't be made: it stays approved (the user did approve), with the reason. */
   approvedButFailed(id: number, error: string) {
-    this.db.prepare("UPDATE reviews SET state = 'failed', error = ?, card_dirty = 1, card_version = card_version + 1, next_send_at = 0, updated_at = ? WHERE id = ? AND state = 'approved' AND post_id IS NULL").run(error, Date.now(), id);
+    this.db.prepare("UPDATE reviews SET state = 'failed', error = ?, updated_at = ? WHERE id = ? AND state = 'approved' AND post_id IS NULL").run(error, Date.now(), id);
   }
 
   setPost(id: number, postId: number) {
-    this.db.prepare("UPDATE reviews SET post_id = ?, card_dirty = 1, card_version = card_version + 1, next_send_at = 0, updated_at = ? WHERE id = ?").run(postId, Date.now(), id);
-  }
-
-  setStep(id: number, step: ReviewStep | null, reason: Reason | null = null): boolean {
-    const { changes } = this.db
-      .prepare("UPDATE reviews SET step = ?, reason = ?, prompt_message_id = CASE WHEN ? IS NULL THEN NULL ELSE prompt_message_id END, updated_at = ? WHERE id = ? AND state = 'pending'")
-      .run(step, reason, step, Date.now(), id);
-    return changes > 0;
-  }
-
-  setPrompt(id: number, messageId: number) {
-    this.db.prepare("UPDATE reviews SET prompt_message_id = ? WHERE id = ?").run(messageId, id);
-  }
-
-  /** The pending review waiting for a redo note sent as a reply to this message. */
-  byPrompt(chatId: number, messageId: number): Review | undefined {
-    const r = this.db.prepare("SELECT * FROM reviews WHERE chat_id = ? AND prompt_message_id = ? AND state = 'pending' AND step = 'redo_note'").get(chatId, messageId);
-    return r ? toReview(r) : undefined;
-  }
-
-  // ---- the Telegram card ----
-
-  /** Reviews whose card must be sent, or brought up to date with the review's state. */
-  dueCards(now: number): Review[] {
-    return this.db
-      .prepare(`SELECT * FROM reviews WHERE next_send_at <= ? AND send_attempts < 8 AND (
-                  (state = 'pending' AND card_message_id IS NULL) OR (card_message_id IS NOT NULL AND card_dirty = 1)) ORDER BY id`)
-      .all(now)
-      .map(toReview);
-  }
-
-  /** A fresh nonce's hash for the buttons about to be sent; the previous card's buttons stop working. */
-  setNonce(id: number, nonceHash: string) {
-    this.db.prepare("UPDATE reviews SET nonce_hash = ? WHERE id = ?").run(nonceHash, id);
-  }
-
-  /** The card is up. If the review changed while it was uploading, it stays dirty and the next sync edits it. */
-  cardSent(id: number, chatId: number, messageId: number, version: number) {
-    this.db
-      .prepare("UPDATE reviews SET chat_id = ?, card_message_id = ?, card_dirty = CASE WHEN card_version = ? THEN 0 ELSE 1 END, send_attempts = 0, send_error = NULL WHERE id = ?")
-      .run(chatId, messageId, version, id);
-  }
-
-  cardSynced(id: number, version: number) {
-    // Only when nothing changed since the sync began; otherwise it goes again.
-    this.db.prepare("UPDATE reviews SET card_dirty = 0, send_attempts = 0, send_error = NULL WHERE id = ? AND card_version = ?").run(id, version);
-  }
-
-  markDirty(id: number) {
-    this.db.prepare("UPDATE reviews SET card_dirty = 1, card_version = card_version + 1, next_send_at = 0 WHERE id = ?").run(id);
-  }
-
-  sendFailed(id: number, error: string, nextAt: number) {
-    this.db.prepare("UPDATE reviews SET send_attempts = send_attempts + 1, send_error = ?, next_send_at = ? WHERE id = ?").run(error, nextAt, id);
+    this.db.prepare("UPDATE reviews SET post_id = ?, updated_at = ? WHERE id = ?").run(postId, Date.now(), id);
   }
 }

@@ -537,7 +537,7 @@ test("Redo with a note: waits for the agent's revise_edit, then sends the new ed
   finishEdit("f1");
   const first = await reviewOf();
   const oldEdit = store.edit(store.driveFile("f1")!.editId!)!;
-  const out = await reviews.redo(first.id, { via: "telegram", reason: "cuts", note: "keep the joke at 0:02" });
+  const out = await reviews.redo(first.id, { via: "window", reason: "cuts", note: "keep the joke at 0:02" });
   assert.ok(out.ok, out.message);
   assert.equal(reviews.reviews.get(first.id)!.atSec, 2);
   await intake.tick();

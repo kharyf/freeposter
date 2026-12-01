@@ -119,8 +119,7 @@ CREATE TABLE IF NOT EXISTS notify_outbox (
   last_error TEXT,
   created_at INTEGER NOT NULL,
   push INTEGER NOT NULL DEFAULT 1,
-  read_at INTEGER,
-  nudged_at INTEGER
+  read_at INTEGER
 );
 CREATE TABLE IF NOT EXISTS oauth_states (
   state TEXT PRIMARY KEY,
@@ -144,14 +143,12 @@ export interface OutboxRow {
   push: boolean;
   /** when an agent first read it from the feed (list_events / wait_for_events) */
   readAt: number | null;
-  /** when the user was told no agent had picked it up */
-  nudgedAt: number | null;
 }
 
 const toOutbox = (r: any): OutboxRow => ({
   id: r.id, key: r.key, event: r.event, body: r.body, attempts: r.attempts,
   nextTryAt: r.next_try_at, sentAt: r.sent_at, lastError: r.last_error, createdAt: r.created_at,
-  push: r.push !== 0, readAt: r.read_at ?? null, nudgedAt: r.nudged_at ?? null,
+  push: r.push !== 0, readAt: r.read_at ?? null,
 });
 
 /** JSON from a column, or `fallback` when it's empty or damaged (one bad row must not break every read). */
@@ -223,7 +220,9 @@ export class Store {
     const outboxColumns = this.db.prepare("PRAGMA table_info(notify_outbox)").all() as { name: string }[];
     if (!outboxColumns.some((c) => c.name === "push")) this.db.exec("ALTER TABLE notify_outbox ADD COLUMN push INTEGER NOT NULL DEFAULT 1");
     if (!outboxColumns.some((c) => c.name === "read_at")) this.db.exec("ALTER TABLE notify_outbox ADD COLUMN read_at INTEGER");
-    if (!outboxColumns.some((c) => c.name === "nudged_at")) this.db.exec("ALTER TABLE notify_outbox ADD COLUMN nudged_at INTEGER");
+    // FreePoster once sent reviews to a chat bot; its settings, the bot's token among them, aren't kept.
+    this.db.exec("DELETE FROM prefs WHERE key LIKE 'telegram.%'");
+
     // A crash mid-run leaves jobs "running"; their progress checkpoint lets them resume safely.
     const interrupted = this.db.prepare("UPDATE jobs SET state = 'retry' WHERE state = 'running' RETURNING id").all() as { id: number }[];
     // ...and a campaign post's job stays held while the campaign kill switch is on.
@@ -1082,10 +1081,6 @@ export class Store {
   markEventsRead(ids: number[], at = Date.now()) {
     const stmt = this.db.prepare("UPDATE notify_outbox SET read_at = ? WHERE id = ? AND read_at IS NULL");
     for (const id of ids) stmt.run(at, id);
-  }
-
-  markEventNudged(id: number, at = Date.now()) {
-    this.db.prepare("UPDATE notify_outbox SET nudged_at = ? WHERE id = ?").run(at, id);
   }
 
   markEvent(id: number, f: { sentAt?: number; attempts: number; nextTryAt: number; error: string | null }) {

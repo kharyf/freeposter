@@ -8,7 +8,7 @@
 import type { AiService } from "../ai/router.ts";
 import { AnalyticsStore } from "../analytics/store.ts";
 import type { Store } from "../db.ts";
-import { allStyles, defaultStyleId, styleToken } from "../edit/styles.ts";
+import { allStyles, defaultStyleId, styleToken, isPhotoStyle } from "../edit/styles.ts";
 import { queueEvent } from "../notify.ts";
 import { allLooks } from "./looks.ts";
 import { compileRows, parseRows, type Row } from "./rows.ts";
@@ -67,7 +67,7 @@ export const videoModelIds = (ai: AiService | null | undefined): string[] | unde
  */
 export function campaignVocabulary(store: Store, cs: CampaignStore, models?: string[], disabledModels?: string[], videoModels?: string[]): Vocabulary {
   return {
-    styles: allStyles(store).map((s) => ({ id: s.id, token: styleToken(s) })),
+    styles: allStyles(store).map((s) => ({ id: s.id, token: styleToken(s), ...(isPhotoStyle(s) ? { photos: true } : {}) })),
     defaultStyle: defaultStyleId(store),
     types: cs.types().map((t) => ({ id: t.id, name: t.name })),
     hooks: cs.entries("hook"),

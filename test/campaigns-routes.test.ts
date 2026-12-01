@@ -413,6 +413,24 @@ test("GET /api/campaigns says which film FreePoster's Claude is making: its row 
   assert.deepEqual(res, { taskId, campaignId, date: "2026-11-23", rowId: 3, percent: 60, step: "rendering" });
 });
 
+test("GET /api/campaigns lists the videos FreePoster is making itself, with their row", async () => {
+  const { send, store, campaignId } = setup();
+  assert.deepEqual((await send("GET", "/api/campaigns")).json().producing, [], "nothing is being made");
+  const cs = new CampaignStore(store);
+  const add = (state: "scripting" | "rendering" | "editing" | "awaiting_agent" | "reviewing", row: number) =>
+    cs.addTask({ campaignId, date: "2026-11-23", dayIndex: 1, instructionIndex: 100_000 + row, kind: "make", state, choices: {} as never })!;
+  const rendering = add("rendering", 4);
+  const scripting = add("scripting", 5);
+  const editing = add("editing", 6);
+  add("awaiting_agent", 7); // waiting on an agent's film: not FreePoster's own
+  add("reviewing", 8); // waiting for the user
+  assert.deepEqual((await send("GET", "/api/campaigns")).json().producing, [
+    { taskId: rendering, campaignId, state: "rendering", rowId: 4 },
+    { taskId: scripting, campaignId, state: "scripting", rowId: 5 },
+    { taskId: editing, campaignId, state: "editing", rowId: 6 },
+  ]);
+});
+
 /** GET /api/campaigns' `making`, with a worker whose launcher is making the given task. */
 async function withMaking(store: ReturnType<typeof newStore>, making: { taskId: number; campaignId: number }) {
   const cs = new CampaignStore(store);
