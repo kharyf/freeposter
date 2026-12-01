@@ -321,3 +321,16 @@ test("the external id comes from where each publisher keeps it", () => {
   assert.equal(externalIdOf(job("tiktok", { publishId: "p" }, "https://www.tiktok.com/@u/video/7123")), "7123");
   assert.equal(externalIdOf(job("tiktok", {}, null)), "99");
 });
+
+test("photo-post jobs are never polled", async () => {
+  let calls = 0;
+  const t = setup({ x: fake("x", async () => { calls++; return reading(1); }) });
+  const job = publishedJob(t.store, "x");
+  t.store.db.prepare("UPDATE posts SET photos = ? WHERE id = (SELECT post_id FROM jobs WHERE id = ?)")
+    .run(JSON.stringify({ items: [{ resourceId: 1, path: "a.jpg", sha256: "a" }], coverIndex: 0 }), job);
+  t.poller.schedule(job);
+  t.at(T0 + H + 5_000);
+  await t.poller.tick();
+  assert.equal(calls, 0);
+  assert.equal(t.analytics.pollFor(job)!.done, true);
+});

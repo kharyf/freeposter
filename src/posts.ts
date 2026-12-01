@@ -11,7 +11,9 @@ import { sharedFrom } from "./accounts.ts";
 import { dataDir } from "./config.ts";
 import { randomToken } from "./crypto.ts";
 import type { Store } from "./db.ts";
+import { r2Configured } from "./hosting/r2.ts";
 import { probe } from "./media.ts";
+import { isPhotoProfile, PHOTO_LIMITS, PHOTO_PLATFORM_NAMES, PULLS_BY_URL, type PhotoSet } from "./photos.ts";
 import type { Publisher } from "./platforms/base.ts";
 import type { Account, Edit, Job, Platform, Post, TikTokOptions } from "./types.ts";
 
@@ -56,6 +58,8 @@ export interface Draft {
   cover?: Post["cover"];
   /** set (see captionTopicFor) when the caption was left blank: the AI writes it before the post goes out */
   captionTopic?: string | null;
+  /** a photo post's images (see Post.photos) */
+  photos?: PhotoSet | null;
 }
 
 /**
@@ -83,6 +87,7 @@ export async function checkDraft(store: Store, publishers: Record<Platform, Publ
   if (!d.accountIds.length) throw new Error("pick at least one account");
   const accounts = d.accountIds.map((id) => store.account(id));
   if (accounts.some((a) => !a)) throw new Error("unknown account selected");
+  if (d.photos) return checkPhotoDraft(store, publishers, d, d.photos, accounts as Account[], allowDuplicate);
   // A video-less slideshow has no source video, only its edit's output, so it can't be posted without the edit.
   if (isManifestSource(d.sourcePath) && !d.editId) throw new Error("attach a video file");
   const src = isManifestSource(d.sourcePath) ? null : await probe(d.sourcePath); // rejects non-video files before anything is queued
@@ -109,14 +114,42 @@ export async function checkDraft(store: Store, publishers: Record<Platform, Publ
     if (durationSec < p.minDurationSec) problems.push(`${p.label} (${a.name}): needs at least ${p.minDurationSec}s`);
   }
   if (problems.length) throw new Error(problems.join("\n"));
-
-  if (!allowDuplicate) {
-    const dupes = (accounts as Account[]).filter((a) => store.alreadyPublished(d.sha256, a.id));
-    if (dupes.length) {
-      throw new DuplicateError(`This exact video was already published, or is waiting to be posted, to: ${dupes.map((a) => `${publishers[a.platform].label} ${a.name}`).join(", ")}`);
-    }
-  }
+  checkDuplicates(store, publishers, d.sha256, accounts as Account[], allowDuplicate, "video");
   return { accounts: accounts as Account[], durationSec };
+}
+
+function checkDuplicates(store: Store, publishers: Record<Platform, Publisher>, sha256: string, accounts: Account[], allowDuplicate: boolean, what: string) {
+  if (allowDuplicate) return;
+  const dupes = accounts.filter((a) => store.alreadyPublished(sha256, a.id));
+  if (dupes.length) {
+    throw new DuplicateError(`This exact ${what} was already published, or is waiting to be posted, to: ${dupes.map((a) => `${publishers[a.platform].label} ${a.name}`).join(", ")}`);
+  }
+}
+
+/** checkDraft for a photo post: platforms that take photos, each one's image cap, a caption, and R2 where it's needed. */
+function checkPhotoDraft(store: Store, publishers: Record<Platform, Publisher>, d: Draft, photos: PhotoSet, accounts: Account[], allowDuplicate: boolean) {
+  const problems: string[] = [];
+  if (!d.caption.trim()) problems.push("write a caption for a photo post");
+  const count = photos.items.length;
+  for (const a of accounts) {
+    const name = `${PHOTO_PLATFORM_NAMES[a.platform]} (${a.name})`;
+    const head = sharedFrom(store, a);
+    if (head) problems.push(`${name}: Meta shares posts from ${head.name} to this account, so post to ${head.name} instead`);
+    if (!isPhotoProfile(a.platform)) {
+      problems.push(`${name}: ${PHOTO_PLATFORM_NAMES[a.platform]} can't take photo posts yet`);
+      continue;
+    }
+    const cap = PHOTO_LIMITS[a.platform].maxImages;
+    if (count > cap) problems.push(`${name}: takes at most ${cap} images; this post has ${count}`);
+    const reason = d.caption.trim() ? publishers[a.platform].validate({ ...d, id: 0, createdAt: 0 }, a) : null;
+    if (reason) problems.push(`${name}: ${reason}`);
+  }
+  if (accounts.some((a) => PULLS_BY_URL.has(a.platform)) && !r2Configured()) {
+    problems.push("set up photo hosting (R2) in Setup to post photos to TikTok, Instagram or Facebook");
+  }
+  if (problems.length) throw new Error(problems.join("\n"));
+  checkDuplicates(store, publishers, d.sha256, accounts, allowDuplicate, "set of photos");
+  return { accounts, durationSec: 0 };
 }
 
 /** Whether a video of this length fits the account's platform. */
@@ -158,6 +191,8 @@ export function postView(store: Store, { post, jobs }: { post: Post; jobs: Job[]
     requireEdit: Boolean(post.requireEdit),
     /** The AI is still writing the caption; the post goes out once it's in */
     captionPending: Boolean(post.captionTopic),
+    kind: post.photos ? "photos" as const : "video" as const,
+    photoCount: post.photos ? post.photos.items.length : null,
     jobs: jobs.map((j) => ({
       id: j.id,
       platform: j.platform,

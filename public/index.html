@@ -268,6 +268,20 @@
   .edit-extra { display: grid; gap: 4px; margin-bottom: 10px; }
   .edit-extra textarea { min-height: 60px; }
   .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .post-kind { display: inline-flex; gap: 0; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; margin: 0 0 12px; }
+  .post-kind label { display: flex; align-items: center; gap: 6px; margin: 0; padding: 6px 14px; font-weight: 400; cursor: pointer; }
+  .post-kind label:has(input:checked) { background: var(--line); font-weight: 600; }
+  .post-kind input { width: auto; margin: 0; }
+  .photo-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 10px; margin: 8px 0; }
+  .photo-tile { display: grid; gap: 4px; align-content: start; }
+  .photo-pick { position: relative; padding: 0; border: 2px solid transparent; border-radius: 8px; background: var(--line); cursor: pointer; overflow: hidden; }
+  .photo-tile.on .photo-pick { border-color: currentColor; }
+  .photo-pick img { display: block; width: 100%; height: 120px; object-fit: cover; }
+  .photo-order { position: absolute; top: 4px; left: 4px; min-width: 22px; height: 22px; border-radius: 11px; background: #000c; color: #fff; font-size: 12px; font-weight: 600; display: grid; place-items: center; }
+  .photo-tools { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; font-size: 12px; }
+  .photo-tools button { padding: 2px 8px; }
+  .photo-tools label { display: flex; align-items: center; gap: 4px; margin: 0; font-weight: 400; }
+  .photo-tools input { width: auto; margin: 0; }
   .chip { display: inline-flex; gap: 4px; align-items: center; font-size: 12px; border: 1px solid var(--line); border-radius: 999px; padding: 2px 8px; cursor: pointer; background: transparent; color: var(--ink); }
   .chip[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
   .chip select { font-size: 11px; padding: 0; width: auto; margin: 0; }
@@ -591,6 +605,19 @@
 </div>
 <div class="panel" id="panel-newpost" data-tab="newpost" role="tabpanel" hidden>
       <form id="form">
+        <div class="post-kind" role="radiogroup" aria-label="What to post">
+          <label><input type="radio" name="postKind" value="video" checked> Video</label>
+          <label><input type="radio" name="postKind" value="photos"> Photos</label>
+        </div>
+        <div id="photoBox" hidden>
+          <label for="photoSet">Images from</label>
+          <select id="photoSet"></select>
+          <div class="muted">Tap images in the order they should appear. TikTok opens on the cover; the other platforms open on the first image.</div>
+          <div id="photoPicker" class="photo-grid" aria-label="Images to post"></div>
+          <div id="photoCount" class="muted"></div>
+          <div id="photoNote" class="over"></div>
+        </div>
+        <div id="videoFields">
         <label for="file">Video</label>
         <input id="file" type="file" accept="video/*" required>
         <video id="preview" controls muted playsinline></video>
@@ -623,11 +650,12 @@
             <button type="button" id="useOriginal">Use the original instead</button>
           </div>
         </div>
+        </div>
 
-        <label for="title">Title <span class="muted">(YouTube; defaults to the caption's first line)</span></label>
+        <label for="title">Title <span class="muted" id="titleHint">(YouTube; defaults to the caption's first line)</span></label>
         <input id="title" type="text" maxlength="100">
 
-        <label for="caption">Caption <span class="muted">(leave blank and your AI provider writes it, and the title if that's blank too)</span></label>
+        <label for="caption">Caption <span class="muted" id="captionHint">(leave blank and your AI provider writes it, and the title if that's blank too)</span></label>
         <textarea id="caption" placeholder="Blank: your AI provider writes it from what's said, or from the on-screen text, before it posts"></textarea>
         <div class="counters" id="counters"></div>
 
@@ -851,6 +879,7 @@ async function loadStatus() {
       </label>`).join("")
     : "Connect an account first.";
   checkDuration();
+  applyPhotoTargets();
 }
 
 const PLUS = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>`;
@@ -1005,7 +1034,8 @@ const selectedAccounts = () => status.accounts.filter((a) => selectedIds().inclu
 function updateCounters() {
   const text = $("caption").value;
   const chosen = new Set(selectedAccounts().map((a) => a.platform));
-  $("counters").innerHTML = LIMITS.filter(([, , p]) => !chosen.size || chosen.has(p)).map(([name, max, p]) => {
+  $("counters").innerHTML = LIMITS.filter(([, , p]) => (!chosen.size || chosen.has(p)) && !(photosMode() && p === "youtube")).map(([name, limit, p]) => {
+    const max = photosMode() && p === "tiktok" ? 4000 : limit;
     const n = p === "x" ? xLength(text) : text.length;
     return `<span class="${n > max ? "over" : ""}">${name} ${n}/${max}</span>`;
   }).join("");
@@ -1045,8 +1075,9 @@ async function renderTikTok() {
     </select>
     <label>Allow users to</label>
     <label class="check"><input type="checkbox" id="ttComment" ${c.comment_disabled ? "disabled" : ""}> Comment ${c.comment_disabled ? "<span class='muted'>(off in your TikTok settings)</span>" : ""}</label>
-    <label class="check"><input type="checkbox" id="ttDuet" ${c.duet_disabled ? "disabled" : ""}> Duet ${c.duet_disabled ? "<span class='muted'>(off in your TikTok settings)</span>" : ""}</label>
-    <label class="check"><input type="checkbox" id="ttStitch" ${c.stitch_disabled ? "disabled" : ""}> Stitch ${c.stitch_disabled ? "<span class='muted'>(off in your TikTok settings)</span>" : ""}</label>
+    <label class="check" id="ttDuetRow"><input type="checkbox" id="ttDuet" ${c.duet_disabled ? "disabled" : ""}> Duet ${c.duet_disabled ? "<span class='muted'>(off in your TikTok settings)</span>" : ""}</label>
+    <label class="check" id="ttStitchRow"><input type="checkbox" id="ttStitch" ${c.stitch_disabled ? "disabled" : ""}> Stitch ${c.stitch_disabled ? "<span class='muted'>(off in your TikTok settings)</span>" : ""}</label>
+    <label class="check" id="ttMusicRow" hidden><input type="checkbox" id="ttMusic" checked> Add recommended music</label>
     <label class="check" style="font-weight:600;margin-top:12px"><input type="checkbox" id="ttDisclose"> Disclose video content</label>
     <div id="ttDiscloseBox" style="display:none;padding-left:22px">
       <div class="muted">Turn on to disclose that this video promotes goods or services in exchange for something of value.</div>
@@ -1076,6 +1107,14 @@ async function renderTikTok() {
   for (const id of ["ttDisclose", "ttOrganic", "ttBranded", "ttPrivacy"]) $(id).addEventListener("change", sync);
   sync();
   checkDuration();
+  syncTikTokKind();
+}
+
+/** Duet and Stitch don't apply to photo posts; recommended music only does. */
+function syncTikTokKind() {
+  const photos = photosMode();
+  for (const id of ["ttDuetRow", "ttStitchRow"]) if ($(id)) $(id).hidden = photos;
+  if ($("ttMusicRow")) $("ttMusicRow").hidden = !photos;
 }
 
 function tiktokOptions() {
@@ -1091,6 +1130,7 @@ function tiktokOptions() {
     disableStitch: !$("ttStitch").checked,
     brandOrganic: disclose && $("ttOrganic").checked,
     brandContent: disclose && $("ttBranded").checked,
+    ...(photosMode() ? { autoAddMusic: $("ttMusic").checked } : {}),
   };
 }
 
@@ -1153,6 +1193,7 @@ const SETUP_STEPS = [
   { id: "redirect", title: "Redirect URI" },
   { id: "welcome", title: "Video tools" },
   ...Object.entries(SETUP_PLATFORMS).map(([id, p]) => ({ id, title: p.title, platform: true })),
+  { id: "r2", title: "Photo hosting (R2)" },
   { id: "limits", title: "Limits" },
   { id: "production", title: "Production tools" },
   { id: "connect", title: "Connect accounts" },
@@ -1410,6 +1451,7 @@ const stepDone = (s) =>
   : s.platform ? settings.configured[s.id]
   : s.id === "connect" ? status.accounts.length > 0
   : s.id === "drive" ? Boolean(driveView?.folderId)
+  : s.id === "r2" ? settings.r2Configured
   : false;
 
 function field(key, label, hint = "", type = "text") {
@@ -1485,6 +1527,26 @@ function stepHtml(step) {
         ${field("BASE_URL", "Public address", `Blank for http://localhost:${settings.port}. Example: https://my-tunnel.trycloudflare.com`)}
         ${field("APP_PASSWORD", "App password", "Required with a public address. Your browser asks for it once (any user name).")}
       </details>`;
+  }
+  if (step.id === "r2") {
+    return `<h1>Photo hosting (R2)</h1>
+      <p>TikTok, Instagram and Facebook download a photo post's images from a public web address instead of taking them from this computer. FreePoster puts them in your own Cloudflare R2 bucket just long enough to post, then deletes them. X doesn't need this. R2's free tier covers this easily.</p>
+      <ol>
+        <li>In the ${ext("https://dash.cloudflare.com/?to=/:account/r2/overview", "Cloudflare dashboard")}, open <strong>R2 Object Storage</strong> and create a bucket, for example <code>freeposter-photos</code>.</li>
+        <li>In the bucket's <strong>Settings</strong> → <strong>Custom Domains</strong>, connect a domain you have on Cloudflare, like <code>media.yourdomain.com</code>. The <code>r2.dev</code> address won't work: TikTok can't verify it.</li>
+        <li>In the bucket's <strong>Settings</strong> → <strong>Object lifecycle rules</strong>, add a rule that deletes objects after 2 days, in case FreePoster is closed in the middle of a post.</li>
+        <li>In <strong>R2</strong> → <strong>Manage API tokens</strong>, create a token with <strong>Object Read &amp; Write</strong> on that bucket, and copy its <strong>Access Key ID</strong> and <strong>Secret Access Key</strong>.</li>
+        <li>For TikTok only: in ${ext("https://developers.tiktok.com/apps", "TikTok for Developers")} → your app → <strong>URL properties</strong>, add and verify the custom domain.</li>
+        <li>Fill these in, save, then press <strong>Test</strong>:
+          <div class="grid2">
+            ${field("R2_ACCOUNT_ID", "Account ID", "On the R2 overview page")}
+            ${field("R2_BUCKET", "Bucket name")}
+            ${field("R2_ACCESS_KEY_ID", "Access Key ID")}
+            ${field("R2_SECRET_ACCESS_KEY", "Secret Access Key")}
+          </div>
+          ${field("R2_PUBLIC_URL", "Public address", "The custom domain, like https://media.yourdomain.com")}
+          <button type="button" data-r2-test>Test</button> <span id="r2TestResult" class="muted">${settings.r2Configured ? "Saved. Press Test to check it." : ""}</span></li>
+      </ol>`;
   }
   if (step.id === "welcome") {
     const missing = !settings.tools.ffmpeg || !settings.tools.ffprobe;
@@ -1593,8 +1655,9 @@ function renderSetup() {
   const step = setupSteps()[stepIndex];
   try { sessionStorage.setItem("setupStep", step.id); } catch {}
   const last = stepIndex === setupSteps().length - 1;
-  const skip = step.platform ? `I don't use ${SETUP_PLATFORMS[step.id].short}` : step.id === "drive" ? "I don't use Google Drive" : null;
-  const skippable = step.id === "drive" ? !driveView?.folderId : step.platform && !settings.configured[step.id];
+  const skip = step.platform ? `I don't use ${SETUP_PLATFORMS[step.id].short}` : step.id === "drive" ? "I don't use Google Drive"
+    : step.id === "r2" ? "I don't post photos to TikTok, Instagram or Facebook" : null;
+  const skippable = step.id === "drive" ? !driveView?.folderId : step.id === "r2" ? !settings.r2Configured : step.platform && !settings.configured[step.id];
   $("stepBody").innerHTML = `<select id="stepSelect" class="step-select" aria-label="Setup step"></select>
     ${stepHtml(step)}
     <div id="setupError"></div>
@@ -1704,6 +1767,7 @@ $("setup").addEventListener("click", async (e) => {
   const redirect = e.target.closest("[data-redirect]")?.dataset.redirect;
   if (redirect === "folder") return makeRedirectFolder();
   if (redirect === "show") return fetch("/api/redirect-page/show", { method: "PUT" });
+  if (e.target.closest("[data-r2-test]")) return testPhotoHosting();
   const tgButton = e.target.closest("[data-tg]");
   if (tgButton) return void telegramAction(tgButton);
   const produce = e.target.closest("[data-produce]");
@@ -1714,6 +1778,25 @@ $("setup").addEventListener("click", async (e) => {
     renderSetup();
   }
 });
+
+/** The photo hosting step's Test button: saves what's typed, then has FreePoster round-trip a file through the bucket. */
+async function testPhotoHosting() {
+  const out = $("r2TestResult");
+  out.className = "muted";
+  out.textContent = "Testing…";
+  try {
+    await saveStep();
+    const res = await fetch("/api/r2/test", { method: "POST" });
+    const body = await res.json();
+    if (!res.ok) throw new Error(body.error);
+    out.className = "check-ok";
+    out.textContent = "✓ The bucket and its public address work.";
+  } catch (err) {
+    out.className = "check-bad";
+    out.textContent = err.message;
+  }
+  renderStepList();
+}
 
 /** The Production tools step: what each tool reports, the HyperFrames and Remotion installs, the webhook test. */
 async function loadProductionHealth() {
@@ -2368,6 +2451,7 @@ async function pollEdit() {
 
 async function submit(allowDuplicate = false) {
   banner();
+  if (photosMode()) return submitPhotos(allowDuplicate);
   if (editing() && !edit) return makeEdit();
   if (editing() && !edit.approved) return banner("err", edit.state === "ready" ? "Approve the edit, or choose to use the original, first." : "Wait for the edit to finish, then preview and approve it.");
   let tiktok;
@@ -2411,6 +2495,168 @@ async function submit(allowDuplicate = false) {
   }
 }
 
+// ---- photo posts: image resources posted as a carousel (TikTok, Instagram), multi-photo (Facebook) or up to 4 images (X) ----
+
+/** How many images one post takes on each platform; the server's PHOTO_LIMITS (test/photo-posts-ui.test.ts keeps them equal). */
+const PHOTO_CAPS = { tiktok: 35, instagram: 10, facebook: 10, x: 4 };
+const PHOTO_NAMES = { tiktok: "TikTok", instagram: "Instagram", facebook: "Facebook", x: "X" };
+/** Platforms that download the images from photo hosting (R2). */
+const PULLS_BY_URL = ["tiktok", "instagram", "facebook"];
+let photoSets = [];
+/** The chosen image resource ids, in post order, and the cover's id. */
+let photoPick = [];
+let photoCover = null;
+
+function photosMode() {
+  return document.querySelector('input[name="postKind"]:checked')?.value === "photos";
+}
+
+/** In photo mode YouTube can't be chosen; switching back frees it again. */
+function applyPhotoTargets() {
+  const photos = photosMode();
+  for (const input of document.querySelectorAll("#targets input[data-platform]")) {
+    const a = accountById(Number(input.value));
+    const off = photos && !(input.dataset.platform in PHOTO_CAPS);
+    if (off) input.checked = false;
+    input.disabled = off || Boolean(a?.sharedFrom);
+    const label = input.closest("label");
+    let note = label.querySelector("[data-photo-off]");
+    if (off && !note) label.insertAdjacentHTML("beforeend", `<span class="muted" data-photo-off>(photo posts not available)</span>`);
+    if (!off && note) note.remove();
+  }
+}
+
+function syncPostKind() {
+  const photos = photosMode();
+  $("photoBox").hidden = !photos;
+  $("videoFields").hidden = photos;
+  $("file").required = !photos;
+  if (photos && editing()) { $("doEdit").checked = false; $("editBox").hidden = true; resetEdit(); syncEditMode(); }
+  $("titleHint").textContent = photos ? "(TikTok photo title, up to 90 characters; defaults to the caption's first line)" : "(YouTube; defaults to the caption's first line)";
+  $("captionHint").textContent = photos ? "(required for photo posts)" : "(leave blank and your AI provider writes it, and the title if that's blank too)";
+  $("caption").placeholder = photos ? "Describe the photos (required for photo posts)" : "Blank: your AI provider writes it from what's said, or from the on-screen text, before it posts";
+  applyPhotoTargets();
+  if (photos && !photoSets.length) void loadPhotoResources();
+  syncTikTokKind();
+  updateCounters();
+  renderTikTok();
+  syncWhen();
+}
+
+async function loadPhotoResources() {
+  let fallback;
+  try { const body = await (await fetch("/api/resources")).json(); photoSets = body.sets; fallback = String(body.defaultSetId); } catch { photoSets = []; }
+  const was = $("photoSet").value;
+  $("photoSet").innerHTML = photoSets.map((s) => `<option value="${s.id}">${esc(s.name)}</option>`).join("");
+  const pick = was && photoSets.some((s) => String(s.id) === was) ? was : fallback;
+  if (pick && photoSets.some((s) => String(s.id) === pick)) $("photoSet").value = pick;
+  drawPhotoPicker();
+}
+
+/** The set's images: the chosen ones first, numbered in post order, then the rest. */
+function drawPhotoPicker() {
+  const set = photoSets.find((s) => String(s.id) === $("photoSet").value);
+  const images = (set?.resources ?? []).filter((r) => r.kind === "image");
+  photoPick = photoPick.filter((id) => images.some((r) => r.id === id));
+  if (!photoPick.includes(photoCover)) photoCover = photoPick[0] ?? null;
+  const byId = new Map(images.map((r) => [r.id, r]));
+  const ordered = [...photoPick.map((id) => byId.get(id)), ...images.filter((r) => !photoPick.includes(r.id))];
+  $("photoPicker").innerHTML = ordered.map((r) => {
+    const pos = photoPick.indexOf(r.id) + 1;
+    const on = pos > 0;
+    return `<div class="photo-tile ${on ? "on" : ""}">
+      <button type="button" class="photo-pick" data-photo-toggle="${r.id}" aria-pressed="${on}" title="${esc(r.name)}">
+        <img loading="lazy" src="${esc(r.url)}" alt="${esc(r.name)}">${on ? `<span class="photo-order" data-photo-order="${pos}">${pos}</span>` : ""}
+      </button>
+      ${on ? `<div class="photo-tools">
+        <button type="button" data-photo-move="-1" data-id="${r.id}" aria-label="Move earlier" ${pos === 1 ? "disabled" : ""}>←</button>
+        <button type="button" data-photo-move="1" data-id="${r.id}" aria-label="Move later" ${pos === photoPick.length ? "disabled" : ""}>→</button>
+        <label><input type="radio" name="photoCover" value="${r.id}" ${photoCover === r.id ? "checked" : ""}> Cover</label>
+      </div>` : ""}
+    </div>`;
+  }).join("") || `<div class="muted">No images in this account set yet. Add some in the Resources tab.</div>`;
+  updatePhotoCount();
+}
+
+/** "N of <cap>" for the chosen accounts, naming the platform that limits it; Publish stays off while it can't go out. */
+function updatePhotoCount() {
+  if (!photosMode()) return;
+  const n = photoPick.length;
+  const platforms = [...new Set(selectedAccounts().map((a) => a.platform))].filter((p) => p in PHOTO_CAPS);
+  const caps = platforms.length ? platforms : Object.keys(PHOTO_CAPS);
+  const cap = Math.min(...caps.map((p) => PHOTO_CAPS[p]));
+  const limiting = caps.filter((p) => PHOTO_CAPS[p] < n).map((p) => `${PHOTO_NAMES[p]} takes at most ${PHOTO_CAPS[p]}`);
+  $("photoCount").innerHTML = `${n} of ${cap}` + (limiting.length ? ` <span class="over">(${esc(limiting.join("; "))})</span>` : "");
+  const needsHosting = platforms.some((p) => PULLS_BY_URL.includes(p)) && !status.r2Configured;
+  $("photoNote").textContent = needsHosting ? "Set up photo hosting in Setup → Photo hosting (R2) to post photos to TikTok, Instagram or Facebook." : "";
+  $("submit").disabled = limiting.length > 0 || needsHosting;
+}
+
+$("photoPicker").addEventListener("click", (e) => {
+  const toggle = e.target.closest("[data-photo-toggle]");
+  if (toggle) {
+    const id = Number(toggle.dataset.photoToggle);
+    photoPick = photoPick.includes(id) ? photoPick.filter((x) => x !== id) : [...photoPick, id];
+    return drawPhotoPicker();
+  }
+  const move = e.target.closest("[data-photo-move]");
+  if (move) {
+    const id = Number(move.dataset.id);
+    const i = photoPick.indexOf(id);
+    const j = i + Number(move.dataset.photoMove);
+    if (i < 0 || j < 0 || j >= photoPick.length) return;
+    [photoPick[i], photoPick[j]] = [photoPick[j], photoPick[i]];
+    drawPhotoPicker();
+  }
+});
+$("photoPicker").addEventListener("change", (e) => {
+  if (e.target.name === "photoCover") photoCover = Number(e.target.value);
+});
+$("photoSet").addEventListener("change", () => { photoPick = []; photoCover = null; drawPhotoPicker(); });
+for (const r of document.querySelectorAll('input[name="postKind"]')) r.addEventListener("change", syncPostKind);
+
+async function submitPhotos(allowDuplicate = false) {
+  if (!photoPick.length) return banner("err", "Pick at least one image.");
+  if (!$("caption").value.trim()) return banner("err", "Write a caption for a photo post.");
+  let tiktok;
+  try { tiktok = tiktokOptions(); } catch (e) { return banner("err", e.message); }
+  const ids = selectedIds();
+  if (!ids.length) return banner("err", "Pick at least one account.");
+  const scheduledAt = scheduledTime();
+  if (scheduledAt === undefined) return;
+  const body = {
+    setId: Number($("photoSet").value), resourceIds: photoPick, coverIndex: Math.max(0, photoPick.indexOf(photoCover)),
+    caption: $("caption").value, title: $("title").value, accounts: ids, tiktok, scheduledAt, allowDuplicate,
+  };
+  $("submit").disabled = true;
+  $("submit").textContent = "Posting…";
+  try {
+    const res = await fetch("/api/photo-posts", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    const out = await res.json();
+    if (res.status === 409 && out.duplicate) {
+      if (confirm(`${out.error}\n\nPost them again anyway?`)) return submitPhotos(true);
+      return;
+    }
+    if (!res.ok) return banner("err", out.error);
+    banner("ok", scheduledAt
+      ? `Scheduled for ${new Date(scheduledAt).toLocaleString()}. It's listed under Upcoming, where you can change the time or cancel it.`
+      : "Queued. Each platform's status updates under Posts.");
+    const set = $("photoSet").value;
+    $("form").reset();
+    document.querySelector('input[name="postKind"][value="photos"]').checked = true;
+    $("photoSet").value = set;
+    photoPick = []; photoCover = null;
+    drawPhotoPicker();
+    $("tiktokBox").style.display = "none";
+    syncPostKind();
+    loadPosts();
+  } catch (e) {
+    banner("err", e.message);
+  } finally {
+    syncWhen();
+  }
+}
+
 // ---- scheduling ----
 
 /** epoch ms → the "YYYY-MM-DDTHH:MM" local-time string a datetime-local input wants */
@@ -2434,6 +2680,7 @@ function syncWhen() {
   }
   $("submit").textContent = editing() && !edit ? "Make edit" : on ? "Schedule" : "Publish";
   $("submit").disabled = editing() && edit && !edit.approved;
+  if (photosMode()) updatePhotoCount();
 }
 
 /** null = post now; undefined = invalid (a banner says why). */
@@ -2650,7 +2897,7 @@ document.addEventListener("click", async (e) => {
   }
 });
 for (const r of document.querySelectorAll('input[name="when"]')) r.addEventListener("change", syncWhen);
-$("targets").addEventListener("change", () => { updateCounters(); checkDuration(); renderTikTok(); });
+$("targets").addEventListener("change", () => { updateCounters(); checkDuration(); renderTikTok(); updatePhotoCount(); });
 $("caption").addEventListener("input", updateCounters);
 $("file").addEventListener("change", () => {
   const f = $("file").files[0];

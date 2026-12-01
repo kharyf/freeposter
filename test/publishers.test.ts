@@ -503,3 +503,392 @@ test("YouTube sets the thumbnail and ignores a refusal", async () => {
     none.restore();
   }
 });
+
+// ---------------- photo posts ----------------
+
+import { mock } from "node:test";
+import type { PhotoPublishContext } from "../src/platforms/base.ts";
+import { FatalError, RetryableError } from "../src/http.ts";
+import { StillProcessing } from "../src/platforms/base.ts";
+
+const photoSet = (n: number, coverIndex = 0) => ({ items: Array.from({ length: n }, (_, i) => ({ resourceId: i + 1, path: `p${i}.png`, sha256: `s${i}` })), coverIndex });
+
+/** A photo-post context with a fake host that records uploads and removals. */
+function photoCtx(platform: Platform, n: number, progress: Record<string, any> = {}, post: Partial<Post> = {}) {
+  const puts: string[] = [];
+  const removed: string[] = [];
+  const photoPaths = Array.from({ length: n }, (_, i) => {
+    const p = join(dir, `${platform}-photo-${i}.jpg`);
+    writeFileSync(p, Buffer.from([0xff, 0xd8, 0xff, i]));
+    return p;
+  });
+  const c: PhotoPublishContext = {
+    account: { id: 1, ...account(platform) },
+    post: { id: 1, caption: "Three good places", title: "", sourcePath: "p0.png", sha256: "set", tiktok: null, createdAt: 0, photos: photoSet(n), ...post },
+    photos: photoPaths.map((path) => ({ path, size: 4 })),
+    host: {
+      async put(key: string) { puts.push(key); return `https://media.example.com/${key}`; },
+      async remove(keys: string[]) { removed.push(...keys); },
+    },
+    progress,
+    save: (p) => { if (p !== c.progress) c.progress = p; },
+    log: () => {},
+  };
+  return { c, puts, removed };
+}
+
+const tiktokPhotoOpts = { ...tiktokOpts, autoAddMusic: true };
+const ok = (data: unknown) => json({ data, error: { code: "ok" } });
+
+test("TikTok photos: inits a PHOTO post from the hosted URLs, then cleans up", async () => {
+  const m = mockFetch(route([
+    ["POST https://open.tiktokapis.com/v2/post/publish/creator_info/query/", () => ok(creator)],
+    ["POST https://open.tiktokapis.com/v2/post/publish/content/init/", () => ok({ publish_id: "pp1" })],
+    ["POST https://open.tiktokapis.com/v2/post/publish/status/fetch/", () => ok({ status: "PUBLISH_COMPLETE", publicaly_available_post_id: [7123] })],
+  ]));
+  try {
+    const { c, puts, removed } = photoCtx("tiktok", 3, {}, { tiktok: tiktokPhotoOpts, photos: photoSet(3, 2) });
+    const r = await tiktokPublisher.publishPhotos!(c);
+    assert.equal(r.url, "https://www.tiktok.com/@tiktokuser/photo/7123");
+    const body = JSON.parse(m.calls.find((k) => k.url.endsWith("/content/init/"))!.body as string);
+    assert.equal(body.post_mode, "DIRECT_POST");
+    assert.equal(body.media_type, "PHOTO");
+    assert.deepEqual(body.source_info, { source: "PULL_FROM_URL", photo_cover_index: 2, photo_images: puts.map((k) => `https://media.example.com/${k}`) });
+    assert.equal(body.post_info.description, "Three good places");
+    assert.equal(body.post_info.title, "Three good places");
+    assert.equal(body.post_info.privacy_level, "PUBLIC_TO_EVERYONE");
+    assert.equal(body.post_info.auto_add_music, true);
+    assert.equal("disable_duet" in body.post_info, false);
+    assert.equal("disable_stitch" in body.post_info, false);
+    assert.deepEqual(removed, puts);
+    assert.equal(puts.length, 3);
+  } finally {
+    m.restore();
+  }
+});
+
+test("TikTok photos: a saved publishId only polls", async () => {
+  const m = mockFetch(route([
+    ["POST https://open.tiktokapis.com/v2/post/publish/status/fetch/", () => ok({ status: "PUBLISH_COMPLETE", publicaly_available_post_id: [55] })],
+  ]));
+  try {
+    const keys = ["freeposter/abc/0.jpg"];
+    const { c, puts, removed } = photoCtx("tiktok", 1, { photoBase: "freeposter/abc", photoKeys: keys, photoUrls: ["https://media.example.com/freeposter/abc/0.jpg"], publishId: "pp1" }, { tiktok: tiktokPhotoOpts });
+    const r = await tiktokPublisher.publishPhotos!(c);
+    assert.equal(r.url, "https://www.tiktok.com/@tiktokuser/photo/55");
+    assert.equal(m.calls.length, 1, "no creator check, no init");
+    assert.equal(puts.length, 0);
+    assert.deepEqual(removed, keys);
+  } finally {
+    m.restore();
+  }
+});
+
+test("TikTok photos: objects stay while TikTok is still downloading them", async () => {
+  let t = 1_000_000;
+  const clock = mock.method(Date, "now", () => (t += 200_000)); // every look is past the poll budget
+  const m = mockFetch(route([
+    ["POST https://open.tiktokapis.com/v2/post/publish/status/fetch/", () => ok({ status: "PROCESSING_DOWNLOAD" })],
+  ]));
+  try {
+    const { c, removed } = photoCtx("tiktok", 1, { photoKeys: ["freeposter/abc/0.jpg"], photoUrls: ["u"], photoBase: "freeposter/abc", publishId: "pp1" }, { tiktok: tiktokPhotoOpts });
+    await assert.rejects(tiktokPublisher.publishPhotos!(c), StillProcessing);
+    assert.deepEqual(removed, []);
+    assert.equal(c.progress.publishId, "pp1");
+  } finally {
+    m.restore();
+    clock.mock.restore();
+  }
+});
+
+test("TikTok photos: a failed post removes the objects", async () => {
+  const m = mockFetch(route([
+    ["POST https://open.tiktokapis.com/v2/post/publish/status/fetch/", () => ok({ status: "FAILED", fail_reason: "picture_size_check_failed" })],
+  ]));
+  try {
+    const { c, removed } = photoCtx("tiktok", 1, { photoKeys: ["freeposter/abc/0.jpg"], photoUrls: ["u"], photoBase: "freeposter/abc", publishId: "pp1" }, { tiktok: tiktokPhotoOpts });
+    await assert.rejects(tiktokPublisher.publishPhotos!(c), (e: Error) => e instanceof FatalError && /picture_size_check_failed/.test(e.message));
+    assert.deepEqual(removed, ["freeposter/abc/0.jpg"]);
+  } finally {
+    m.restore();
+  }
+});
+
+test("TikTok photos: an unverified domain is a clear error that isn't retried, and cleans up", async () => {
+  const m = mockFetch(route([
+    ["POST https://open.tiktokapis.com/v2/post/publish/creator_info/query/", () => ok(creator)],
+    ["POST https://open.tiktokapis.com/v2/post/publish/content/init/", () => json({ data: {}, error: { code: "url_ownership_unverified", message: "url not verified" } })],
+  ]));
+  try {
+    const { c, puts, removed } = photoCtx("tiktok", 2, {}, { tiktok: tiktokPhotoOpts });
+    await assert.rejects(tiktokPublisher.publishPhotos!(c), (e: Error) => e instanceof FatalError && /URL properties/.test(e.message) && /media\.example\.com/.test(e.message));
+    assert.deepEqual(removed, puts);
+  } finally {
+    m.restore();
+  }
+});
+
+test("TikTok photos: validate checks the photo post's own limits", () => {
+  const a = { id: 1, ...account("tiktok") };
+  const base = { id: 1, caption: "ok", title: "", sourcePath: "p", sha256: "s", tiktok: tiktokPhotoOpts, createdAt: 0, photos: photoSet(2) };
+  assert.equal(tiktokPublisher.validate(base, a), null);
+  assert.match(tiktokPublisher.validate({ ...base, title: "t".repeat(91) }, a) ?? "", /title.*90/);
+  assert.equal(tiktokPublisher.validate({ ...base, caption: "c".repeat(4000) }, a), null, "photo descriptions go up to 4000");
+  assert.match(tiktokPublisher.validate({ ...base, caption: "c".repeat(4001) }, a) ?? "", /4000/);
+  assert.match(tiktokPublisher.validate({ ...base, tiktok: null }, a) ?? "", /privacy/);
+  assert.equal(tiktokPublisher.photoProfile, "tiktok");
+});
+
+const G = "https://graph.facebook.com/v24.0";
+const formOf = (body: unknown) => Object.fromEntries(new URLSearchParams(String(body)));
+
+/** Instagram's Graph API for photo posts: numbered child containers, a carousel container, publish, permalink. */
+function instagramPhotoRoutes(o: { status?: string; recent?: unknown[] } = {}) {
+  let child = 0;
+  return route([
+    [`POST ${G}/instagram-1/media_publish`, () => json({ id: "m1" })],
+    [`POST ${G}/instagram-1/media`, (_u, init) => {
+      const f = formOf(init.body);
+      if (f.media_type === "CAROUSEL") return json({ id: "carousel1" });
+      if (f.is_carousel_item) return json({ id: `child${++child}` });
+      return json({ id: "single1" });
+    }],
+    [/^GET https:\/\/graph\.facebook\.com\/v24\.0\/instagram-1\/media\?/, () => json({ data: o.recent ?? [] })],
+    [/^GET https:\/\/graph\.facebook\.com\/v24\.0\/(carousel1|single1)\?fields=status_code/, () => json({ status_code: o.status ?? "FINISHED" })],
+    [`GET ${G}/m1?fields=permalink`, () => json({ permalink: "https://www.instagram.com/p/ABC/" })],
+  ]);
+}
+
+test("Instagram photos: 3 children, one CAROUSEL container with them in order, publish, clean up", async () => {
+  const m = mockFetch(instagramPhotoRoutes());
+  try {
+    const { c, puts, removed } = photoCtx("instagram", 3);
+    const r = await instagram.publishPhotos!(c);
+    assert.equal(r.url, "https://www.instagram.com/p/ABC/");
+    const creates = m.calls.filter((k) => k.url === `${G}/instagram-1/media`).map((k) => formOf(k.body));
+    assert.deepEqual(creates.slice(0, 3).map((f) => [f.image_url, f.is_carousel_item]), puts.map((k) => [`https://media.example.com/${k}`, "true"]));
+    assert.equal(creates[3].media_type, "CAROUSEL");
+    assert.equal(creates[3].children, "child1,child2,child3");
+    assert.equal(creates[3].caption, "Three good places");
+    assert.equal(formOf(m.calls.find((k) => k.url.endsWith("/media_publish"))!.body).creation_id, "carousel1");
+    assert.deepEqual(removed, puts);
+    assert.equal(instagram.photoProfile, "instagram");
+  } finally {
+    m.restore();
+  }
+});
+
+test("Instagram photos: a single image posts without a carousel", async () => {
+  const m = mockFetch(instagramPhotoRoutes());
+  try {
+    const { c } = photoCtx("instagram", 1);
+    await instagram.publishPhotos!(c);
+    const creates = m.calls.filter((k) => k.url === `${G}/instagram-1/media`).map((k) => formOf(k.body));
+    assert.equal(creates.length, 1);
+    assert.equal(creates[0].caption, "Three good places");
+    assert.ok(creates[0].image_url && !creates[0].is_carousel_item && !creates[0].media_type);
+    assert.equal(formOf(m.calls.find((k) => k.url.endsWith("/media_publish"))!.body).creation_id, "single1");
+  } finally {
+    m.restore();
+  }
+});
+
+test("Instagram photos: resuming with 2 of 3 children creates only the third", async () => {
+  const m = mockFetch(instagramPhotoRoutes());
+  try {
+    const urls = [0, 1, 2].map((i) => `https://media.example.com/freeposter/abc/${i}.jpg`);
+    const { c, puts } = photoCtx("instagram", 3, { photoBase: "freeposter/abc", photoKeys: urls.map((u) => u.split(".com/")[1]), photoUrls: urls, childIds: ["childA", "childB"] });
+    await instagram.publishPhotos!(c);
+    const creates = m.calls.filter((k) => k.url === `${G}/instagram-1/media`).map((k) => formOf(k.body));
+    assert.equal(puts.length, 0, "nothing uploaded again");
+    assert.deepEqual(creates.map((f) => f.image_url ?? f.media_type), [urls[2], "CAROUSEL"]);
+    assert.equal(creates[1].children, "childA,childB,child1");
+  } finally {
+    m.restore();
+  }
+});
+
+test("Instagram photos: resuming after a lost publish answer finds the post instead of publishing again", async () => {
+  const m = mockFetch(instagramPhotoRoutes({ status: "PUBLISHED", recent: [{ id: "m1", caption: "Three good places", timestamp: new Date().toISOString() }] }));
+  try {
+    const { c } = photoCtx("instagram", 2, { photoBase: "b", photoKeys: ["k0", "k1"], photoUrls: ["u0", "u1"], childIds: ["c1", "c2"], photoContainerId: "carousel1", publishRequested: true, publishRequestedAt: Date.now() - 1000 });
+    const r = await instagram.publishPhotos!(c);
+    assert.equal(r.url, "https://www.instagram.com/p/ABC/");
+    assert.equal(m.calls.some((k) => k.url.endsWith("/media_publish")), false);
+  } finally {
+    m.restore();
+  }
+});
+
+test("Instagram photos: an ERROR container fails and removes the objects", async () => {
+  const m = mockFetch(instagramPhotoRoutes({ status: "ERROR" }));
+  try {
+    const { c, puts, removed } = photoCtx("instagram", 2);
+    await assert.rejects(instagram.publishPhotos!(c), FatalError);
+    assert.deepEqual(removed, puts);
+  } finally {
+    m.restore();
+  }
+});
+
+function facebookPhotoRoutes(o: { feed?: unknown[]; feedStatus?: number } = {}) {
+  let n = 0;
+  return route([
+    [`POST ${G}/facebook-1/photos`, (_u, init) => {
+      const f = formOf(init.body);
+      return f.published === "false" ? json({ id: `ph${++n}` }) : json({ id: "ph-single", post_id: "facebook-1_777" });
+    }],
+    [`POST ${G}/facebook-1/feed`, () => o.feedStatus ? json({ error: { code: 100, message: "bad attached_media" } }, o.feedStatus) : json({ id: "facebook-1_999" })],
+    [/^GET https:\/\/graph\.facebook\.com\/v24\.0\/facebook-1\/feed\?/, () => json({ data: o.feed ?? [] })],
+  ]);
+}
+
+test("Facebook photos: 3 unpublished photos, then one feed post with them in order", async () => {
+  const m = mockFetch(facebookPhotoRoutes());
+  try {
+    const { c, puts, removed } = photoCtx("facebook", 3);
+    const r = await facebook.publishPhotos!(c);
+    assert.equal(r.url, "https://www.facebook.com/facebook-1_999");
+    const photos = m.calls.filter((k) => k.url === `${G}/facebook-1/photos`).map((k) => formOf(k.body));
+    assert.deepEqual(photos.map((f) => [f.url, f.published]), puts.map((k) => [`https://media.example.com/${k}`, "false"]));
+    const feed = formOf(m.calls.find((k) => k.url === `${G}/facebook-1/feed`)!.body);
+    assert.equal(feed.message, "Three good places");
+    assert.deepEqual(JSON.parse(feed.attached_media), [{ media_fbid: "ph1" }, { media_fbid: "ph2" }, { media_fbid: "ph3" }]);
+    assert.ok(feed.access_token);
+    assert.deepEqual(removed, puts);
+    assert.equal(facebook.photoProfile, "facebook");
+  } finally {
+    m.restore();
+  }
+});
+
+test("Facebook photos: a single image posts as a published photo", async () => {
+  const m = mockFetch(facebookPhotoRoutes());
+  try {
+    const { c } = photoCtx("facebook", 1);
+    const r = await facebook.publishPhotos!(c);
+    assert.equal(r.url, "https://www.facebook.com/facebook-1_777");
+    const photos = m.calls.filter((k) => k.url === `${G}/facebook-1/photos`).map((k) => formOf(k.body));
+    assert.equal(photos.length, 1);
+    assert.equal(photos[0].published, "true");
+    assert.equal(photos[0].message, "Three good places");
+    assert.equal(m.calls.some((k) => k.url.endsWith("/feed")), false);
+  } finally {
+    m.restore();
+  }
+});
+
+test("Facebook photos: resuming with 2 of 3 photo ids uploads only the third", async () => {
+  const m = mockFetch(facebookPhotoRoutes());
+  try {
+    const urls = [0, 1, 2].map((i) => `https://media.example.com/freeposter/abc/${i}.jpg`);
+    const { c } = photoCtx("facebook", 3, { photoBase: "freeposter/abc", photoKeys: ["a", "b", "c"], photoUrls: urls, photoIds: ["pA", "pB"] });
+    await facebook.publishPhotos!(c);
+    const photos = m.calls.filter((k) => k.url === `${G}/facebook-1/photos`).map((k) => formOf(k.body));
+    assert.deepEqual(photos.map((f) => f.url), [urls[2]]);
+    assert.deepEqual(JSON.parse(formOf(m.calls.find((k) => k.url.endsWith("/feed"))!.body).attached_media).map((x: any) => x.media_fbid), ["pA", "pB", "ph1"]);
+  } finally {
+    m.restore();
+  }
+});
+
+test("Facebook photos: resuming after a lost feed answer finds the post instead of posting again", async () => {
+  const m = mockFetch(facebookPhotoRoutes({ feed: [{ id: "facebook-1_555", message: "Three good places", created_time: new Date().toISOString().replace(/\.\d{3}Z$/, "+0000") }] }));
+  try {
+    const { c } = photoCtx("facebook", 2, { photoBase: "b", photoKeys: ["k0", "k1"], photoUrls: ["u0", "u1"], photoIds: ["p1", "p2"], feedRequested: true, feedRequestedAt: Date.now() - 1000 });
+    const r = await facebook.publishPhotos!(c);
+    assert.equal(r.url, "https://www.facebook.com/facebook-1_555");
+    assert.equal(m.calls.some((k) => k.method === "POST"), false);
+  } finally {
+    m.restore();
+  }
+});
+
+test("Facebook photos: an unconfirmed feed post waits, then fails without posting twice", async () => {
+  const m = mockFetch(facebookPhotoRoutes());
+  try {
+    const recent = photoCtx("facebook", 2, { photoIds: ["p1", "p2"], feedRequested: true, feedRequestedAt: Date.now() - 60_000 });
+    await assert.rejects(facebook.publishPhotos!(recent.c), StillProcessing);
+    const old = photoCtx("facebook", 2, { photoIds: ["p1", "p2"], feedRequested: true, feedRequestedAt: Date.now() - 11 * 60_000 });
+    await assert.rejects(facebook.publishPhotos!(old.c), (e: Error) => e instanceof FatalError && /check the Page/.test(e.message));
+    assert.equal(m.calls.some((k) => k.method === "POST"), false);
+  } finally {
+    m.restore();
+  }
+});
+
+test("Facebook photos: a refused feed post removes the objects", async () => {
+  const m = mockFetch(facebookPhotoRoutes({ feedStatus: 400 }));
+  try {
+    const { c, puts, removed } = photoCtx("facebook", 2);
+    await assert.rejects(facebook.publishPhotos!(c), FatalError);
+    assert.deepEqual(removed, puts);
+  } finally {
+    m.restore();
+  }
+});
+
+function xPhotoRoutes(o: { tweets?: (init: RequestInit) => Response; recent?: unknown[] } = {}) {
+  let n = 0;
+  return route([
+    ["POST https://api.x.com/2/media/upload/initialize", () => json({ data: { id: `md${++n}` } })],
+    [/^POST https:\/\/api\.x\.com\/2\/media\/upload\/md\d+\/append/, () => new Response(null, { status: 204 })],
+    [/^POST https:\/\/api\.x\.com\/2\/media\/upload\/md\d+\/finalize/, () => json({ data: {} })],
+    ["POST https://api.x.com/2/tweets", (_u, init) => o.tweets ? o.tweets(init) : json({ data: { id: "tw1" } })],
+    [/^GET https:\/\/api\.x\.com\/2\/users\/x-1\/tweets/, () => json({ data: o.recent ?? [] })],
+  ]);
+}
+
+test("X photos: uploads 4 images and posts one post with their ids in order, without R2", async () => {
+  const m = mockFetch(xPhotoRoutes());
+  try {
+    const { c, puts } = photoCtx("x", 4);
+    const r = await x.publishPhotos!(c);
+    assert.equal(r.url, "https://x.com/xuser/status/tw1");
+    const inits = m.calls.filter((k) => k.url.endsWith("/initialize")).map((k) => JSON.parse(k.body as string));
+    assert.equal(inits.length, 4);
+    assert.deepEqual(inits[0], { media_type: "image/jpeg", total_bytes: 4, media_category: "tweet_image" });
+    const tweet = JSON.parse(m.calls.find((k) => k.url.endsWith("/tweets"))!.body as string);
+    assert.deepEqual(tweet, { text: "Three good places", media: { media_ids: ["md1", "md2", "md3", "md4"] } });
+    assert.equal(puts.length, 0, "X takes the bytes; nothing goes to R2");
+    assert.equal(x.photoProfile, "x");
+  } finally {
+    m.restore();
+  }
+});
+
+test("X photos: resuming with 2 of 3 media ids uploads only the third", async () => {
+  const m = mockFetch(xPhotoRoutes());
+  try {
+    const { c } = photoCtx("x", 3, { mediaIds: ["mA", "mB"] });
+    await x.publishPhotos!(c);
+    assert.equal(m.calls.filter((k) => k.url.endsWith("/initialize")).length, 1);
+    assert.deepEqual(JSON.parse(m.calls.find((k) => k.url.endsWith("/tweets"))!.body as string).media.media_ids, ["mA", "mB", "md1"]);
+  } finally {
+    m.restore();
+  }
+});
+
+test("X photos: resuming after a lost post answer finds the post instead of posting again", async () => {
+  const m = mockFetch(xPhotoRoutes({ recent: [{ id: "tw9", text: "Three good places https://t.co/abc" }] }));
+  try {
+    const { c } = photoCtx("x", 2, { mediaIds: ["m1", "m2"], tweetRequested: true, tweetRequestedAt: Date.now() - 1000 });
+    const r = await x.publishPhotos!(c);
+    assert.equal(r.url, "https://x.com/xuser/status/tw9");
+    assert.equal(m.calls.some((k) => k.method === "POST"), false);
+  } finally {
+    m.restore();
+  }
+});
+
+test("X photos: an expired media id starts the uploads over", async () => {
+  const m = mockFetch(xPhotoRoutes({ tweets: () => json({ title: "Invalid Request", detail: "One or more parameters to your request was invalid.", errors: [{ message: "Your media IDs are invalid." }] }, 400) }));
+  try {
+    const { c } = photoCtx("x", 2, { mediaIds: ["old1", "old2"] });
+    await assert.rejects(x.publishPhotos!(c), RetryableError);
+    assert.equal(c.progress.mediaIds, undefined);
+    assert.equal(c.progress.tweetRequested, undefined);
+  } finally {
+    m.restore();
+  }
+});

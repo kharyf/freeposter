@@ -5,7 +5,9 @@ import type { Store } from "./db.ts";
 import { AuthError, FatalError, RetryableError } from "./http.ts";
 import { probe, render, specProblems } from "./media.ts";
 import { queueEvent } from "./notify.ts";
-import { StillProcessing, type Publisher } from "./platforms/base.ts";
+import { StillProcessing, type PhotoPublishContext, type Publisher } from "./platforms/base.ts";
+import { R2Host, r2Configured } from "./hosting/r2.ts";
+import { preparePhoto, PULLS_BY_URL } from "./photos.ts";
 import { hashFile } from "./review/media.ts";
 import type { Account, Job, Platform, Post } from "./types.ts";
 
@@ -26,13 +28,16 @@ export class Runner {
   timer: NodeJS.Timeout | undefined;
   refreshing = new Map<number, Promise<Account>>();
   rendersDir: string;
+  /** where photo posts' images go for platforms that download them */
+  host: Pick<R2Host, "put" | "remove">;
   /** called once a job is published (the metrics poller schedules its first look) */
   onPublished: (jobId: number) => void = () => {};
 
-  constructor(store: Store, publishers: Record<Platform, Publisher>, rendersDir = join(dataDir, "renders")) {
+  constructor(store: Store, publishers: Record<Platform, Publisher>, rendersDir = join(dataDir, "renders"), host: Pick<R2Host, "put" | "remove"> = new R2Host()) {
     this.store = store;
     this.publishers = publishers;
     this.rendersDir = rendersDir;
+    this.host = host;
   }
 
   start(intervalMs = 2_000) {
@@ -98,6 +103,8 @@ export class Runner {
         if (reason) throw new FatalError(reason);
       }
 
+      if (post.photos) return await this.runPhotos(job, post, account, publisher);
+
       const video = await this.renderFor(post);
       const { durationSec } = video.probe;
       // What this job uploads, recorded before a byte is sent: the audit compares it with what was approved.
@@ -129,27 +136,69 @@ export class Runner {
         log: (m: string) => log(job, m),
       };
 
-      let result;
-      try {
-        result = await publisher.publish(ctx);
-      } catch (err) {
-        if (!(err instanceof AuthError)) throw err;
-        // One forced refresh, then give up: the user must reconnect.
-        log(job, "token rejected; refreshing once");
-        ctx.account = await this.freshAccount(account, true);
-        result = await publisher.publish(ctx);
-      }
-
-      log(job, `published ${result.url}`);
-      this.store.finishJob(job.id, "published", { resultUrl: result.url, error: result.note });
-      try {
-        this.onPublished(job.id);
-      } catch (err) {
-        log(job, `after-publish hook failed: ${(err as Error).message}`);
-      }
+      this.published(job, await this.withAuthRetry(job, ctx, () => publisher.publish(ctx)));
     } catch (err) {
       this.handleFailure(job, err as Error);
     }
+  }
+
+  /** Runs a publish step; when the token is rejected, refreshes once and tries again, then gives up (the user must reconnect). */
+  private async withAuthRetry<T>(job: Job, ctx: { account: Account }, step: () => Promise<T>): Promise<T> {
+    try {
+      return await step();
+    } catch (err) {
+      if (!(err instanceof AuthError)) throw err;
+      log(job, "token rejected; refreshing once");
+      ctx.account = await this.freshAccount(ctx.account, true);
+      return await step();
+    }
+  }
+
+  private published(job: Job, result: { url: string; note?: string }) {
+    log(job, `published ${result.url}`);
+    this.store.finishJob(job.id, "published", { resultUrl: result.url, error: result.note });
+    try {
+      this.onPublished(job.id);
+    } catch (err) {
+      log(job, `after-publish hook failed: ${(err as Error).message}`);
+    }
+  }
+
+  /**
+   * A photo post's job: checks each image is still the exact file the post was made with, prepares it for the
+   * platform, and hands the set to the publisher. Errors go to run()'s handler.
+   */
+  private async runPhotos(job: Job, post: Post, account: Account, publisher: Publisher): Promise<void> {
+    if (!publisher.publishPhotos || !publisher.photoProfile) throw new FatalError(`${publisher.label} can't take photo posts`);
+    if (PULLS_BY_URL.has(job.platform) && !r2Configured()) {
+      throw new FatalError("set up photo hosting (R2) in Setup to post photos to TikTok, Instagram or Facebook");
+    }
+    const changed = "an image in this post changed after it was scheduled; make the post again";
+    for (const item of post.photos!.items) {
+      if (!existsSync(item.path) || (await hashFile(item.path)) !== item.sha256) throw new FatalError(changed);
+    }
+    // What this job posts, recorded before anything is sent: the set's hash stands for the images.
+    this.store.recordUpload(job.id, post.sha256);
+    const photos = [];
+    for (const item of post.photos!.items) photos.push(await preparePhoto(item, publisher.photoProfile, join(this.rendersDir, "photos")));
+
+    const progress = { ...job.progress };
+    const ctx: PhotoPublishContext = {
+      account: await this.freshAccount(account),
+      post,
+      photos,
+      host: this.host,
+      progress,
+      save: (p) => {
+        if (p !== progress) {
+          for (const k of Object.keys(progress)) delete progress[k];
+          Object.assign(progress, p);
+        }
+        this.store.saveProgress(job.id, progress);
+      },
+      log: (m) => log(job, m),
+    };
+    this.published(job, await this.withAuthRetry(job, ctx, () => publisher.publishPhotos!(ctx)));
   }
 
   /**

@@ -191,3 +191,5 @@ Resources are text, audio, image and video files the user keeps for each account
 Deleting a resource keeps its file, so an edit that was already queued still renders.
 
 Known limitation: a JPEG's EXIF rotation is not applied to image slides, so a phone photo taken sideways can appear turned.
+
+Photo posts (image resources posted as a TikTok or Instagram carousel, a Facebook multi-photo post or an X post with up to 4 images) are made only in the FreePoster window, under New Post → Photos. Agents can't make or request them yet: `request_review` takes videos.

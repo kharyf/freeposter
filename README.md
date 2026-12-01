@@ -30,6 +30,7 @@
 - **Caught before posting.** Caption, hashtag, duration and TikTok privacy rules are checked when you press Publish.
 - **Never posts twice.** Every step is checkpointed; crashes and retries resume where they stopped.
 - **Schedule** posts up to a year ahead.
+- **Photo posts:** images from your Resources tab as a TikTok or Instagram carousel, a Facebook multi-photo post, or an X post with up to 4 images.
 - **AI captions** on the plan you already pay for (Claude, ChatGPT, Gemini, Copilot, Cursor) or OpenRouter.
 - **Productions:** render new videos from shots (HyperFrames, WanGP, Blender) on your own machine.
 - **You approve what agents post.** An agent can only ask: you get the exact file on Telegram (or in the window) with Approve, Reject and Redo. Everything waits for your approval unless you let a type post on its own.
@@ -47,6 +48,26 @@ Download `FreePoster-Setup-<version>.exe` from **[Releases](https://github.com/k
 The first launch opens a **setup screen** that walks you through your free Cloudflare redirect page, ffmpeg, each platform's developer keys, and connecting your accounts. Skip any platform you don't use.
 
 Settings and data live in `%APPDATA%\FreePoster`.
+
+<img src="docs/assets/divider.svg" width="100%" height="6" alt="">
+
+## 🔷 Photo posts
+
+In **New Post → Photos**, pick images from the Resources tab in the order they should appear and post them as:
+
+| Platform | Posts as | Images |
+|---|---|---|
+| TikTok | a swipeable photo carousel (you choose the cover and whether TikTok adds music) | 1–35 |
+| Instagram | a carousel (one image posts as a single photo) | 1–10 |
+| Facebook Page | a multi-photo post | 1–10 |
+| X | a post with up to 4 images, shown as a grid, not a swipeable carousel | 1–4 |
+
+FreePoster refuses a post with more images than a chosen platform takes instead of dropping images. Each platform gets its own copy of every image: Instagram's are fitted whole onto a 4:5 frame over a blurred fill, because Instagram crops carousel images to one shape.
+
+A photo post needs a caption, isn't scored in Analytics yet, and can't go to YouTube (YouTube's image posts are open only to its launch partners for now).
+
+> [!IMPORTANT]
+> TikTok, Instagram and Facebook download the images from a public web address. Setup's **Photo hosting (R2)** step connects your own Cloudflare R2 bucket on a custom domain (TikTok also needs that domain verified under **URL properties** in your TikTok app). FreePoster puts each post's images there only while it posts, then deletes them. X doesn't need it.
 
 <img src="docs/assets/divider.svg" width="100%" height="6" alt="">
 

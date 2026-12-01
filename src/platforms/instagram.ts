@@ -1,7 +1,7 @@
 import { openAsBlob } from "node:fs";
 import { config } from "../config.ts";
-import { FatalError, requestJson } from "../http.ts";
-import { Gone, coverMs, pollUntil, utf16Length, type Publisher } from "./base.ts";
+import { AuthError, FatalError, requestJson } from "../http.ts";
+import { Gone, coverMs, hostPhotos, pollUntil, releasePhotos, utf16Length, type PhotoPublishContext, type Publisher } from "./base.ts";
 import { graph, graphInsights, metaAuthorizeUrl, metaPages } from "./meta.ts";
 
 // Docs: https://developers.facebook.com/docs/instagram-platform/content-publishing/resumable-uploads
@@ -154,6 +154,9 @@ export const instagram: Publisher = {
     return { url: m.permalink };
   },
 
+  photoProfile: "instagram",
+  publishPhotos,
+
   analyticsScopes: ["instagram_manage_insights"],
 
   async metrics(ctx) {
@@ -174,4 +177,65 @@ async function findRecentMedia(userId: string, token: string, caption: string, s
     (m: any) => (m.caption ?? "") === caption && Date.parse(m.timestamp) >= since - 120_000,
   );
   return match?.id;
+}
+
+/**
+ * A photo post (docs: instagram-platform/content-publishing): one image container, or 2–10 carousel item containers
+ * and a CAROUSEL container holding them. Every container id is saved as soon as Instagram answers, so a resumed job
+ * makes only what's missing. A container publishes once, so after a lost publish answer the post is looked up
+ * first; publishing it again can't make a second post.
+ */
+async function publishPhotos(ctx: PhotoPublishContext): Promise<{ url: string; note?: string }> {
+  const { account, post, progress } = ctx;
+  const userId = account.externalId;
+  const auth = { authorization: `OAuth ${account.accessToken}` };
+  try {
+    if (!progress.mediaId) {
+      if (!progress.photoContainerId) {
+        const urls = await hostPhotos(ctx);
+        if (urls.length === 1) {
+          const c = await requestJson(`${graph()}/${userId}/media`, { headers: auth, form: { image_url: urls[0], caption: post.caption } });
+          progress.photoContainerId = c.id;
+        } else {
+          progress.childIds ??= [];
+          for (let i = progress.childIds.length; i < urls.length; i++) {
+            const c = await requestJson(`${graph()}/${userId}/media`, { headers: auth, form: { image_url: urls[i], is_carousel_item: "true" } });
+            progress.childIds.push(c.id);
+            ctx.save(progress);
+          }
+          const c = await requestJson(`${graph()}/${userId}/media`, {
+            headers: auth,
+            form: { media_type: "CAROUSEL", children: progress.childIds.join(","), caption: post.caption },
+          });
+          progress.photoContainerId = c.id;
+        }
+        ctx.save(progress);
+      }
+
+      await pollUntil("Instagram photo post", async () => {
+        const s = await requestJson(`${graph()}/${progress.photoContainerId}?fields=status_code,status`, { headers: auth });
+        if (s.status_code === "ERROR") throw new FatalError(`Instagram could not process the photos: ${s.status ?? "unknown reason"}`);
+        if (s.status_code === "EXPIRED") throw new FatalError("Instagram's photo container expired before publishing; make the post again");
+        return s.status_code === "FINISHED" || s.status_code === "PUBLISHED" ? true : undefined;
+      });
+
+      if (progress.publishRequested) progress.mediaId = await findRecentMedia(userId, account.accessToken, post.caption, progress.publishRequestedAt);
+      if (!progress.mediaId) {
+        progress.publishRequested = true;
+        progress.publishRequestedAt = Date.now();
+        ctx.save(progress);
+        const p = await requestJson(`${graph()}/${userId}/media_publish`, { headers: auth, form: { creation_id: progress.photoContainerId } });
+        progress.mediaId = p.id;
+      }
+      ctx.save(progress);
+    }
+  } catch (err) {
+    // A refused post is over; a retryable failure or a token refresh keeps the images for the next try.
+    if (err instanceof FatalError && !(err instanceof AuthError)) await releasePhotos(ctx);
+    throw err;
+  }
+  // Instagram has copied the images by the time the post is published.
+  await releasePhotos(ctx);
+  const m = await requestJson(`${graph()}/${progress.mediaId}?fields=permalink`, { headers: auth });
+  return { url: m.permalink };
 }

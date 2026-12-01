@@ -84,6 +84,12 @@ export const SETTINGS = {
   BLENDER_PATH: { secret: false },
   CPU_LANE_CONCURRENCY: { secret: false },
   SHOT_RETENTION_DAYS: { secret: false },
+  // Photo posts: the user's Cloudflare R2 bucket, served on a custom domain TikTok has verified.
+  R2_ACCOUNT_ID: { secret: false },
+  R2_ACCESS_KEY_ID: { secret: false },
+  R2_SECRET_ACCESS_KEY: { secret: true },
+  R2_BUCKET: { secret: false },
+  R2_PUBLIC_URL: { secret: false },
 } as const;
 export type SettingKey = keyof typeof SETTINGS;
 
@@ -95,6 +101,14 @@ export const setting = (name: string, fallback = "") => fileVars[name]?.trim() |
 function normalizePage(url: string) {
   if (!url || url.toLowerCase() === "off") return "";
   try { return new URL(url).href; } catch { return ""; }
+}
+
+/** "https://media.example.com/" → "https://media.example.com". "" for anything but https, and for *.r2.dev (TikTok can't verify it). */
+export function normalizeR2Public(url: string): string {
+  let u: URL;
+  try { u = new URL(url.trim()); } catch { return ""; }
+  if (u.protocol !== "https:" || /(^|\.)r2\.dev$/i.test(u.hostname)) return "";
+  return u.href.replace(/\/+$/, "");
 }
 
 /** A whole number above zero, else the fallback. */
@@ -137,6 +151,13 @@ function build() {
       facebook: Number(setting("DAILY_CAP_FACEBOOK", "30")),
       x: Number(setting("DAILY_CAP_X", "50")),
     } satisfies Record<Platform, number>,
+    r2: {
+      accountId: setting("R2_ACCOUNT_ID"),
+      accessKeyId: setting("R2_ACCESS_KEY_ID"),
+      secretAccessKey: setting("R2_SECRET_ACCESS_KEY"),
+      bucket: setting("R2_BUCKET"),
+      publicUrl: normalizeR2Public(setting("R2_PUBLIC_URL")),
+    },
     xMaxChars: Number(setting("X_MAX_CHARS", "280")),
     xMaxVideoSeconds: Number(setting("X_MAX_VIDEO_SECONDS", "140")),
     produce: {

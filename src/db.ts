@@ -196,6 +196,8 @@ export class Store {
     if (!postColumns.some((c) => c.name === "cover")) this.db.exec("ALTER TABLE posts ADD COLUMN cover TEXT");
     // Posts made before this was recorded are 'legacy': the audit can't vouch for them.
     if (!postColumns.some((c) => c.name === "origin")) this.db.exec("ALTER TABLE posts ADD COLUMN origin TEXT NOT NULL DEFAULT 'legacy'");
+    // ...and before photo posts.
+    if (!postColumns.some((c) => c.name === "photos")) this.db.exec("ALTER TABLE posts ADD COLUMN photos TEXT");
     const jobColumns = this.db.prepare("PRAGMA table_info(jobs)").all() as { name: string }[];
     if (!jobColumns.some((c) => c.name === "uploaded_sha256")) this.db.exec("ALTER TABLE jobs ADD COLUMN uploaded_sha256 TEXT");
     const editColumns = this.db.prepare("PRAGMA table_info(edits)").all() as { name: string }[];
@@ -364,9 +366,10 @@ export class Store {
 
   private insertPost(p: Omit<Post, "id" | "createdAt">, accountIds: number[]): number {
     const { lastInsertRowid } = this.db
-      .prepare("INSERT INTO posts (caption, title, source_path, sha256, tiktok, created_at, scheduled_at, edit_id, require_edit, caption_topic, review_id, approved_sha256, origin, cover) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .prepare("INSERT INTO posts (caption, title, source_path, sha256, tiktok, created_at, scheduled_at, edit_id, require_edit, caption_topic, review_id, approved_sha256, origin, cover, photos) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
       .run(p.caption, p.title, p.sourcePath, p.sha256, p.tiktok ? JSON.stringify(p.tiktok) : null, Date.now(), p.scheduledAt ?? null, p.editId ?? null, p.requireEdit ? 1 : 0, p.captionTopic ?? null,
-        p.reviewId ?? null, p.approvedSha256 ?? null, p.origin ?? "window", p.cover ? JSON.stringify(p.cover) : null);
+        p.reviewId ?? null, p.approvedSha256 ?? null, p.origin ?? "window", p.cover ? JSON.stringify(p.cover) : null,
+        p.photos ? JSON.stringify(p.photos) : null);
     const postId = Number(lastInsertRowid);
     const insertJob = this.db.prepare(
       "INSERT INTO jobs (post_id, account_id, platform, state, next_run_at, updated_at) VALUES (?, ?, ?, 'queued', ?, ?)",
@@ -411,6 +414,7 @@ export class Store {
       approvedSha256: r.approved_sha256 ?? null,
       origin: r.origin,
       cover: parseOr(r.cover, null),
+      photos: parseOr(r.photos ?? null, null),
     };
   }
 
@@ -661,7 +665,9 @@ export class Store {
       this.db.prepare("UPDATE drive_files SET state = 'cancelled', post_id = NULL, note = 'its post was cancelled', updated_at = ? WHERE post_id = ?").run(Date.now(), postId);
     }
     const deleted = left.n === 0 ? post : undefined;
-    return { cancelled: Number(changes), deleted, orphanedSource: deleted && !this.sourceInUse(deleted.sourcePath) ? deleted.sourcePath : null };
+    // A photo post's source is a resource image the user keeps in the Resources tab, never a copy it owns.
+    const owned = deleted && !deleted.photos ? deleted.sourcePath : null;
+    return { cancelled: Number(changes), deleted, orphanedSource: owned && !this.sourceInUse(owned) ? owned : null };
   }
 
   /** Whether cancelPost would cancel every job of this post (so the post itself goes): none has tried or started. */

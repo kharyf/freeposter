@@ -29,6 +29,7 @@ import { ReviewStore } from "./review/store.ts";
 import { TelegramReview } from "./review/telegram.ts";
 import { Runner } from "./runner.ts";
 import { buildServer, type ServerOptions } from "./server.ts";
+import { R2Host, r2Configured, sweepR2 } from "./hosting/r2.ts";
 import { PLATFORMS } from "./types.ts";
 
 export interface RunningApp {
@@ -157,6 +158,15 @@ export async function startApp(options: ServerOptions = {}): Promise<RunningApp>
   void intake.resume().catch((err) => console.error(`drive resume: ${(err as Error).message}`));
   const intakeTimer = setInterval(() => void intake.tick().catch((err) => console.error(`drive tick: ${(err as Error).message}`)), 10_000);
   watcher.start();
+  // Photo posts delete their images from R2 when they finish; this catches what a crash left behind.
+  const sweep = () => {
+    if (!r2Configured()) return;
+    void sweepR2(new R2Host()).then((n) => { if (n) console.log(`photo hosting: removed ${n} leftover image${n === 1 ? "" : "s"}`); })
+      .catch((err) => console.error(`photo hosting sweep: ${(err as Error).message}`));
+  };
+  sweep();
+  const sweepTimer = setInterval(sweep, 6 * 3_600_000);
+  sweepTimer.unref();
 
   console.log(`FreePoster running at ${config.baseUrl}`);
   for (const p of PLATFORMS) {
@@ -177,6 +187,7 @@ export async function startApp(options: ServerOptions = {}): Promise<RunningApp>
       launcher.stop();
       watcher.stop();
       clearInterval(intakeTimer);
+      clearInterval(sweepTimer);
       await app.close();
       setAi(undefined);
       store.close();
