@@ -320,6 +320,8 @@
     background: repeating-conic-gradient(var(--ck-b) 0% 25%, var(--ck-a) 0% 50%) 0 0 / 16px 16px; }
   @media (prefers-color-scheme: dark) { .ol-thumb { --ck-a: #4a4945; --ck-b: #2e2d2b; } }
   .ol-thumb img { max-width: 100%; max-height: 100%; object-fit: contain; display: block; }
+  .ol-error { color: var(--bad); font-size: 13px; margin: 4px 0; white-space: pre-line; }
+  .ol-card .ol-pick.selected .ol-thumb { outline: 2px solid var(--accent); outline-offset: 1px; }
   .ol-name { font-weight: 600; overflow-wrap: anywhere; }
   .ol-badge { justify-self: start; font-size: 11px; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--warn); color: var(--warn); }
   .ol-actions { display: flex; justify-content: flex-end; }
@@ -767,7 +769,7 @@
 </div>
 
 <div id="resources" class="panel page" data-tab="resources" role="tabpanel" aria-label="Resources" hidden>
-  <p class="muted">The text, audio, images and videos above are kept for each account set. An edit uses a resource only when you tag it (<code>@tag</code>).</p>
+  <p class="muted">Text, audio, images and videos kept for each account set. An edit uses a resource only when you tag it (<code>@tag</code>). The Overlay Library at the bottom is shared by every account set.</p>
   <div id="resourcesBody"></div>
   <section class="ol-section">
     <h3>Overlay Library</h3>

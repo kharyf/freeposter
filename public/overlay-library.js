@@ -30,14 +30,14 @@
     });
   }
 
-  /** Uploads each file in turn; resolves to the first error text (or ""), so one bad file doesn't hide the rest. */
+  /** Uploads each file in turn; resolves to { uploaded: [assets], errors: ["name: reason", ...] }. */
   function uploadAll(files) {
-    var error = "";
+    var out = { uploaded: [], errors: [] };
     return files.reduce(function (p, f) {
       return p.then(function () {
-        return uploadFile(f).catch(function (e) { if (!error) error = f.name + ": " + e.message; });
+        return uploadFile(f).then(function (a) { out.uploaded.push(a); }, function (e) { out.errors.push(f.name + ": " + e.message); });
       });
-    }, Promise.resolve()).then(function () { return error; });
+    }, Promise.resolve()).then(function () { return out; });
   }
 
   function card(a, opts) {
@@ -65,7 +65,43 @@
     '<div class="res-tools"><button type="button" data-ol-add>Add overlay image</button>' +
     '<input type="file" accept="' + ACCEPT + '" multiple hidden data-ol-file aria-label="Add overlay image">' +
     '<span class="res-uploading" data-ol-status></span></div>' +
-    '<div class="field-note err" data-ol-error role="alert" hidden></div>';
+    '<div class="ol-error" data-ol-error role="alert" hidden></div>';
+
+  /**
+   * The upload wiring both views share: the Add button, the hidden file input, the inline error list and a busy state that
+   * stops batches overlapping. `after(result)` runs once a batch is done and the grid reloaded.
+   */
+  function wireUploads(el, reload, after) {
+    var fileInput = el.querySelector("[data-ol-file]");
+    var addBtn = el.querySelector("[data-ol-add]");
+    var statusEl = el.querySelector("[data-ol-status]");
+    var errEl = el.querySelector("[data-ol-error]");
+    var busy = false;
+    var api = {
+      showError: function (text) { errEl.textContent = text || ""; errEl.hidden = !text; },
+      upload: function (files) {
+        if (busy || !files.length) return;
+        busy = true;
+        addBtn.disabled = true;
+        api.showError("");
+        statusEl.textContent = "Uploading…";
+        uploadAll(files).then(function (result) {
+          busy = false;
+          addBtn.disabled = false;
+          statusEl.textContent = "";
+          api.showError(result.errors.join("\n"));
+          return reload().then(function () { if (after) after(result); });
+        });
+      },
+    };
+    addBtn.addEventListener("click", function () { fileInput.click(); });
+    fileInput.addEventListener("change", function () {
+      var files = Array.prototype.slice.call(fileInput.files);
+      fileInput.value = "";
+      api.upload(files);
+    });
+    return api;
+  }
 
   /** Renders the library into `el` and keeps it live. Safe to call again: it just reloads. */
   function mountOverlayLibrary(el) {
@@ -73,47 +109,32 @@
       el.dataset.olMounted = "1";
       el.innerHTML = '<div class="ol-lib">' + TOOLS + '<div data-ol-body></div></div>';
       var lib = el.querySelector(".ol-lib");
-      var fileInput = el.querySelector("[data-ol-file]");
-      var statusEl = el.querySelector("[data-ol-status]");
-      var errEl = el.querySelector("[data-ol-error]");
       var bodyEl = el.querySelector("[data-ol-body]");
-
-      var showError = function (text) { errEl.textContent = text || ""; errEl.hidden = !text; };
+      var ui;
       var load = function () {
         return listAssets().then(function (assets) { bodyEl.innerHTML = gridHtml(assets, {}); })
-          .catch(function (e) { showError(e.message); });
+          .catch(function (e) { ui.showError(e.message); });
       };
-      var upload = function (files) {
-        if (!files.length) return;
-        showError("");
-        statusEl.textContent = "Uploading…";
-        uploadAll(files).then(function (error) { statusEl.textContent = ""; showError(error); return load(); });
-      };
+      ui = wireUploads(el, load);
       el._olReload = load;
 
-      el.querySelector("[data-ol-add]").addEventListener("click", function () { fileInput.click(); });
-      fileInput.addEventListener("change", function () {
-        var files = Array.prototype.slice.call(fileInput.files);
-        fileInput.value = "";
-        upload(files);
-      });
       bodyEl.addEventListener("click", function (e) {
         var btn = e.target.closest("[data-ol-delete]");
         if (!btn) return;
         if (!root.confirm('Delete "' + btn.dataset.name + '" from the Overlay Library? ' + DELETE_NOTE)) return;
-        showError("");
+        ui.showError("");
         fetch(API + "/" + encodeURIComponent(btn.dataset.olDelete), { method: "DELETE" }).then(function (res) {
           if (res.ok || res.status === 404) return load();
-          return res.json().catch(function () { return {}; }).then(function (b) { showError(b.error || "Could not delete the image."); });
-        }).catch(function (err) { showError(err.message); });
+          return res.json().catch(function () { return {}; }).then(function (b) { ui.showError(b.error || "Could not delete the image."); });
+        }).catch(function (err) { ui.showError(err.message); });
       });
       ["dragover", "dragleave", "drop"].forEach(function (ev) {
         lib.addEventListener(ev, function (e) {
-          if (ev === "dragleave") { lib.classList.remove("dragging"); return; }
+          if (ev === "dragleave") { if (!lib.contains(e.relatedTarget)) lib.classList.remove("dragging"); return; }
           if (!hasFiles(e)) return;
           e.preventDefault();
           if (ev === "dragover") lib.classList.add("dragging");
-          else { lib.classList.remove("dragging"); upload(Array.prototype.slice.call(e.dataTransfer.files)); }
+          else { lib.classList.remove("dragging"); ui.upload(Array.prototype.slice.call(e.dataTransfer.files)); }
         });
       });
     }
@@ -130,23 +151,21 @@
         '<div class="cp-buttons row" style="margin-top:12px"><button type="button" data-ol-cancel>Cancel</button></div>';
       var assets = [];
       var chosen = null;
+      var selected = "";
       var bodyEl = dlg.querySelector("[data-ol-body]");
-      var errEl = dlg.querySelector("[data-ol-error]");
-      var statusEl = dlg.querySelector("[data-ol-status]");
-      var fileInput = dlg.querySelector("[data-ol-file]");
-      var showError = function (t) { errEl.textContent = t || ""; errEl.hidden = !t; };
+      var ui;
       var load = function () {
-        return listAssets().then(function (a) { assets = a; bodyEl.innerHTML = gridHtml(a, { pick: true }); })
-          .catch(function (e) { showError(e.message); });
+        return listAssets().then(function (a) {
+          assets = a;
+          bodyEl.innerHTML = gridHtml(a, { pick: true });
+          var sel = selected && bodyEl.querySelector('[data-ol-pick="' + selected + '"]');
+          if (sel) { sel.classList.add("selected"); sel.focus(); }
+        }).catch(function (e) { ui.showError(e.message); });
       };
-      dlg.querySelector("[data-ol-add]").addEventListener("click", function () { fileInput.click(); });
-      fileInput.addEventListener("change", function () {
-        var files = Array.prototype.slice.call(fileInput.files);
-        fileInput.value = "";
-        if (!files.length) return;
-        showError("");
-        statusEl.textContent = "Uploading…";
-        uploadAll(files).then(function (error) { statusEl.textContent = ""; showError(error); return load(); });
+      // After an upload the new image is highlighted and focused, so Enter confirms it.
+      ui = wireUploads(dlg, load, function (result) {
+        var last = result.uploaded[result.uploaded.length - 1];
+        if (last) { selected = last.sha256; return load(); }
       });
       bodyEl.addEventListener("click", function (e) {
         var btn = e.target.closest("[data-ol-pick]");
