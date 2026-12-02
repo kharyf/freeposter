@@ -47,7 +47,11 @@ test("a library image uploads, lists, comes back byte-identical, and deletes", a
   assert.ok(got.rawPayload.equals(PNG));
   assert.equal((await app.inject("/api/overlays/assets/not-a-sha")).statusCode, 404);
   assert.equal((await app.inject({ method: "DELETE", url: `/api/overlays/assets/${asset.sha256}` })).statusCode, 200);
-  assert.equal((await app.inject(`/api/overlays/assets/${asset.sha256}`)).statusCode, 404);
+  // Gone from the list, but edits and styles already using it still need the picture.
+  assert.deepEqual((await app.inject("/api/overlays/assets")).json().assets, []);
+  const after = await app.inject(`/api/overlays/assets/${asset.sha256}`);
+  assert.equal(after.statusCode, 200);
+  assert.ok(after.rawPayload.equals(PNG));
   await app.close();
 });
 

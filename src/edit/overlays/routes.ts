@@ -41,8 +41,9 @@ async function readUpload(req: FastifyRequest, limit: number, what: string): Pro
 }
 
 export function registerOverlayRoutes(app: FastifyInstance, store: Store): void {
-  // A deleted image keeps its file for edits already made, but the window no longer shows or serves it.
-  const livePath = (sha: unknown) => (typeof sha === "string" && listAssets(store).some((a) => a.sha256 === sha) ? assetPath(sha) : null);
+  // A deleted image drops out of the list but keeps its file, and the file is served still: it is named by its
+  // content, so edits and styles that already use it keep their previews.
+  const livePath = (sha: unknown) => (typeof sha === "string" ? assetPath(sha) : null);
   const fail = (reply: FastifyReply, err: unknown) => reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
 
   app.get("/api/overlays/assets", async () => ({
