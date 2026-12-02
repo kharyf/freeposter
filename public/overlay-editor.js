@@ -67,10 +67,12 @@
     var g = graphemes(String(s || "").trim());
     return g.length === 1 && /\p{Extended_Pictographic}|\p{Regional_Indicator}/u.test(g[0]);
   }
+  /** Emoji as layers.ts finds them in text: ©, ® and ™ are pictographic to Unicode but ordinary in a font, so they're allowed. */
+  var EMOJI_IN_TEXT = /(?![\u00A9\u00AE\u2122])\p{Extended_Pictographic}/u;
   function textProblem(text) {
     if (!String(text).trim()) return "is empty";
     if (text.length > MAX_TEXT) return "is too long (at most " + MAX_TEXT + " characters)";
-    if (/\p{Extended_Pictographic}/u.test(text)) return "contains an emoji: put emoji in an emoji layer";
+    if (EMOJI_IN_TEXT.test(text)) return "contains an emoji: put emoji in an emoji layer";
     return null;
   }
   var RANGES = { start: [0, 86400], end: [0, 86400], x: [-1920, 1920], y: [-1920, 1920], opacity: [0, 1], fadeSec: [0, 2], outline: [0, 20], shadow: [0, 20], width: [8, 1080] };
@@ -115,18 +117,22 @@
     });
   }
 
-  /** Each font is registered once per page (FontFace, the script form of @font-face), however often the editor opens. */
+  /**
+   * Each font is fetched and registered once per page (FontFace, the script form of @font-face), and only when a layer
+   * uses it. faces[family]: "loading", "loaded" or "failed"; a failure is tried again the next time the editor opens.
+   */
   var faces = {};
-  var onFontReady = []; // the open editors' stage redraws
+  var onFontReady = []; // the open editors' redraws, run when a font arrives or fails
   function useFont(f) {
     if (faces[f.family] || !root.FontFace) return;
-    faces[f.family] = true;
+    faces[f.family] = "loading";
     fetch(f.url).then(function (res) { if (!res.ok) throw new Error(); return res.arrayBuffer(); }).then(function (buf) {
       emPerSize[f.family] = winScale(buf) || FALLBACK_EM;
       var face = new FontFace(f.family, buf);
       document.fonts.add(face);
       return face.load();
-    }).then(function () { onFontReady.forEach(function (fn) { fn(); }); }).catch(function () { faces[f.family] = false; });
+    }).then(function () { faces[f.family] = "loaded"; }, function () { faces[f.family] = "failed"; })
+      .then(function () { onFontReady.forEach(function (fn) { fn(); }); });
   }
 
   var SHELL =
@@ -179,7 +185,9 @@
     var dirty = false;
     var assets = {}; // sha256 -> library asset (name, width, height, hasAlpha)
     var dims = {}; // sha256 -> natural size, for images the library no longer lists
+    var broken = {}; // sha256 -> true when the image couldn't be loaded
     var fonts = [];
+    var fontsListed = false;
     var presets = [];
     var ptext = {}; // placeholder name -> preview text
     var ptextNames = "";
@@ -200,6 +208,7 @@
           dims[l.asset] = null;
           var probe = new Image();
           probe.onload = function () { dims[l.asset] = { width: probe.naturalWidth, height: probe.naturalHeight }; drawStage(); };
+          probe.onerror = function () { broken[l.asset] = true; renderList(); renderProps(); };
           probe.src = "/api/overlays/assets/" + encodeURIComponent(l.asset);
         }
         return null;
@@ -245,6 +254,8 @@
       if (l.type === "text") {
         var s = el.style;
         el.textContent = fill(l.text);
+        var font = fonts.filter(function (f) { return f.family === l.font; })[0];
+        if (font) useFont(font);
         s.fontFamily = JSON.stringify(l.font) + ", sans-serif";
         s.fontSize = (l.size * (emPerSize[l.font] || FALLBACK_EM)) + "px";
         s.lineHeight = l.size + "px";
@@ -268,7 +279,10 @@
         var img = document.createElement("img");
         img.alt = "";
         img.draggable = false;
-        if (l.asset) img.src = "/api/overlays/assets/" + encodeURIComponent(l.asset);
+        if (l.asset) {
+          img.onerror = function () { img.style.visibility = "hidden"; if (!broken[l.asset]) { broken[l.asset] = true; renderList(); renderProps(); } };
+          img.src = "/api/overlays/assets/" + encodeURIComponent(l.asset);
+        }
         el.appendChild(img);
       }
       place(el, item);
@@ -361,6 +375,14 @@
       return "Image " + (a ? a.name : l.asset ? l.asset.slice(0, 8) : "(none)") + (l.fit === "frame" ? " (whole frame)" : "");
     }
 
+    /** Why the stage can't show this layer as it will be drawn, or null. */
+    function stageNote(l) {
+      if (l.type === "text" && fontsListed && !fonts.some(function (f) { return f.family === l.font; })) return "Font " + l.font + " isn't installed; the edit and the stage use a fallback font.";
+      if (l.type === "text" && faces[l.font] === "failed") return "Font " + l.font + " couldn't be loaded; the stage shows a fallback font.";
+      if (l.type === "image" && broken[l.asset]) return "This image couldn't be loaded, so the stage can't show it.";
+      return null;
+    }
+
     function renderList() {
       $("[data-oe-count]").textContent = items.length + " of " + MAX_LAYERS;
       dlg.querySelectorAll("[data-oe-add]").forEach(function (b) { b.disabled = items.length >= MAX_LAYERS; });
@@ -369,7 +391,8 @@
         var bad = layerProblem(l);
         return '<li class="oe-row' + (i === sel ? " sel" : "") + '">' +
           '<button type="button" class="oe-row-main" data-oe-pick="' + i + '"' + (i === sel ? ' aria-current="true"' : "") + ">" +
-          (bad ? '<span class="oe-bad" title="' + esc(bad) + '">!</span> ' : "") + esc(summary(l)) + "</button>" +
+          (bad ? '<span class="oe-bad" title="' + esc(bad) + '">!</span> ' : "") + esc(summary(l)) +
+          (stageNote(l) ? ' <span class="oe-warn" title="' + esc(stageNote(l)) + '">(not shown right)</span>' : "") + "</button>" +
           '<button type="button" data-oe-up="' + i + '" aria-label="Move up"' + (i === items.length - 1 ? " disabled" : "") + ">↑</button>" +
           '<button type="button" data-oe-down="' + i + '" aria-label="Move down"' + (i === 0 ? " disabled" : "") + ">↓</button>" +
           '<button type="button" data-oe-del="' + i + '" aria-label="Delete layer">✕</button></li>';
@@ -440,6 +463,7 @@
         check("Keep inside the safe zone", "safe") + "</div>" +
         '<p class="muted oe-note">An empty end means the end of the video. A fade is at most half the layer\'s time on screen.</p>' +
         '<div class="ol-error" data-oe-problem role="alert" hidden></div><div class="ol-error" data-oe-font-error role="alert" hidden></div>';
+      if (stageNote(l)) html = '<p class="note" role="status">' + esc(stageNote(l)) + "</p>" + html;
       propsEl.innerHTML = html;
       if (l.type === "text") fontOptions(l.font);
       if (frame) ["width", "anchor", "x", "y", "safe"].forEach(function (k) { var f = propsEl.querySelector('[data-oe-f="' + k + '"]'); if (f) f.disabled = true; });
@@ -622,7 +646,9 @@
       fetch("/api/overlays/preview", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then(function (res) {
         if (!res.ok) return res.json().catch(function () { return {}; }).then(function (b) { throw new Error(b.error || "Preview failed (" + res.status + ")."); });
         var notes = [];
-        try { notes = JSON.parse(decodeURIComponent(res.headers.get("x-overlay-notes") || "%5B%5D")); } catch (err) { notes = []; }
+        // A header that can't be read is said so, rather than passing for a preview with nothing to note.
+        try { notes = JSON.parse(decodeURIComponent(res.headers.get("x-overlay-notes") || "%5B%5D")); } catch (err) { notes = null; }
+        if (!Array.isArray(notes)) notes = ["Couldn't read the preview notes, so there may be warnings not shown here."];
         return res.blob().then(function (blob) {
           if (previewUrl) URL.revokeObjectURL(previewUrl);
           previewUrl = URL.createObjectURL(blob);
@@ -662,7 +688,14 @@
     $("[data-oe-guide]").addEventListener("change", drawStage);
     var resize = root.ResizeObserver ? new ResizeObserver(fitStage) : null;
     // Text is measured and drawn again once a font arrives.
-    var onFonts = function () { if (!drag) drawStage(); };
+    var onFonts = function () {
+      if (drag) return;
+      drawStage(); renderList();
+      // Only the note at the top of the panel changes; rebuilding it would take focus out of a field being typed in.
+      var it = items[sel];
+      var note = propsEl.querySelector(":scope > .note");
+      if (it && it.l.type === "text" && (stageNote(it.l) ? !note : note)) renderProps();
+    };
     onFontReady.push(onFonts);
     dlg.addEventListener("close", function () {
       if (resize) resize.disconnect();
@@ -677,7 +710,8 @@
     function loadFonts() {
       return request("/api/overlays/fonts").then(function (b) {
         fonts = b.fonts || [];
-        fonts.forEach(useFont);
+        fontsListed = true;
+        fonts.forEach(function (f) { if (faces[f.family] === "failed") delete faces[f.family]; });
       });
     }
 

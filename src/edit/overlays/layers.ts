@@ -81,6 +81,8 @@ export function isSingleEmoji(s: string): boolean {
 }
 
 const EMOJI = "contains an emoji";
+/** Emoji in text: ©, ® and ™ are pictographic to Unicode but every font draws them, so they stay allowed. */
+const EMOJI_IN_TEXT = /(?![\u00A9\u00AE\u2122])\p{Extended_Pictographic}/u;
 
 /**
  * What's wrong with a text layer's text, as the end of a sentence ("is too long"), or null. Checked when a layer
@@ -90,7 +92,7 @@ export function textProblem(text: string): string | null {
   if (!text.trim()) return "is empty";
   if (text.length > MAX_TEXT) return "is too long";
   // libass can't draw colour emoji; they belong in an emoji layer.
-  if (/\p{Extended_Pictographic}/u.test(text)) return EMOJI;
+  if (EMOJI_IN_TEXT.test(text)) return EMOJI;
   return null;
 }
 

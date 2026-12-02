@@ -42,6 +42,13 @@ test("parseLayers rejects bad input", () => {
   for (const [raw, re] of bad) assert.throws(() => parseLayers(raw), re);
 });
 
+test("text may hold ©, ® and ™ but not emoji", () => {
+  const [l] = parseLayers([{ type: "text", text: "Brand™ ©2026 ®" }]);
+  assert.ok(l.type === "text" && l.text === "Brand™ ©2026 ®");
+  assert.throws(() => parseLayers([{ type: "text", text: "Brand™ 🔥" }]), /emoji layer/);
+  assert.throws(() => parseLayers([{ type: "text", text: "🔥" }]), /emoji layer/);
+});
+
 test("placeholders and fillLayers", () => {
   assert.deepEqual(placeholders("{hook} - {cta}"), ["hook", "cta"]);
   const layers = parseLayers([{ type: "text", text: "{hook}" }, { type: "text", text: "{cta}" }]);
