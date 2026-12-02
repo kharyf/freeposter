@@ -2,12 +2,12 @@
 // PNGs blend instead of drawing a box, that text uses the shipped fonts, and that emoji draw the fetched picture.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { Fetcher } from "../src/edit/overlays/emoji.ts";
 import { parseLayers } from "../src/edit/overlays/layers.ts";
-import { addAsset } from "../src/edit/overlays/library.ts";
+import { addAsset, assetPath } from "../src/edit/overlays/library.ts";
 import { buildLayerAss, layerInputArgs, layersGraph, renderPreviewFrame, resolveLayers } from "../src/edit/overlays/render.ts";
 import { DEFAULT_EDIT, type EditSettings } from "../src/edit/settings.ts";
 import { makeVideo, newStore, pixelAt, tmp } from "./helpers.ts";
@@ -212,4 +212,21 @@ test("the checkerboard background is grey", async () => {
   const b = pixelAt(file, 0, 70, 10);
   assert.ok(Math.abs(a[0] - a[1]) < 6 && Math.abs(a[0] - a[2]) < 6 && a[0] > 40, `grey, got ${a}`);
   assert.notDeepEqual(a, b, "two squares differ");
+});
+
+test("buildLayerAss turns a lone carriage return into a line break too", () => {
+  const [l] = parseLayers([{ type: "text", text: "a\rb\r\nc\nd", font: "Anton", safe: false }]);
+  const ass = buildLayerAss([l as any], 4);
+  assert.ok(ass.includes("a\\Nb\\Nc\\Nd"), ass);
+  assert.ok(!ass.includes("\r"), "no raw CR may reach the ASS file");
+});
+
+test("resolveLayers leaves out an animated image that is already stored, with a note", async () => {
+  const sha = await asset("anim-base.png", "color=red:s=64x64");
+  const apng = readFileSync(makeVideo(dir, "stored.png", ["-f", "lavfi", "-i", "testsrc=s=64x64:d=0.5", "-plays", "0", "-f", "apng"]));
+  // Put the animation where the stored still was, as a file placed outside the upload check would be.
+  writeFileSync(assetPath(sha)!, apng);
+  const { steps, notes } = await resolveLayers(withLayers([{ type: "image", asset: sha }]), 4);
+  assert.equal(steps.length, 0);
+  assert.match(notes[0], /is animated/);
 });

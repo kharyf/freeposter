@@ -188,3 +188,29 @@ test("MCP: add_overlay_asset and add_font read local files, and refuse bad paths
   assert.ok(!f.isError, JSON.stringify(f));
   await app.close();
 });
+
+test("a huge t is held near the layers' end, so the preview stays quick", async () => {
+  const { app } = server();
+  const up = await app.inject({ method: "POST", url: "/api/overlays/assets", ...upload({ name: "dot.png", data: PNG, type: "image/png" }) });
+  const layers = [{ type: "image", asset: up.json().sha256, start: 0 }];
+  const started = Date.now();
+  const res = await app.inject({ method: "POST", url: "/api/overlays/preview", payload: { layers, t: 86400 } });
+  assert.equal(res.statusCode, 200, res.body);
+  assert.ok(Date.now() - started < 10_000, `took ${Date.now() - started} ms`);
+  await app.close();
+});
+
+test("a second preview while one is running is a 429", async () => {
+  const { app } = server();
+  const payload = { layers: [{ type: "text", text: "Hi" }], t: 0 };
+  const [a, b] = await Promise.all([
+    app.inject({ method: "POST", url: "/api/overlays/preview", payload }),
+    app.inject({ method: "POST", url: "/api/overlays/preview", payload }),
+  ]);
+  assert.deepEqual([a.statusCode, b.statusCode].sort(), [200, 429]);
+  const refused = a.statusCode === 429 ? a : b;
+  assert.equal(refused.json().error, "a preview is already being made; try again in a moment");
+  // Once done, the next one is allowed.
+  assert.equal((await app.inject({ method: "POST", url: "/api/overlays/preview", payload })).statusCode, 200);
+  await app.close();
+});

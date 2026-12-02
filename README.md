@@ -77,7 +77,7 @@ Overlays are text, emoji and picture layers burned into every video edited with 
 
 - **Overlay Library** (bottom of the **Resources** tab): the pictures every style can use, shared by all account sets. Use transparent PNG or WebP images; their see-through and soft edges stay see-through over the video. A fully opaque image is marked, since it will cover what is behind it.
 - **Overlay editor** (the **Overlays** button on a style you added in **Editing Styles**): place layers on a 9:16 stage, with the apps' safe zone shaded so nothing lands under their buttons or captions. Set each layer's font (add your own `.ttf` or `.otf`), colours, outline, timing and fade, start from a preset, and press **Exact preview** to see the frame exactly as the edit will draw it. The built-in styles can't hold overlays; add a style to use them.
-- **Placeholders**: text such as `{hook}` is filled in for each post from its overlay text (an agent sets it through `overlayText`). A layer whose placeholder isn't given is left out rather than showing `{hook}`.
+- **Placeholders**: text such as `{hook}` is filled in for each post from its overlay text (an agent sets it through `overlayText`). A layer whose placeholder isn't given is left out rather than showing `{hook}`. The built-in presets use sample text, not placeholders, so they always show.
 
 Overlays are drawn into the video file by FreePoster. The platforms' own stickers, text effects and filters can't be added through their APIs, so they aren't available here.
 

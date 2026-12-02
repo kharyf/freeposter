@@ -57,7 +57,8 @@ export async function startApp(options: ServerOptions = {}): Promise<RunningApp>
 
   const store = new Store(join(dataDir, "freeposter.db"), loadKey(dataDir));
   migrateFancyStyle(store);
-  syncShippedFonts(); // libass reads fonts from data/fonts, so the shipped ones are copied there
+  // libass reads fonts from data/fonts, so the shipped ones are copied there. A failure mustn't stop the app: fontsDir() retries.
+  try { syncShippedFonts(); } catch (err) { console.warn(`couldn't copy the shipped overlay fonts yet: ${(err as Error).message}`); }
   // Captions, titles and lyric spotting ask the user's AI providers, in their order for each job.
   const ai = new AiService(store);
   setAi(ai);

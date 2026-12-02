@@ -49,6 +49,20 @@ export function webpHasAlpha(bytes: Buffer): boolean {
   return false;
 }
 
+/** True for an animated PNG (an acTL chunk before the pixels) or animated WebP (the VP8X animation flag). ffprobe
+ *  accepts both, but ffmpeg can't loop them as a still, so a layer using one would fail every render. */
+export function isAnimatedImage(bytes: Buffer): boolean {
+  if (imageKind(bytes) === "webp") return bytes.length >= 21 && bytes.toString("ascii", 12, 16) === "VP8X" && (bytes[20] & 0x02) !== 0;
+  let at = 8;
+  while (at + 8 <= bytes.length) {
+    const type = bytes.toString("ascii", at + 4, at + 8);
+    if (type === "acTL") return true;
+    if (type === "IDAT") return false;
+    at += 12 + bytes.readUInt32BE(at);
+  }
+  return false;
+}
+
 /** Keeps an image in the library. Returns the entry, or (as text) why it can't be used. */
 export async function addAsset(store: Store, name: string, bytes: Buffer): Promise<OverlayAsset | string> {
   if (!bytes.length) return "the image is empty";
@@ -56,8 +70,10 @@ export async function addAsset(store: Store, name: string, bytes: Buffer): Promi
   const kind = imageKind(bytes);
   if (kind !== "png" && kind !== "webp") return "the image must be a PNG or WebP";
   const type: "png" | "webp" = kind;
+  if (isAnimatedImage(bytes)) return "animated images aren't supported; use a still PNG or WebP";
   const sha256 = createHash("sha256").update(bytes).digest("hex");
-  const label = name.trim() || "overlay";
+  // A name is a label in a list; cap it so a pasted blob can't fill the library with one huge entry.
+  const label = name.trim().slice(0, 200).trim() || "overlay";
 
   const list = entries(store);
   const existing = list.find(e => e.sha256 === sha256);

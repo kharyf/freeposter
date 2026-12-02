@@ -3,7 +3,7 @@
 // overlay filter, so soft, half-transparent edges blend into the video instead of turning into a box.
 // The same graph serves the full render and a one-frame preview.
 import { randomUUID } from "node:crypto";
-import { existsSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { probe } from "../../media.ts";
 import { clock, escape, SAFE_AREA } from "../captions.ts";
@@ -14,7 +14,7 @@ import { filterPath } from "../transcribe.ts";
 import { emojiPng, type Fetcher } from "./emoji.ts";
 import { assFamily, fontsDir } from "./fonts.ts";
 import { anchorPoint, fillLayers, placeBox, textProblem, type EmojiLayer, type ImageLayer, type Layer, type TextLayer } from "./layers.ts";
-import { assetPath } from "./library.ts";
+import { assetPath, isAnimatedImage } from "./library.ts";
 
 const W = 1080;
 const H = 1920;
@@ -73,6 +73,10 @@ export async function resolveLayers(s: EditSettings, videoSec: number, o: { fetc
     }
     const path = assetPath(timed.asset);
     if (!path) { notes.push(`overlay image ${timed.asset.slice(0, 8)} is missing`); continue; }
+    // Animated images were refused on upload, but a file stored some other way would fail the whole render.
+    let animated = false;
+    try { animated = isAnimatedImage(readFileSync(path)); } catch { /* unreadable: the probe below says so */ }
+    if (animated) { notes.push(`overlay image ${timed.asset.slice(0, 8)} is animated, which isn't supported, so its layer was left out`); continue; }
     let w = W;
     let h = H;
     if (timed.fit !== "frame") {
@@ -117,7 +121,8 @@ export function buildLayerAss(layers: TextLayer[], videoSec: number): string {
     const { x, y, an } = anchorPoint(l);
     const end = Math.min(l.end ?? videoSec, videoSec);
     const fade = Math.round(fadeFor(l, end) * 1000);
-    const text = escape(l.text).replace(/\r?\n/g, "\\N");
+    // A lone \r counts as a line break too: left in, it would end the Dialogue line early.
+    const text = escape(l.text).replace(/\r\n|\r|\n/g, "\\N");
     return `Dialogue: ${i},${clock(l.start)},${clock(end)},L${i},,0,0,0,,{\\an${an}\\pos(${x},${y})\\fad(${fade},${fade})}${text}`;
   });
   return [

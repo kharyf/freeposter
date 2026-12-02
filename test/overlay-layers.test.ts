@@ -1,5 +1,6 @@
 import "./isolated-home.ts";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { SAFE_AREA } from "../src/edit/captions.ts";
 import { anchorPoint, fillLayers, parseLayers, parseOverlayText, placeBox, placeholders, type Layer } from "../src/edit/overlays/layers.ts";
@@ -93,4 +94,17 @@ test("parseEditSettings accepts layers and overlayText", () => {
 test("fillLayers keeps non-text layers", () => {
   const layers: Layer[] = parseLayers([{ type: "emoji", emoji: "🔥" }]);
   assert.equal(fillLayers(layers, {}).layers.length, 1);
+});
+
+test("a font name with a control character is refused", () => {
+  assert.throws(() => parseLayers([{ type: "text", text: "Hi", font: "Anton\nStyle: x" }]), /control characters/);
+  assert.throws(() => parseLayers([{ type: "text", text: "Hi", font: "A\u007fB" }]), /control characters/);
+});
+
+test("the editor's copy of SAFE_AREA matches captions.ts", () => {
+  const src = readFileSync(new URL("../public/overlay-editor.js", import.meta.url), "utf8");
+  const m = /var SAFE_AREA = \{([^}]*)\}/.exec(src);
+  assert.ok(m, "SAFE_AREA not found in overlay-editor.js");
+  const copy = Object.fromEntries([...m[1].matchAll(/(\w+)\s*:\s*([\d.]+)/g)].map((x) => [x[1], Number(x[2])]));
+  assert.deepEqual(copy, { ...SAFE_AREA });
 });

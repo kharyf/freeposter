@@ -105,14 +105,23 @@ export function registerOverlayRoutes(app: FastifyInstance, store: Store, o: { f
   // Served as written: the frame-png preset has an empty asset on purpose, which the editor fills from the library.
   app.get("/api/overlays/presets", async (_req, reply) => reply.type("application/json").send(readFileSync(presetsFile(), "utf8")));
 
+  // One preview at a time: each is an ffmpeg run, and a burst of them (or a stuck one) shouldn't pile up on the machine.
+  let previewing = false;
   app.post<{ Body: { layers?: unknown; overlayText?: unknown; t?: unknown; background?: { assetSha?: unknown } } }>("/api/overlays/preview", async (req, reply) => {
+    if (previewing) return reply.code(429).send({ error: "a preview is already being made; try again in a moment" });
+    previewing = true;
     const body = req.body ?? {};
     let out: string | null = null;
     try {
       const layers = parseLayers(body.layers ?? []);
       const overlayText = body.overlayText === undefined ? undefined : parseOverlayText(body.overlayText);
-      const t = body.t === undefined ? 0 : Number(body.t);
-      if (!Number.isFinite(t) || t < 0) throw new Error("t must be seconds, 0 or more");
+      const asked = body.t === undefined ? 0 : Number(body.t);
+      if (!Number.isFinite(asked) || asked < 0) throw new Error("t must be seconds, 0 or more");
+      // The background is always a still, so the frame is built by running the looped pictures up to t: the cost
+      // grows with t. Nothing is drawn past the last layer's end (3 s for a layer with no end, as the renderer
+      // assumes), so t is held to just after that, and to 10 minutes whatever the layers say.
+      const lastShown = Math.max(0, ...layers.map((l) => l.end ?? l.start + 3));
+      const t = Math.min(asked, lastShown + 3, 600);
       let background: string | null = null;
       const sha = body.background?.assetSha;
       if (sha !== undefined) {
@@ -128,6 +137,7 @@ export function registerOverlayRoutes(app: FastifyInstance, store: Store, o: { f
       return fail(reply, err);
     } finally {
       if (out) try { unlinkSync(out); } catch { /* none was written */ }
+      previewing = false;
     }
   });
 }

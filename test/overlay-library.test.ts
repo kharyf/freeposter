@@ -90,3 +90,19 @@ test("overlapping adds of the same image are one asset", async () => {
   assert.ok(typeof a !== "string" && typeof b !== "string");
   assert.equal(listAssets(store).length, 1);
 });
+
+test("animated PNG and WebP are refused; a still WebP still works", async () => {
+  const apng = readFileSync(makeVideo(dir, "anim.png", ["-f", "lavfi", "-i", "testsrc=s=64x64:d=0.5", "-plays", "0", "-f", "apng"]));
+  const awebp = readFileSync(makeVideo(dir, "anim.webp", ["-f", "lavfi", "-i", "testsrc=s=64x64:d=0.5", "-loop", "0"]));
+  const store = newStore();
+  assert.equal(await addAsset(store, "a", apng), "animated images aren't supported; use a still PNG or WebP");
+  assert.equal(await addAsset(store, "w", awebp), "animated images aren't supported; use a still PNG or WebP");
+  assert.equal(listAssets(store).length, 0);
+  assert.ok(typeof (await addAsset(store, "still", webpO)) !== "string");
+});
+
+test("a library image's name is capped at 200 characters", async () => {
+  const a = await addAsset(newStore(), "  " + "n".repeat(500), rgb);
+  assert.ok(typeof a !== "string");
+  assert.equal(a.name.length, 200);
+});

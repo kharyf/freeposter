@@ -159,6 +159,8 @@ function parseLayer(raw: unknown, i: number): Layer {
     if (align !== "left" && align !== "center" && align !== "right") throw new Error(`${where} align must be left, center or right`);
     const font = get("font", TEXT_DEFAULTS.font);
     if (typeof font !== "string" || !font.trim() || font.length > 60) throw new Error(`${where} font must be a font name`);
+    // A control character would end the ASS Style line early and corrupt the file.
+    if (/[\x00-\x1f\x7f]/.test(font)) throw new Error(`${where} font name can't contain control characters`);
     return {
       type, ...base, text, font: font.trim(), align,
       size: num(where, "size", get("size", TEXT_DEFAULTS.size), 16, 300),
