@@ -85,6 +85,16 @@ test("GET /overlay-library.js serves the Overlay Library script", async () => {
   await app.close();
 });
 
+test("GET /overlay-editor.js serves the overlay editor script", async () => {
+  const store = newStore();
+  const app = buildServer(store, new Runner(store, real, tmp()), real);
+  const res = await app.inject({ method: "GET", url: "/overlay-editor.js" });
+  assert.equal(res.statusCode, 200);
+  assert.match(String(res.headers["content-type"]), /text\/javascript/);
+  assert.match(res.body, /openOverlayEditor/);
+  await app.close();
+});
+
 test("GET /api/console returns captured lines; /console-view.js is served", async () => {
   const store = newStore();
   const app = buildServer(store, new Runner(store, real, tmp()), real);

@@ -134,6 +134,8 @@ export function buildServer(store: Store, runner: Runner, publishers: Record<Pla
   app.get("/campaign-rows.js", (_req, reply) => reply.type("text/javascript").send(campaignRowsJs));
   const overlayLibraryJs = readFileSync(join(codeDir, "public", "overlay-library.js"), "utf8");
   app.get("/overlay-library.js", (_req, reply) => reply.type("text/javascript").send(overlayLibraryJs));
+  const overlayEditorJs = readFileSync(join(codeDir, "public", "overlay-editor.js"), "utf8");
+  app.get("/overlay-editor.js", (_req, reply) => reply.type("text/javascript").send(overlayEditorJs));
   const consoleViewJs = readFileSync(join(codeDir, "public", "console-view.js"), "utf8");
   app.get("/console-view.js", (_req, reply) => reply.type("text/javascript").send(consoleViewJs));
   app.get("/api/console", async (req) => consoleBuffer.since(Number((req.query as { after?: string }).after ?? 0)));

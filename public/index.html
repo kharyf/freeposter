@@ -327,6 +327,57 @@
   .ol-actions { display: flex; justify-content: flex-end; }
   .ol-actions button { padding: 2px 8px; font-size: 12px; }
   dialog.ol-dialog { max-width: min(760px, calc(100vw - 32px)); width: 100%; max-height: 85vh; overflow: auto; }
+  /* ---- Overlay editor (public/overlay-editor.js) ---- */
+  dialog.cp-dialog.oe-dialog { max-width: min(1240px, calc(100vw - 32px)); width: 100%; max-height: 94vh; overflow: auto; }
+  .oe-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .oe-head h2 { margin: 0; }
+  .oe-body { display: flex; flex-wrap: wrap; gap: 18px; align-items: flex-start; margin-top: 12px; }
+  .oe-col { flex: none; width: 270px; }
+  .oe-col.oe-side { flex: 1 1 320px; width: auto; min-width: 0; }
+  .oe-side input, .oe-side textarea, .oe-side select { font-weight: 400; }
+  .oe-side h3, .oe-props h3 { margin: 4px 0 8px; font-size: 15px; }
+  .oe-stage, .oe-preview-img { width: 270px; aspect-ratio: 9 / 16; position: relative; overflow: hidden; border: 1px solid var(--line); border-radius: 8px;
+    --ck-a: #fff; --ck-b: #cfcfcf; background: repeating-conic-gradient(var(--ck-b) 0% 25%, var(--ck-a) 0% 50%) 0 0 / 15px 15px; }
+  @media (min-width: 1100px) and (min-height: 860px) { .oe-col, .oe-stage, .oe-preview-img { width: 360px; } }
+  @media (prefers-color-scheme: dark) { .oe-stage, .oe-preview-img { --ck-a: #4a4945; --ck-b: #2e2d2b; } }
+  .oe-preview-img img { width: 100%; height: 100%; display: block; }
+  .oe-frame { position: absolute; left: 0; top: 0; width: 1080px; height: 1920px; transform-origin: 0 0; touch-action: none; }
+  .oe-layer { position: absolute; cursor: move; user-select: none; white-space: pre-wrap; overflow-wrap: break-word; width: max-content; paint-order: stroke fill; }
+  .oe-layer:focus { outline: none; }
+  .oe-layer.sel, .oe-layer:focus-visible { outline: 6px dashed var(--accent); outline-offset: 4px; }
+  .oe-emoji { text-align: center; font-family: "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif; }
+  .oe-image img { width: 100%; height: 100%; display: block; pointer-events: none; }
+  .oe-safe { position: absolute; pointer-events: none; border: 4px dashed rgb(255 255 255 / .8); box-shadow: 0 0 0 2400px rgb(220 40 40 / .28); }
+  .oe-inline { display: flex; align-items: center; gap: 6px; font-weight: 400; margin: 8px 0; }
+  .oe-inline input, .oe-inline select { width: auto; flex: 1; }
+  .oe-note { margin: 6px 0; }
+  .oe-adds { display: flex; gap: 6px; align-items: center; margin: 6px 0; }
+  .oe-adds input, .oe-adds select { flex: 1; min-width: 0; }
+  .oe-adds button { flex: none; }
+  .oe-list { list-style: none; margin: 8px 0; padding: 0; border: 1px solid var(--line); border-radius: 8px; max-height: 210px; overflow: auto; }
+  .oe-list li { padding: 6px 8px; }
+  .oe-row { display: flex; gap: 4px; align-items: center; border-top: 1px solid var(--line); }
+  .oe-row:first-child { border-top: 0; }
+  .oe-row.sel { background: var(--tab); }
+  .oe-row button { padding: 2px 8px; font-size: 12px; }
+  .oe-row .oe-row-main { flex: 1; min-width: 0; text-align: left; border: 0; background: none; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .oe-bad { color: var(--bad); font-weight: 700; }
+  .oe-props { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 6px; }
+  .oe-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
+  .oe-grid label { margin: 8px 0 2px; }
+  .oe-grid .oe-wide { grid-column: 1 / -1; }
+  .oe-grid input[type=color] { width: 100%; height: 36px; padding: 2px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
+  .oe-grid textarea { min-height: 56px; }
+  .oe-check { display: flex; align-items: center; gap: 6px; font-weight: 400; }
+  .oe-check input { margin: 0; }
+  .oe-thumb { width: 64px; height: 64px; flex: none; border: 1px solid var(--line); border-radius: 6px; display: grid; place-items: center; overflow: hidden;
+    --ck-a: #fff; --ck-b: #cfcfcf; background: repeating-conic-gradient(var(--ck-b) 0% 25%, var(--ck-a) 0% 50%) 0 0 / 12px 12px; }
+  .oe-thumb img { max-width: 100%; max-height: 100%; }
+  @media (prefers-color-scheme: dark) { .oe-thumb { --ck-a: #4a4945; --ck-b: #2e2d2b; } }
+  .oe-notes { margin: 6px 0; padding-left: 18px; font-size: 13px; color: var(--warn); max-width: 360px; }
+  .oe-foot { justify-content: flex-end; margin-top: 12px; }
+  .oe-foot [data-oe-status] { margin-right: auto; }
+  .style-card .card-actions { gap: 6px; align-items: center; }
   /* ---- Editing Styles tab ---- */
   .styles-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 20px; }
   .style-card { margin: 0; }
@@ -844,6 +895,7 @@
 <script src="/layout.js"></script>
 <script src="/campaign-rows.js"></script>
 <script src="/overlay-library.js"></script>
+<script src="/overlay-editor.js"></script>
 <script src="/console-view.js"></script>
 <script>
 const COLORS = { tiktok: "var(--tiktok)", instagram: "var(--instagram)", facebook: "var(--facebook)", x: "var(--x)", youtube: "var(--youtube)" };
@@ -3041,7 +3093,9 @@ function renderStyles() {
       ${s.hasSample
         ? `<video controls preload="metadata" playsinline poster="${esc(s.thumbnailUrl)}" src="/api/styles/${encodeURIComponent(s.id)}/sample.mp4" style="display:block;margin-top:10px"></video>`
         : `<div class="no-sample muted">No sample video yet</div>`}
-      ${s.builtIn ? "" : `<div class="card-actions"><button type="button" data-delete-style="${esc(s.id)}">Delete</button></div>`}
+      ${s.builtIn ? `<div class="card-actions muted">Add a style to use overlays.</div>` : `<div class="card-actions">
+        <button type="button" data-overlays-style="${esc(s.id)}">Overlays${s.layers?.length ? ` (${s.layers.length})` : ""}</button>
+        <button type="button" data-delete-style="${esc(s.id)}">Delete</button></div>`}
     </section>`).join("");
   showStyleToolNotes();
 }
@@ -3172,6 +3226,9 @@ $("stylesBody").addEventListener("change", async (e) => {
 });
 
 $("stylesBody").addEventListener("click", async (e) => {
+  const overlays = e.target.closest("[data-overlays-style]")?.dataset.overlaysStyle;
+  const forOverlays = overlays && status.editingStyles.find((s) => s.id === overlays && !s.builtIn);
+  if (forOverlays) { window.openOverlayEditor(forOverlays, async () => { await loadStatus(); renderStyles(); }); return; }
   const id = e.target.closest("[data-delete-style]")?.dataset.deleteStyle;
   if (!id) return;
   const style = status.editingStyles.find((s) => s.id === id);
