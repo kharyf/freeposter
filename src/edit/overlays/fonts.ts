@@ -51,8 +51,9 @@ export function syncShippedFonts(): void {
   synced = true;
 }
 
-/** The family name inside a TrueType/OpenType file (name table: nameID 16 if present, else 1), or null if it isn't one. */
-export function ttfFamily(bytes: Buffer): string | null {
+/** The family name inside a TrueType/OpenType file (name table: nameID 16 if present, else 1), or null if it isn't one.
+ *  `legacy` reads only nameID 1, the name libass matches on (it ignores 16, so "Montserrat ExtraBold", not "Montserrat"). */
+export function ttfFamily(bytes: Buffer, legacy = false): string | null {
   try {
     if (bytes.length < 12) return null;
     const tag = bytes.readUInt32BE(0);
@@ -88,10 +89,41 @@ export function ttfFamily(bytes: Buffer): string | null {
       const key = id * 10 + (platform === 3 ? 0 : 1); // a platform 3 name beats a platform 1 one of the same id
       if (text && !(key in found)) found[key] = text;
     }
-    return found[160] ?? found[161] ?? found[10] ?? found[11] ?? null;
+    return (legacy ? null : found[160] ?? found[161]) ?? found[10] ?? found[11] ?? null;
   } catch {
     return null;
   }
+}
+
+const legacyNames = new Map<string, { stamp: string; family: string | null; legacy: string | null }>();
+
+/**
+ * The name to put in an ASS style for a family as listFonts shows it. Fonts with a weight in their legacy family
+ * name (Montserrat's ExtraBold file is "Montserrat ExtraBold" there, "Montserrat" only as its typographic family)
+ * are matched by libass under the legacy name, so asking for "Montserrat" would silently fall back to Arial.
+ * A name libass already knows, or that no file in fontsDir() has, comes back unchanged.
+ */
+export function assFamily(font: string): string {
+  const dir = fontsDir();
+  const want = font.toLowerCase();
+  let alias: string | null = null;
+  for (const file of readdirSync(dir)) {
+    if (!/\.(ttf|otf)$/i.test(file)) continue;
+    const path = join(dir, file);
+    const st = statSync(path);
+    const stamp = `${st.size}:${st.mtimeMs}`;
+    let names = legacyNames.get(path);
+    // Cached per file, since this runs on every render and font files can be megabytes.
+    if (names?.stamp !== stamp) {
+      const bytes = readFileSync(path);
+      names = { stamp, family: ttfFamily(bytes), legacy: ttfFamily(bytes, true) };
+      legacyNames.set(path, names);
+    }
+    // A file libass finds under this very name wins: then a user's Montserrat Regular isn't swapped for ExtraBold.
+    if (names.legacy?.toLowerCase() === want) return font;
+    if (!alias && names.family?.toLowerCase() === want && names.legacy) alias = names.legacy;
+  }
+  return alias ?? font;
 }
 
 /** Shipped fonts first, then the user's, each sorted by family. */

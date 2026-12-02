@@ -44,6 +44,15 @@ export const fullRange = (dir: string, seconds = 2) =>
     "-t", String(seconds), "-vf", "scale=out_range=pc,format=yuvj420p", "-c:v", "libx264", "-color_range", "pc", "-c:a", "aac",
   ]);
 
+/** One pixel of a frame (at second t) as [r, g, b]: for checking what a render actually drew. */
+export function pixelAt(video: string, t: number, x: number, y: number): [number, number, number] {
+  const out = execFileSync("ffmpeg", [
+    "-hide_banner", "-loglevel", "error", "-ss", String(t), "-i", video,
+    "-frames:v", "1", "-vf", `crop=1:1:${x}:${y}`, "-f", "rawvideo", "-pix_fmt", "rgb24", "-",
+  ]);
+  return [out[0], out[1], out[2]];
+}
+
 export const sha256 =(path: string) => createHash("sha256").update(readFileSync(path)).digest("hex");
 
 export function newStore(dir = tmp()) {

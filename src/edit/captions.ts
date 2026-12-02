@@ -13,7 +13,8 @@ const ACCENT = "&H0036D7FF&"; // warm yellow (ASS colours are BGR)
 const HOLD = 0.25; // keep the last word of a group up a moment after it's said
 const PAUSE = 0.4;
 
-const clock = (t: number) => {
+/** An ASS timestamp (h:mm:ss.cc) for a time in seconds. */
+export const clock = (t: number) => {
   const cs = Math.max(0, Math.round(t * 100));
   const h = Math.floor(cs / 360000);
   const m = Math.floor(cs / 6000) % 60;
