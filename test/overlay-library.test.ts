@@ -76,3 +76,17 @@ test("deleteAsset hides but keeps the file", async () => {
   assert.equal(listAssets(store).length, 1);
   assert.equal(deleteAsset(store, "0".repeat(64)), false);
 });
+
+test("overlapping adds of different images keep both", async () => {
+  const store = newStore();
+  const [a, b] = await Promise.all([addAsset(store, "a", rgba), addAsset(store, "b", rgb)]);
+  assert.ok(typeof a !== "string" && typeof b !== "string");
+  assert.equal(listAssets(store).length, 2);
+});
+
+test("overlapping adds of the same image are one asset", async () => {
+  const store = newStore();
+  const [a, b] = await Promise.all([addAsset(store, "a", webpO), addAsset(store, "b", webpO)]);
+  assert.ok(typeof a !== "string" && typeof b !== "string");
+  assert.equal(listAssets(store).length, 1);
+});

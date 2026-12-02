@@ -3,7 +3,7 @@
 // Each image is stored once, under the hash of its bytes, so adding the same picture twice is one entry. A
 // deleted image is only hidden: videos already edited with it can still be re-rendered from the kept file.
 import { existsSync, mkdirSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { dataDir } from "../../config.ts";
 import type { Store } from "../../db.ts";
@@ -72,7 +72,7 @@ export async function addAsset(store: Store, name: string, bytes: Buffer): Promi
   mkdirSync(dir(), { recursive: true });
   const final = fileFor(sha256, type);
   // ffprobe needs a file; the .part name keeps a half-written or rejected image from ever being a library file.
-  const part = `${final}.part`;
+  const part = `${final}.${randomBytes(4).toString("hex")}.part`;
   writeFileSync(part, bytes);
   let width: number, height: number;
   try {
@@ -83,12 +83,13 @@ export async function addAsset(store: Store, name: string, bytes: Buffer): Promi
   }
   if (width > MAX_SIDE || height > MAX_SIDE) {
     try { unlinkSync(part); } catch {}
-    return `the image is ${width}x${height}; the most is ${MAX_SIDE} pixels on a side (4096)`;
+    return `the image is ${width}x${height}; the most is ${MAX_SIDE} pixels on a side`;
   }
   renameSync(part, final);
 
   const entry: Entry = { sha256, name: label, type, width, height, hasAlpha: type === "png" ? pngHasAlpha(bytes) : webpHasAlpha(bytes), createdAt: Date.now() };
-  store.setPref(PREF, [...list.filter(e => e.sha256 !== sha256), entry]);
+  // Read the list again: another upload may have finished while we waited on ffprobe, and this is synchronous so nothing can slip in.
+  store.setPref(PREF, [...entries(store).filter(e => e.sha256 !== sha256), entry]);
   return stripped(entry);
 }
 
