@@ -266,6 +266,126 @@ test("borrowGpu returns null while a GPU shot is running", async () => {
   assert.deepEqual(await w.borrowGpu(async () => 1), { value: 1 });
 });
 
+/** rawSpec plus two more wan shots (distinct prompts, so nothing comes from the cache): three wan shots, one blender. */
+const gpuHeavySpec = () => {
+  const raw = rawSpec();
+  raw.shots.push({ id: "hero2", kind: "wan", duration_sec: 2, prompt: "another" } as any, { id: "hero3", kind: "wan", duration_sec: 2, prompt: "a third" } as any);
+  return raw;
+};
+const gpuIds = new Set(["hero", "hero2", "hero3", "logo"]);
+
+/** Ticks until a GPU shot is running. */
+async function gpuShotRunning(w: ProductionWorker) {
+  for (let i = 0; i < 200 && ![...w.running.values()].some((r) => r.lane === "gpu"); i++) { await w.tick(); await new Promise((r) => setTimeout(r, 5)); }
+  assert.ok([...w.running.values()].some((r) => r.lane === "gpu"), "a GPU shot is running");
+}
+
+test("a waiting GPU borrower goes before queued GPU shots", async () => {
+  const { adapters, stats } = fakes((id) => (gpuIds.has(id) ? new Promise((r) => setTimeout(r, 200)) : undefined));
+  const w = new ProductionWorker(newStore(), { adapters, dir: tmp() });
+  const p = await w.create(gpuHeavySpec());
+  await gpuShotRunning(w);
+  let gpuRendersStarted = -1;
+  const value = await w.waitForGpu(async () => { gpuRendersStarted = stats.renders.filter((id) => gpuIds.has(id)).length; return "edited"; }, { signal: new AbortController().signal });
+  assert.equal(value, "edited");
+  assert.equal(gpuRendersStarted, 1, "only the shot already running went first");
+  assert.equal((await settle(w, p.id)).state, "ready");
+  assert.equal(stats.gpuMax, 1);
+});
+
+test("waitForGpu never interrupts a running shot", async () => {
+  const { adapters, stats } = fakes((id) => (gpuIds.has(id) ? new Promise((r) => setTimeout(r, 100)) : undefined));
+  const w = new ProductionWorker(newStore(), { adapters, dir: tmp() });
+  const p = await w.create(gpuHeavySpec());
+  await gpuShotRunning(w);
+  let gpuNow = -1;
+  await w.waitForGpu(async () => { gpuNow = stats.gpuNow; }, { signal: new AbortController().signal });
+  assert.equal(gpuNow, 0);
+  assert.equal((await settle(w, p.id)).state, "ready");
+});
+
+test("borrowGpu yields to a waiter: null while one is queued", async () => {
+  let finish!: () => void;
+  const gate = new Promise<void>((r) => { finish = r; });
+  const { adapters } = fakes((id) => (id === "hero" ? gate : undefined));
+  const w = new ProductionWorker(newStore(), { adapters, dir: tmp() });
+  const p = await w.create({ shots: [{ id: "hero", kind: "wan", duration_sec: 2, prompt: "a phone" }] });
+  await gpuShotRunning(w);
+  const controller = new AbortController();
+  const waiting = w.waitForGpu(async () => {}, { signal: controller.signal });
+  waiting.catch(() => {});
+  assert.equal(w.gpuWaiters.length, 1);
+  let ran = false;
+  assert.equal(await w.borrowGpu(async () => { ran = true; }), null);
+  assert.equal(ran, false);
+  controller.abort();
+  await assert.rejects(waiting);
+  finish();
+  await settle(w, p.id);
+});
+
+test("cancelling a waiter frees the lane", async () => {
+  const { adapters, stats } = fakes((id) => (gpuIds.has(id) ? new Promise((r) => setTimeout(r, 100)) : undefined));
+  const w = new ProductionWorker(newStore(), { adapters, dir: tmp() });
+  const p = await w.create(gpuHeavySpec());
+  await gpuShotRunning(w);
+  const controller = new AbortController();
+  let ran = false;
+  const waits: boolean[] = [];
+  const waiting = w.waitForGpu(async () => { ran = true; }, { signal: controller.signal, onWaiting: (b) => waits.push(b) });
+  controller.abort();
+  await assert.rejects(waiting, (err: Error) => err.name === "AbortError");
+  assert.equal(w.gpuWaiters.length, 0, "left the queue");
+  assert.equal((await settle(w, p.id)).state, "ready");
+  assert.equal(ran, false, "fn never ran");
+  assert.ok(["hero", "hero2", "hero3", "logo"].every((id) => stats.renders.includes(id)), stats.renders.join(","));
+  assert.deepEqual(waits, [true, false]);
+});
+
+test("waitForGpu with an already aborted signal rejects without running", async () => {
+  const w = new ProductionWorker(newStore(), { adapters: fakes().adapters, dir: tmp() });
+  const controller = new AbortController();
+  controller.abort();
+  let ran = false;
+  await assert.rejects(w.waitForGpu(async () => { ran = true; }, { signal: controller.signal }), (err: Error) => err.name === "AbortError");
+  assert.equal(ran, false);
+});
+
+test("waitForGpu runs at once on an idle lane, and onWaiting reports only a real wait", async () => {
+  const w = new ProductionWorker(newStore(), { adapters: fakes().adapters, dir: tmp() });
+  const idle: boolean[] = [];
+  assert.equal(await w.waitForGpu(async () => 7, { signal: new AbortController().signal, onWaiting: (b) => idle.push(b) }), 7);
+  assert.deepEqual(idle, [], "no wait, no onWaiting");
+
+  let finish!: () => void;
+  const gate = new Promise<void>((r) => { finish = r; });
+  const { adapters } = fakes((id) => (id === "hero" ? gate : undefined));
+  const busy = new ProductionWorker(newStore(), { adapters, dir: tmp() });
+  const p = await busy.create({ shots: [{ id: "hero", kind: "wan", duration_sec: 2, prompt: "a phone" }] });
+  await gpuShotRunning(busy);
+  const waits: boolean[] = [];
+  let waitsWhenRun: boolean[] = [];
+  const waiting = busy.waitForGpu(async () => { waitsWhenRun = [...waits]; }, { signal: new AbortController().signal, onWaiting: (b) => waits.push(b) });
+  assert.deepEqual(waits, [true]);
+  finish();
+  await waiting;
+  assert.deepEqual(waitsWhenRun, [true, false], "onWaiting(false) before fn runs");
+  assert.deepEqual(waits, [true, false]);
+  await settle(busy, p.id);
+});
+
+test("a waiter whose fn throws still frees the lane and shots resume", async () => {
+  const { adapters, stats } = fakes((id) => (gpuIds.has(id) ? new Promise((r) => setTimeout(r, 50)) : undefined));
+  const w = new ProductionWorker(newStore(), { adapters, dir: tmp() });
+  const p = await w.create(gpuHeavySpec());
+  await gpuShotRunning(w);
+  await assert.rejects(w.waitForGpu(async () => { throw new Error("edit failed"); }, { signal: new AbortController().signal }), /edit failed/);
+  assert.equal(w.gpuLent, false);
+  assert.equal((await settle(w, p.id)).state, "ready");
+  assert.ok(["hero", "hero2", "hero3", "logo"].every((id) => stats.renders.includes(id)));
+  assert.deepEqual(await w.borrowGpu(async () => 1), { value: 1 });
+});
+
 test("createStaged takes a spec FreePoster built (internal fields too), copies its files and queues it", async () => {
   const store = newStore();
   const w = new ProductionWorker(store, { adapters: fakes().adapters, dir: tmp() });

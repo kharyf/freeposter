@@ -33,6 +33,10 @@ export interface WorkerOptions {
   retryDelayMs?: (attempt: number) => number;
 }
 
+/** The signal's own reason when it's an AbortError, else a fresh one. */
+const abortError = (signal: AbortSignal): Error =>
+  signal.reason instanceof Error && signal.reason.name === "AbortError" ? signal.reason : new DOMException("stopped waiting for the GPU", "AbortError");
+
 const log = (id: number, msg: string) => console.log(`[production ${id}] ${msg}`);
 
 export const previewUrl = (id: number) => `${config.baseUrl}/api/productions/${id}/preview.mp4`;
@@ -52,6 +56,8 @@ export class ProductionWorker {
   assembling = new Map<number, AbortController>();
   /** set while someone else (a campaign's WanGP speech or music) has the GPU lane: no GPU shot starts meanwhile */
   gpuLent = false;
+  /** waitForGpu callers queued for the lane, first come first served; each starts its fn when called */
+  gpuWaiters: (() => void)[] = [];
   timer: NodeJS.Timeout | undefined;
   lastCleanup = 0;
 
@@ -182,10 +188,10 @@ export class ProductionWorker {
   /**
    * Runs `fn` as the GPU lane's one job, when no GPU shot is running: WanGP speech and music (wan-audio.ts) aren't
    * shots, but they load models into the same VRAM. No GPU shot starts until `fn` ends. Null when the lane is busy
-   * (try again later).
+   * or a waitForGpu caller is queued (try again later).
    */
   async borrowGpu<T>(fn: () => Promise<T>): Promise<{ value: T } | null> {
-    if (this.gpuLent || [...this.running.values()].some((r) => r.lane === "gpu")) return null;
+    if (this.gpuWaiters.length || !this.gpuFree()) return null;
     this.gpuLent = true;
     try {
       return { value: await fn() };
@@ -195,9 +201,55 @@ export class ProductionWorker {
     }
   }
 
+  /**
+   * Waits for the GPU lane, ahead of queued shots and new borrowGpu calls, then runs fn. A running shot or borrower
+   * is never interrupted. onWaiting(true) while queued, onWaiting(false) on leaving the queue (to run, or cancelled).
+   * Abort while waiting: removed from the queue, rejects with an AbortError. Abort while running: fn's own signal handling.
+   */
+  waitForGpu<T>(fn: () => Promise<T>, o: { signal: AbortSignal; onWaiting?: (waiting: boolean) => void }): Promise<T> {
+    const { signal } = o;
+    // A UI callback that throws must not strand the waiter (it's called from tick()).
+    const onWaiting = (waiting: boolean) => { try { o.onWaiting?.(waiting); } catch (err) { console.error(`waitForGpu onWaiting: ${(err as Error).message}`); } };
+    return new Promise<T>((resolve, reject) => {
+      if (signal.aborted) return reject(abortError(signal));
+      const run = () => {
+        this.gpuLent = true;
+        new Promise<T>((r) => r(fn())).then(resolve, reject).finally(() => {
+          this.gpuLent = false;
+          void this.tick();
+        });
+      };
+      if (!this.gpuWaiters.length && this.gpuFree()) return run();
+      const onAbort = () => {
+        const i = this.gpuWaiters.indexOf(waiter);
+        if (i < 0) return;
+        this.gpuWaiters.splice(i, 1);
+        onWaiting(false);
+        reject(abortError(signal));
+        void this.tick();
+      };
+      const waiter = () => {
+        signal.removeEventListener("abort", onAbort);
+        onWaiting(false);
+        run();
+      };
+      signal.addEventListener("abort", onAbort, { once: true });
+      this.gpuWaiters.push(waiter);
+      onWaiting(true);
+      void this.tick();
+    });
+  }
+
+  /** No GPU shot running and the lane not lent. */
+  gpuFree() {
+    return !this.gpuLent && ![...this.running.values()].some((r) => r.lane === "gpu");
+  }
+
   /** Starts what the lanes have room for, and assembles finished productions. Returns once started. */
   async tick(): Promise<void> {
-    const limits: Record<Lane, number> = { gpu: this.gpuLent ? 0 : 1, cpu: config.produce.cpuLane };
+    // A waiting borrower goes first; while any wait, no GPU shot is claimed.
+    if (this.gpuWaiters.length && this.gpuFree()) this.gpuWaiters.shift()!();
+    const limits: Record<Lane, number> = { gpu: this.gpuLent || this.gpuWaiters.length ? 0 : 1, cpu: config.produce.cpuLane };
     for (const lane of ["gpu", "cpu"] as Lane[]) {
       while ([...this.running.values()].filter((r) => r.lane === lane).length < limits[lane]) {
         const shot = this.productions.claimShot(lane);
