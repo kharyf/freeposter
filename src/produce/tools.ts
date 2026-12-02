@@ -54,7 +54,7 @@ export function wangpDefaultModel(dir: string): string {
 // decide the output per architecture, so the groups come from the architecture (plus the "TTS"/"Music" name prefix
 // WanGP gives its speech and music models).
 
-export type WanGPGroup = "video" | "speech" | "audio" | "presenter";
+export type WanGPGroup = "video" | "speech" | "audio" | "presenter" | "image-edit";
 const SPEECH_ARCHS = new Set(["dramabox_audio", "scenema_audio", "auk", "minimax_h3_tts_ref2va_pruned"]);
 /** Audio-driven talking video (WanGP's multitalk class, fantasy, the avatar models): the voiceover drives the face. */
 const PRESENTER_ARCH = /multitalk|infinitetalk|fantasy|avatar|hunyuan_custom_audio/;
@@ -65,13 +65,17 @@ const PRESENTER_ARCH = /multitalk|infinitetalk|fantasy|avatar|hunyuan_custom_aud
  */
 const NOT_VIDEO_ARCH = /^(flux|pi_flux|qwen_image|z_image|krea2|hidream|ideogram|ming_image|moss_image|sensenova|chrono_edit|hunyuan3d|trellis|tripos|partcrafter|geosam|recon3d|moge|mapanything|da3_points|worldmirror|animate_any_mesh)/;
 
-function wangpGroup(model: { architecture?: unknown; name?: unknown; image_outputs?: unknown }): WanGPGroup | "" {
+/** Image editors: an image model whose architecture or id says edit or kontext (qwen_image_edit*, flux_dev_kontext, chrono_edit…). */
+const IMAGE_EDIT = /edit|kontext/;
+
+function wangpGroup(id: string, model: { architecture?: unknown; name?: unknown; image_outputs?: unknown }): WanGPGroup | "" {
   const arch = String(model.architecture ?? "");
   const name = String(model.name ?? "");
   if (!arch) return "";
   if (/^(TTS|Speech)\b/i.test(name) || /_tts(_|$)/.test(arch) || SPEECH_ARCHS.has(arch)) return "speech";
   if (/^Music\b/i.test(name)) return "audio";
   if (PRESENTER_ARCH.test(arch)) return "presenter";
+  if (NOT_VIDEO_ARCH.test(arch) && (IMAGE_EDIT.test(arch) || IMAGE_EDIT.test(id))) return "image-edit";
   if (model.image_outputs || NOT_VIDEO_ARCH.test(arch)) return "";
   return "video";
 }
@@ -93,7 +97,7 @@ export const wangpArchitecture = (dir: string, id: string) => String(wangpDefini
 
 /** Every model the WanGP install at `dir` has, by what it makes, each list sorted. Reads files only when called. */
 export function wangpModels(dir: string): Record<WanGPGroup, string[]> {
-  const groups: Record<WanGPGroup, string[]> = { video: [], speech: [], audio: [], presenter: [] };
+  const groups: Record<WanGPGroup, string[]> = { video: [], speech: [], audio: [], presenter: [], "image-edit": [] };
   // No WanGP found: nothing, rather than whatever defaults/ the current folder happens to have.
   if (!dir) return groups;
   const ids = new Set<string>();
@@ -104,7 +108,7 @@ export function wangpModels(dir: string): Record<WanGPGroup, string[]> {
   }
   for (const id of [...ids].sort()) {
     const model = wangpDefinition(dir, id);
-    const group = model && wangpGroup(model);
+    const group = model && wangpGroup(id, model);
     if (group) groups[group].push(id);
   }
   return groups;
@@ -117,6 +121,14 @@ export const wangpModel = () => config.produce.wangpModel || wangpDefaultModel(w
 export const wangpSpeechModel = () => config.produce.wangpSpeechModel;
 export const wangpAudioModel = () => config.produce.wangpAudioModel;
 export const wangpPresenterModel = () => config.produce.wangpPresenterModel;
+/** The model Photo Styles edits with: the setting, else Qwen Image Edit Plus 2511 when this WanGP install has it. */
+export const DEFAULT_IMAGE_EDIT_MODEL = "qwen_image_edit_plus2_20B";
+export function wangpImageEditModel(): string {
+  if (config.produce.wangpImageEditModel) return config.produce.wangpImageEditModel;
+  const dir = wangpDir();
+  const has = !!dir && ["defaults", "finetunes"].some((f) => existsSync(join(dir, f, `${DEFAULT_IMAGE_EDIT_MODEL}.json`)));
+  return has ? DEFAULT_IMAGE_EDIT_MODEL : "";
+}
 
 const hyperframesDir = () => join(dataDir, "tools", "hyperframes");
 const hyperframesScript = () => join(hyperframesDir(), "node_modules", "hyperframes", "bin", "hyperframes.mjs");

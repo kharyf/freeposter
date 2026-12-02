@@ -4,7 +4,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { config } from "../src/config.ts";
-import { findBlender, findWanGP, wangpDefaultModel, wangpPython } from "../src/produce/tools.ts";
+import { findBlender, findWanGP, wangpDefaultModel, wangpImageEditModel, wangpModels, wangpPython } from "../src/produce/tools.ts";
 import { tmp } from "./helpers.ts";
 
 test("findBlender picks the newest installed version", () => {
@@ -38,4 +38,47 @@ test("production settings default to safe values", () => {
   assert.equal(config.produce.wangpTimeoutMin, 30);
   assert.equal(config.produce.shotRetentionDays, 14);
   assert.equal(config.produce.webhookUrl, "");
+});
+
+/** A WanGP folder holding just the model definitions given, as defaults/<id>.json. */
+function wangp(defs: Record<string, Record<string, unknown>>) {
+  const dir = tmp();
+  writeFileSync(join(dir, "wgp.py"), "");
+  mkdirSync(join(dir, "defaults"));
+  for (const [id, model] of Object.entries(defs)) writeFileSync(join(dir, "defaults", `${id}.json`), JSON.stringify({ model }));
+  return dir;
+}
+
+test("wangpModels groups image-edit models", () => {
+  const dir = wangp({
+    qwen_image_edit_plus2_20B: { name: "Qwen Image Edit Plus (2511) 20B", architecture: "qwen_image_edit_plus2_20B" },
+    flux_dev_kontext: { name: "Flux Kontext", architecture: "flux_dev_kontext" },
+    flux: { name: "Flux 1 Dev", architecture: "flux" },
+    t2v: { name: "Wan2.1 Text2video 14B", architecture: "t2v" },
+    lucy_edit: { name: "Lucy Edit", architecture: "lucy_edit" },
+  });
+  const groups = wangpModels(dir);
+  assert.deepEqual(groups["image-edit"], ["flux_dev_kontext", "qwen_image_edit_plus2_20B"]);
+  assert.equal(Object.values(groups).some((ids) => ids.includes("flux")), false, "a plain image model is in no group");
+  assert.deepEqual(groups.video, ["lucy_edit", "t2v"], "video editors stay video");
+});
+
+test("wangpImageEditModel: the setting, else qwen_image_edit_plus2_20B when the install has it, else blank", () => {
+  const saved = { ...config.produce };
+  try {
+    config.produce.wangpImageEditModel = "";
+    config.produce.wangpDir = wangp({ qwen_image_edit_plus2_20B: { architecture: "qwen_image_edit_plus2_20B" } });
+    assert.equal(wangpImageEditModel(), "qwen_image_edit_plus2_20B");
+    const fine = wangp({});
+    mkdirSync(join(fine, "finetunes"));
+    writeFileSync(join(fine, "finetunes", "qwen_image_edit_plus2_20B.json"), JSON.stringify({ model: { architecture: "qwen_image_edit_plus2_20B" } }));
+    config.produce.wangpDir = fine;
+    assert.equal(wangpImageEditModel(), "qwen_image_edit_plus2_20B");
+    config.produce.wangpDir = wangp({ flux_dev_kontext: { architecture: "flux_dev_kontext" } });
+    assert.equal(wangpImageEditModel(), "");
+    config.produce.wangpImageEditModel = "flux_dev_kontext";
+    assert.equal(wangpImageEditModel(), "flux_dev_kontext");
+  } finally {
+    Object.assign(config.produce, saved);
+  }
 });

@@ -113,7 +113,7 @@ Each campaign is a table in the Campaigns tab, one row per kind of video. Press 
 - **Autorun** is off by default. When on, the connected agent may change that campaign's table within limits. It can't change CTAs or use one the campaign doesn't already use. It can't attach a type that posts without approval, start or stop the campaign, or switch Autorun. Every change comes with a reason and can be undone.
 - **Stop everything.** Press **Stop all campaigns** on the Campaigns tab (or an agent calls `stop_campaigns`). Only the window's Resume starts them again.
 
-Generated videos use **WanGP** for video, speech and music (music is mixed at -18 dB). Choose its models in Setup, or set `WANGP_MODEL`, `WANGP_SPEECH_MODEL`, `WANGP_AUDIO_MODEL` and `WANGP_PRESENTER_MODEL`.
+Generated videos use **WanGP** for video, speech and music (music is mixed at -18 dB). Choose its models in Setup, or set `WANGP_MODEL`, `WANGP_SPEECH_MODEL`, `WANGP_AUDIO_MODEL` and `WANGP_PRESENTER_MODEL`. Photo Styles edit photos with `WANGP_IMAGE_EDIT_MODEL` (blank uses `qwen_image_edit_plus2_20B` when WanGP has it).
 
 **AI budget:** campaign, script and label jobs share 50 calls and 200k tokens a day (`src/ai/budget.ts`); normal captioning isn't counted.
 

@@ -80,6 +80,7 @@ export const SETTINGS = {
   WANGP_SPEECH_MODEL: { secret: false },
   WANGP_AUDIO_MODEL: { secret: false },
   WANGP_PRESENTER_MODEL: { secret: false },
+  WANGP_IMAGE_EDIT_MODEL: { secret: false },
   WANGP_TIMEOUT_MIN: { secret: false },
   BLENDER_PATH: { secret: false },
   CPU_LANE_CONCURRENCY: { secret: false },
@@ -172,6 +173,8 @@ function build() {
       wangpSpeechModel: setting("WANGP_SPEECH_MODEL"),
       wangpAudioModel: setting("WANGP_AUDIO_MODEL"),
       wangpPresenterModel: setting("WANGP_PRESENTER_MODEL"),
+      /** Photo Styles' edits; blank = qwen_image_edit_plus2_20B when WanGP has it (tools.ts) */
+      wangpImageEditModel: setting("WANGP_IMAGE_EDIT_MODEL"),
       wangpTimeoutMin: positive(setting("WANGP_TIMEOUT_MIN"), 30),
       /** empty = the newest blender.exe under Program Files (tools.ts) */
       blenderPath: setting("BLENDER_PATH"),
