@@ -177,7 +177,7 @@ export function layerInputArgs(steps: DrawStep[], videoSec: number): string[] {
 const isImage = (path: string) => /\.(png|jpe?g|webp|bmp)$/i.test(path);
 
 /** One frame at second `t`, drawn over `background` (an image or video path; null = a grey checkerboard), as a PNG. */
-export async function renderPreviewFrame(s: EditSettings, background: string | null, at: number, outPath: string): Promise<{ notes: string[] }> {
+export async function renderPreviewFrame(s: EditSettings, background: string | null, at: number, outPath: string, o: { fetcher?: Fetcher } = {}): Promise<{ notes: string[] }> {
   const duration = background && !isImage(background) ? (await probe(background)).durationSec : 0;
   // Past a video's end there is no frame to seek to, so show one near its end instead. Half a second back, since
   // the container's duration can run past the last frame's start (frame length, a longer audio track).
@@ -185,7 +185,7 @@ export async function renderPreviewFrame(s: EditSettings, background: string | n
   // Layers run to the end of the video; with no video length to go by, end a few seconds after t, past the
   // longest fade-out, so a layer showing at t isn't caught fading out.
   const videoSec = duration > t ? duration : t + 3;
-  const { steps, notes } = await resolveLayers(s, videoSec);
+  const { steps, notes } = await resolveLayers(s, videoSec, o);
   const assFiles: string[] = [];
   try { unlinkSync(outPath); } catch { /* no old frame */ } // so the check below can't pass on a stale file
   try {

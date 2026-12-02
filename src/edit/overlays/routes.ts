@@ -10,6 +10,7 @@ import { codeDir } from "../../config.ts";
 import type { Store } from "../../db.ts";
 import { DEFAULT_EDIT } from "../settings.ts";
 import { addFont, deleteFont, listFonts, MAX_FONT_BYTES, fontsDir } from "./fonts.ts";
+import type { Fetcher } from "./emoji.ts";
 import { parseLayers, parseOverlayText } from "./layers.ts";
 import { addAsset, assetPath, deleteAsset, listAssets, MAX_ASSET_BYTES } from "./library.ts";
 import { renderPreviewFrame } from "./render.ts";
@@ -40,7 +41,8 @@ async function readUpload(req: FastifyRequest, limit: number, what: string): Pro
   return { bytes, filename, fields };
 }
 
-export function registerOverlayRoutes(app: FastifyInstance, store: Store): void {
+/** `fetcher` replaces the emoji download, so a test can make one fail. */
+export function registerOverlayRoutes(app: FastifyInstance, store: Store, o: { fetcher?: Fetcher } = {}): void {
   // A deleted image drops out of the list but keeps its file, and the file is served still: it is named by its
   // content, so edits and styles that already use it keep their previews.
   const livePath = (sha: unknown) => (typeof sha === "string" ? assetPath(sha) : null);
@@ -118,8 +120,10 @@ export function registerOverlayRoutes(app: FastifyInstance, store: Store): void 
         if (!background) throw new Error("background.assetSha is not an image in the library");
       }
       out = join(tmpdir(), `overlay-preview-${randomUUID()}.png`);
-      const { notes } = await renderPreviewFrame({ ...DEFAULT_EDIT, layers, ...(overlayText ? { overlayText } : {}) }, background, t, out);
-      return reply.type("image/png").header("x-overlay-notes", JSON.stringify(notes)).header("cache-control", "no-store").send(readFileSync(out));
+      const { notes } = await renderPreviewFrame({ ...DEFAULT_EDIT, layers, ...(overlayText ? { overlayText } : {}) }, background, t, out, o);
+      // Notes can hold emoji, which an HTTP header can't carry as is: the header is encodeURIComponent(JSON.stringify(notes)),
+      // so a client reads it with JSON.parse(decodeURIComponent(value)).
+      return reply.type("image/png").header("x-overlay-notes", encodeURIComponent(JSON.stringify(notes))).header("cache-control", "no-store").send(readFileSync(out));
     } catch (err) {
       return fail(reply, err);
     } finally {

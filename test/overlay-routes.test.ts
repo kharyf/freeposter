@@ -4,6 +4,10 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import multipart from "@fastify/multipart";
+import Fastify from "fastify";
+import { MAX_ASSET_BYTES } from "../src/edit/overlays/library.ts";
+import { registerOverlayRoutes } from "../src/edit/overlays/routes.ts";
 import { fontsDir } from "../src/edit/overlays/fonts.ts";
 import { probe } from "../src/media.ts";
 import { publishers } from "../src/platforms/index.ts";
@@ -94,7 +98,7 @@ test("the preview is one 1080x1920 PNG, and a bad layer is a 400", async () => {
   const res = await app.inject({ method: "POST", url: "/api/overlays/preview", payload: { layers, t: 0 } });
   assert.equal(res.statusCode, 200, res.body);
   assert.equal(res.headers["content-type"], "image/png");
-  assert.ok(Array.isArray(JSON.parse(res.headers["x-overlay-notes"] as string)));
+  assert.ok(Array.isArray(JSON.parse(decodeURIComponent(res.headers["x-overlay-notes"] as string))));
   const file = join(tmp(), "preview.png");
   writeFileSync(file, res.rawPayload);
   const info = await probe(file);
@@ -107,12 +111,52 @@ test("the preview is one 1080x1920 PNG, and a bad layer is a 400", async () => {
   await app.close();
 });
 
-test("the presets are served raw: four of them, frame-png with no asset yet", async () => {
+test("the presets are served raw as { presets }: four, in order, frame-png with no asset yet", async () => {
   const { app } = server();
   const res = await app.inject("/api/overlays/presets");
   assert.equal(res.statusCode, 200);
-  const presets = res.json();
-  assert.deepEqual((presets.presets ?? presets).map((p: any) => p.id), ["hook-title", "lower-third", "corner-emoji", "frame-png"]);
+  const body = res.json();
+  assert.deepEqual(Object.keys(body), ["presets"]);
+  assert.deepEqual(body.presets.map((p: any) => p.id), ["hook-title", "lower-third", "corner-emoji", "frame-png"]);
+  const frame = body.presets[3].layers[0];
+  assert.equal(frame.asset, "");
+  assert.equal(frame.fit, "frame");
+  await app.close();
+});
+
+test("an image over 25 MB is refused while uploading", async () => {
+  const { app } = server();
+  const big = Buffer.alloc(MAX_ASSET_BYTES + 1024);
+  PNG.copy(big);
+  const res = await app.inject({ method: "POST", url: "/api/overlays/assets", ...upload({ name: "big.png", data: big, type: "image/png" }) });
+  assert.equal(res.statusCode, 400);
+  assert.match(res.json().error, /25 MB/);
+  await app.close();
+});
+
+test("deleting what isn't there, or a font that isn't the user's, deletes nothing", async () => {
+  const { app } = server();
+  assert.equal((await app.inject({ method: "DELETE", url: `/api/overlays/assets/${"a".repeat(64)}` })).statusCode, 404);
+  assert.equal((await app.inject({ method: "DELETE", url: "/api/overlays/fonts/user-nothing.ttf" })).statusCode, 404);
+  const before = readdirSync(fontsDir()).sort();
+  const traversal = await app.inject({ method: "DELETE", url: "/api/overlays/fonts/..%2Fx" });
+  assert.ok([400, 404].includes(traversal.statusCode), String(traversal.statusCode));
+  const builtIn = (await app.inject("/api/overlays/fonts")).json().fonts.find((f: any) => f.builtIn);
+  assert.equal((await app.inject({ method: "DELETE", url: `/api/overlays/fonts/${builtIn.file}` })).statusCode, 404);
+  assert.deepEqual(readdirSync(fontsDir()).sort(), before);
+  await app.close();
+});
+
+test("a preview note naming an emoji survives the header: URL-encoded JSON", async () => {
+  const app = Fastify();
+  app.register(multipart);
+  registerOverlayRoutes(app, newStore(), { fetcher: async () => { throw new Error("offline"); } });
+  // A rare emoji, so no copy cached by another test hides the failed download.
+  const emoji = "🦩";
+  const res = await app.inject({ method: "POST", url: "/api/overlays/preview", payload: { layers: [{ type: "emoji", emoji }] } });
+  assert.equal(res.statusCode, 200, res.body);
+  const notes = JSON.parse(decodeURIComponent(res.headers["x-overlay-notes"] as string));
+  assert.deepEqual(notes, [`emoji ${emoji} couldn't be downloaded`]);
   await app.close();
 });
 
@@ -123,6 +167,14 @@ test("MCP: add_overlay_asset and add_font read local files, and refuse bad paths
   assert.match(JSON.stringify(missing.content), /no file|regular file/);
   const folder = await call("add_overlay_asset", { path: dir, name: "x" });
   assert.equal(folder.isError, true);
+  const relative = await call("add_overlay_asset", { path: "dot.png", name: "x" });
+  assert.equal(relative.isError, true);
+  assert.match(JSON.stringify(relative.content), /absolute/);
+  const txt = join(dir, "notes.txt");
+  writeFileSync(txt, "hello");
+  const notFont = await call("add_font", { path: txt, name: "notes.txt" });
+  assert.equal(notFont.isError, true);
+  assert.match(JSON.stringify(notFont.content), /\.ttf or \.otf/);
   const png = join(dir, "dot.png");
   writeFileSync(png, PNG);
   const added = await call("add_overlay_asset", { path: png, name: "Dot" });
