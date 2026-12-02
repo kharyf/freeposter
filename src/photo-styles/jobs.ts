@@ -1,0 +1,243 @@
+// Photo Style jobs: one photo and a style's slides become 1080x1920 JPEG slides. The WanGP edit (when a slide uses
+// it) waits for the GPU lane and is kept under data/photo-styles/edits, so the same photo, prompt and model is edited
+// once. Jobs live in memory; their files sit in data/photo-styles/jobs/<id>/ and both go 24 h after the job settles.
+import { createHash, randomUUID } from "node:crypto";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, unlinkSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { dataDir } from "../config.ts";
+import type { Fetcher } from "../edit/overlays/emoji.ts";
+import type { Layer } from "../edit/overlays/layers.ts";
+import { assetPath } from "../edit/overlays/library.ts";
+import { wangpImageEditModel } from "../produce/tools.ts";
+import type { Resource, ResourceStore } from "../resources/store.ts";
+import { coverImage, drawSlide, zoomImage } from "./images.ts";
+import { needsEdit, parseSlides, type PhotoSlide } from "./model.ts";
+import { cleanOldEdits, editImage, editKey, keptEditPath } from "./wangp-edit.ts";
+
+export type JobState = "waiting-gpu" | "editing" | "drawing" | "ready" | "failed" | "cancelled";
+export interface JobView { id: string; state: JobState; progress: number; error: string | null; notes: string[]; slides: number; editReused: boolean }
+export interface MakeInput { setId: number; photoResourceId: number; styleName: string; prompt: string; slides: unknown; editAgain?: boolean }
+export interface JobDeps {
+  resources: ResourceStore;
+  gpu: <T>(fn: () => Promise<T>, o: { signal: AbortSignal; onWaiting?: (w: boolean) => void }) => Promise<T>;
+  edit?: typeof editImage;
+  /** the image-edit model id (default: the Setup slot) */
+  model?: () => string;
+  /** where job folders go (default: data/photo-styles/jobs) */
+  dir?: string;
+  fetcher?: Fetcher;
+  /** the clock, for dropping settled jobs (default: Date.now) */
+  now?: () => number;
+}
+
+/** How long a settled job and its slides are kept. */
+const KEEP_MS = 24 * 3600_000;
+const SETTLED: JobState[] = ["ready", "failed", "cancelled"];
+
+interface Job {
+  view: JobView;
+  dir: string;
+  setId: number;
+  name: string;
+  controller: AbortController;
+  settledAt: number | null;
+  timer?: NodeJS.Timeout;
+}
+
+const sha256File = (path: string) => createHash("sha256").update(readFileSync(path)).digest("hex");
+const tryUnlink = (path: string) => { try { unlinkSync(path); } catch { /* not there */ } };
+
+export class PhotoStyleJobs {
+  private deps: JobDeps;
+  private root: string;
+  private now: () => number;
+  private jobs = new Map<string, Job>();
+  /** Use these calls run one at a time, so two of them can't pick the same free tag. */
+  private useChain: Promise<unknown> = Promise.resolve();
+
+  constructor(deps: JobDeps) {
+    this.deps = deps;
+    this.root = deps.dir ?? join(dataDir, "photo-styles", "jobs");
+    this.now = deps.now ?? Date.now;
+    // Jobs are in memory only, so folders left from an earlier run belong to no job.
+    rmSync(this.root, { recursive: true, force: true });
+  }
+
+  /** Checks everything that can be checked now (throws Error with a plain message), then makes the slides in the background. */
+  make(input: MakeInput): JobView {
+    this.prune();
+    const { resources } = this.deps;
+    const slides = parseSlides(input.slides, { allowResource: true });
+    const photo = resources.get(input.photoResourceId);
+    if (!photo || photo.deletedAt !== null) throw new Error("the photo was deleted");
+    if (photo.setId !== input.setId) throw new Error("that photo isn't in this account set");
+    if (photo.kind !== "image") throw new Error("the photo isn't an image");
+    const sources = slides.map((s, i): Resource | null => {
+      if (s.source.kind !== "resource") return null;
+      const r = resources.get(s.source.resourceId);
+      if (!r || r.deletedAt !== null) throw new Error(`slide ${i + 1}: that image was deleted`);
+      if (r.setId !== input.setId) throw new Error(`slide ${i + 1}: that image isn't in this account set`);
+      if (r.kind !== "image") throw new Error(`slide ${i + 1}: that resource isn't an image`);
+      return r;
+    });
+    const edit = needsEdit(slides);
+    const prompt = input.prompt.trim();
+    let model = "";
+    if (edit) {
+      if (!prompt) throw new Error("a style with an edited slide needs a prompt");
+      model = (this.deps.model ?? wangpImageEditModel)();
+      if (!model) throw new Error("set a WanGP image-edit model in Setup");
+    }
+
+    const id = randomUUID();
+    const job: Job = {
+      view: { id, state: edit ? "editing" : "drawing", progress: 0, error: null, notes: [], slides: slides.length, editReused: false },
+      dir: join(this.root, id),
+      setId: input.setId,
+      name: `${input.styleName.trim()} – ${photo.tag}`,
+      controller: new AbortController(),
+      settledAt: null,
+    };
+    this.jobs.set(id, job);
+    void this.run(job, photo.path, sources, slides, edit ? { prompt, model, again: !!input.editAgain } : null);
+    return { ...job.view, notes: [...job.view.notes] };
+  }
+
+  get(id: string): JobView | undefined {
+    this.prune();
+    const job = this.jobs.get(id);
+    return job && { ...job.view, notes: [...job.view.notes] };
+  }
+
+  /** The n-th slide (0-based) of a ready job, else null. */
+  slidePath(id: string, n: number): string | null {
+    const job = this.jobs.get(id);
+    if (!job || job.view.state !== "ready" || !Number.isInteger(n) || n < 0 || n >= job.view.slides) return null;
+    return join(job.dir, `slide-${n + 1}.jpg`);
+  }
+
+  /** Stops a job that hasn't settled (waiting for the GPU, editing or drawing). False when there's nothing to stop. */
+  cancel(id: string): boolean {
+    const job = this.jobs.get(id);
+    if (!job || SETTLED.includes(job.view.state) || job.controller.signal.aborted) return false;
+    job.controller.abort();
+    return true;
+  }
+
+  /** Adds a ready job's slides to its account set as image resources, in slide order. Can be called again. */
+  use(id: string): Promise<Resource[]> {
+    const next = this.useChain.then(() => this.addSlides(id));
+    this.useChain = next.catch(() => {});
+    return next;
+  }
+
+  private async addSlides(id: string): Promise<Resource[]> {
+    const job = this.jobs.get(id);
+    if (!job) throw new Error("no such job");
+    if (job.view.state !== "ready") throw new Error("the slides aren't ready");
+    const added: Resource[] = [];
+    for (let i = 0; i < job.view.slides; i++) {
+      const name = `${job.name} – ${i + 1}`;
+      const temp = join(job.dir, `.use-${randomUUID()}.jpg`);
+      copyFileSync(join(job.dir, `slide-${i + 1}.jpg`), temp);
+      const r = await this.deps.resources.addFile(job.setId, temp, `${name}.jpg`, { name });
+      if (typeof r === "string") throw new Error(`slide ${i + 1}: ${r}`);
+      added.push(r);
+    }
+    return added;
+  }
+
+  private async run(job: Job, photoPath: string, sources: (Resource | null)[], slides: PhotoSlide[], edit: { prompt: string; model: string; again: boolean } | null) {
+    const { signal } = job.controller;
+    const view = job.view;
+    const stopIfCancelled = () => { if (signal.aborted) throw Object.assign(new Error("cancelled"), { name: "AbortError" }); };
+    try {
+      cleanOldEdits();
+      mkdirSync(job.dir, { recursive: true });
+      const base = join(job.dir, "base.png");
+      await coverImage(photoPath, base);
+      stopIfCancelled();
+
+      const edited = join(job.dir, "edited.png");
+      let drawFrom = 0;
+      if (edit) {
+        const kept = keptEditPath(editKey(sha256File(base), edit.prompt, edit.model));
+        if (!edit.again && existsSync(kept)) {
+          copyFileSync(kept, edited);
+          view.editReused = true;
+        } else {
+          // WanGP writes into the job folder; only a finished edit is copied in beside the kept ones and renamed
+          // into place, so a failed or cancelled edit never leaves a kept file.
+          await this.deps.gpu(async () => {
+            view.state = "editing";
+            await (this.deps.edit ?? editImage)(base, edit.prompt, edited, {
+              model: () => edit.model, signal,
+              onProgress: (f) => { view.progress = Math.max(0, Math.min(1, f)) * 0.8; },
+            });
+          }, { signal, onWaiting: (w) => { view.state = w ? "waiting-gpu" : "editing"; } });
+          stopIfCancelled();
+          mkdirSync(dirname(kept), { recursive: true });
+          const part = `${kept}.${randomUUID()}.part`;
+          try {
+            copyFileSync(edited, part);
+            renameSync(part, kept);
+          } finally { tryUnlink(part); }
+          drawFrom = 0.8;
+        }
+      }
+
+      view.state = "drawing";
+      view.progress = drawFrom;
+      const pre: string[] = [];
+      for (const [i, slide] of slides.entries()) {
+        stopIfCancelled();
+        const s = slide.source;
+        let image: string;
+        if (s.kind === "edited") image = edited;
+        else if (s.kind === "original") image = base;
+        else {
+          image = join(job.dir, `pre-${i + 1}.png`);
+          if (s.kind === "zoom") await zoomImage(pre[s.of], s.percent, image);
+          else await coverImage(sources[i]!.path, image);
+        }
+        pre.push(image);
+        const layers: Layer[] = [];
+        for (const [li, l] of slide.layers.entries()) {
+          if (l.type === "image" && !assetPath(l.asset)) view.notes.push(`slide ${i + 1}: layer ${li + 1}'s library image was deleted, so it was left out`);
+          else layers.push(l);
+        }
+        const { notes } = await drawSlide(image, layers, join(job.dir, `slide-${i + 1}.jpg`), { fetcher: this.deps.fetcher });
+        view.notes.push(...notes.map((n) => `slide ${i + 1}: ${n}`));
+        view.progress = drawFrom + ((1 - drawFrom) * (i + 1)) / slides.length;
+      }
+      stopIfCancelled();
+      for (const p of ["base.png", "edited.png", ...slides.map((_, i) => `pre-${i + 1}.png`)]) tryUnlink(join(job.dir, p));
+      view.progress = 1;
+      view.state = "ready";
+    } catch (err) {
+      if (signal.aborted) view.state = "cancelled";
+      else {
+        view.state = "failed";
+        view.error = (err as Error).message || String(err);
+      }
+      rmSync(job.dir, { recursive: true, force: true });
+    }
+    job.settledAt = this.now();
+    job.timer = setTimeout(() => this.drop(job.view.id), KEEP_MS);
+    job.timer.unref();
+  }
+
+  private drop(id: string) {
+    const job = this.jobs.get(id);
+    if (!job) return;
+    clearTimeout(job.timer);
+    this.jobs.delete(id);
+    rmSync(job.dir, { recursive: true, force: true });
+  }
+
+  /** Drops jobs settled more than 24 h ago (the timer does it too; this covers a clock that jumped). */
+  private prune() {
+    const now = this.now();
+    for (const [id, job] of this.jobs) if (job.settledAt !== null && now - job.settledAt >= KEEP_MS) this.drop(id);
+  }
+}
