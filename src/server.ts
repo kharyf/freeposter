@@ -17,6 +17,7 @@ import { randomToken } from "./crypto.ts";
 import type { SignIn, Store } from "./db.ts";
 import { sendFile } from "./send-file.ts";
 import { registerResourceRoutes, setIdFrom } from "./resources/routes.ts";
+import { registerOverlayRoutes } from "./edit/overlays/routes.ts";
 import { ResourceStore } from "./resources/store.ts";
 import { mcpTools, registerMcp, trustedRequest } from "./mcp.ts";
 import { registerAgentApi } from "./api/routes.ts";
@@ -790,6 +791,7 @@ export function buildServer(store: Store, runner: Runner, publishers: Record<Pla
   const sendVideo = (req: FastifyRequest, reply: FastifyReply, path: string) => sendFile(req, reply, path, "video/mp4");
 
   registerResourceRoutes(app, store, resources);
+  registerOverlayRoutes(app, store);
 
   // ---- editing styles: the built-in ones and the ones the user adds, each with a thumbnail ----
 

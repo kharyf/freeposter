@@ -59,7 +59,7 @@ The other sizes, measured the same way and held by `test/token-budget.test.ts`:
 
 | What | Size | Budget |
 |---|---|---|
-| `GET /agent/v1` (every op, one line each) | about 5,200 chars | 5,500 |
+| `GET /agent/v1` (every op, one line each) | about 5,500 chars | 5,800 |
 | `POST /agent/v1/list_accounts` with one account | 335 chars | 400 |
 | any one op's doc (`GET /agent/v1/<op>`) | at most 4,000 chars | 4,000 |
 
@@ -176,3 +176,38 @@ Deleting a resource keeps its file, so an edit that was already queued still ren
 Known limitation: a JPEG's EXIF rotation is not applied to image slides, so a phone photo taken sideways can appear turned.
 
 Photo posts (image resources posted as a TikTok or Instagram carousel, a Facebook multi-photo post or an X post with up to 4 images) are made only in the FreePoster window, under New Post → Photos. Agents can't make or request them yet: `request_review` takes videos.
+
+## 8. Overlays
+
+An edit can burn up to 20 layers into the 1080x1920 video: `settings.layers` on `create_edit` and `revise_edit` (an editing style carries its own, see `set_style_layers`). `settings.overlayText` fills `{placeholders}` in text layers, e.g. `{ "hook": "Stop scrolling" }`. Layers are drawn in list order, so later ones sit on top.
+
+Every layer has `type` (`text`, `emoji` or `image`) and these, all optional:
+
+| Field | Default | Meaning |
+|---|---|---|
+| `start`, `end` | 0, `null` | Seconds into the finished video; `null` runs to the end. |
+| `anchor` | `center` | `top-left`, `top`, `top-right`, `left`, `center`, `right`, `bottom-left`, `bottom`, `bottom-right`. |
+| `x`, `y` | 0, 0 | Pixel offset from the anchor. |
+| `opacity` | 1 | 0 to 1. |
+| `fadeSec` | 0 | Fade in and out, up to 2 s. |
+| `safe` | `true` | Keep inside the area clear of the app's buttons and the caption bar. |
+
+Per type:
+
+- `text`: `text` (required, up to 200 characters, may hold `{name}` placeholders; no emoji), `font` (`Montserrat`; a family from `list_fonts`), `size` 96, `color` `#FFFFFF`, `outlineColor` `#000000`, `outline` 6, `shadow` 0, `box` (null, or `#RRGGBB` / `#RRGGBBAA` behind the text), `bold` true, `italic` false, `align` (follows the anchor's side).
+- `emoji`: `emoji` (one emoji, required), `size` 160.
+- `image`: `asset` (required: the sha256 of an image from `list_overlay_assets`; `add_overlay_asset` adds one), `width` (pixels, null = its own size), `fit` (`free`, or `frame` to cover the whole frame).
+
+The Overlay Library is one shared set of PNG and WebP images (up to 25 MB and 4096 px a side), not tied to an account set. Fonts are `.ttf` or `.otf` up to 10 MB (`add_font`). In the window, `POST /api/overlays/preview` draws one exact frame of a set of layers.
+
+```json
+{
+  "look": "fancy",
+  "layers": [
+    { "type": "text", "text": "{hook}", "anchor": "top", "y": 80, "size": 110, "font": "Anton", "outline": 8 },
+    { "type": "emoji", "emoji": "🔥", "anchor": "top-right", "size": 180, "start": 1, "fadeSec": 0.3 },
+    { "type": "image", "asset": "<sha256 from list_overlay_assets>", "anchor": "bottom-right", "width": 240, "opacity": 0.9 }
+  ],
+  "overlayText": { "hook": "Stop scrolling" }
+}
+```

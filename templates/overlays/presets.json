@@ -1,0 +1,32 @@
+{
+  "presets": [
+    {
+      "id": "hook-title",
+      "name": "Hook title",
+      "layers": [
+        { "type": "text", "text": "{hook}", "anchor": "top", "y": 80, "size": 110, "font": "Anton", "color": "#FFFFFF", "outlineColor": "#000000", "outline": 8 }
+      ]
+    },
+    {
+      "id": "lower-third",
+      "name": "Lower third",
+      "layers": [
+        { "type": "text", "text": "{name}", "anchor": "bottom-left", "font": "Poppins", "size": 64, "box": "#000000B3" }
+      ]
+    },
+    {
+      "id": "corner-emoji",
+      "name": "Corner emoji",
+      "layers": [
+        { "type": "emoji", "emoji": "🔥", "anchor": "top-right", "size": 180 }
+      ]
+    },
+    {
+      "id": "frame-png",
+      "name": "Frame overlay",
+      "layers": [
+        { "type": "image", "asset": "", "fit": "frame" }
+      ]
+    }
+  ]
+}

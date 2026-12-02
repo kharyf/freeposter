@@ -22,6 +22,8 @@ import type { Publisher } from "./platforms/base.ts";
 import { creatorInfo } from "./platforms/tiktok.ts";
 import { createEditFor, isManifestSource } from "./edit/create.ts";
 import { parseEditSettings } from "./edit/settings.ts";
+import { addFont, listFonts, MAX_FONT_BYTES } from "./edit/overlays/fonts.ts";
+import { addAsset, listAssets, MAX_ASSET_BYTES } from "./edit/overlays/library.ts";
 import { setIdFrom } from "./resources/routes.ts";
 import { parseRefs } from "./resources/use.ts";
 import { allStyles, createStyle, defaultStyleId, saveThumbnail, setDefaultStyle, setStyleLayers, STYLE_STEPS, styleToken, thumbnailProblem, uploadedThumbnail, type EditingStyle } from "./edit/styles.ts";
@@ -90,6 +92,20 @@ export { trustedRequest };
 // ---- argument readers: the schemas below tell clients the shapes; these make sure of them ----
 
 type Args = Record<string, unknown>;
+
+/** A local file an agent named, read whole once it's known to be a regular file within `limit` bytes. */
+function readLocalFile(path: string, limit: number, what: string): Buffer {
+  if (!isAbsolute(path)) throw new ToolError("path must be an absolute path");
+  try {
+    const stat = statSync(path);
+    if (!stat.isFile()) throw new Error();
+    if (stat.size > limit) throw new ToolError(`${what} is bigger than ${limit / 1024 / 1024} MB`);
+    return readFileSync(path);
+  } catch (err) {
+    if (err instanceof ToolError) throw err;
+    throw new ToolError(`no file at ${path}; it must be a regular file`);
+  }
+}
 
 function int(args: Args, key: string): number {
   const v = args[key];
@@ -389,7 +405,7 @@ export function mcpTools(store: Store, runner: Runner, publishers: Record<Platfo
     {
       name: "revise_edit",
       title: "Revise an edit",
-      description: "Makes a new edit of the same video with changed settings, after the user asked for a redo: switch tighten, captions, reframe, audio or punchIn; keep or drop ranges of the source ([{ start, end }] in source seconds: keep overrides the cut plan, drop always cuts); captionFixes ([{ at, from, to }]: the caption word nearest source second `at` that reads `from` shows `to`). Settings not given stay as they were. The old edit is replaced (it can't be posted). Returns the new edit; follow it with get_edit, then request_review.",
+      description: "Makes a new edit of the same video with changed settings, after the user asked for a redo: switch tighten, captions, reframe, audio or punchIn; replace its overlay layers and overlayText (text, emoji and Overlay Library images burned over the video); keep or drop ranges of the source ([{ start, end }] in source seconds: keep overrides the cut plan, drop always cuts); captionFixes ([{ at, from, to }]: the caption word nearest source second `at` that reads `from` shows `to`). Settings not given stay as they were. The old edit is replaced (it can't be posted). Returns the new edit; follow it with get_edit, then request_review.",
       inputSchema: {
         type: "object",
         properties: {
@@ -402,6 +418,8 @@ export function mcpTools(store: Store, runner: Runner, publishers: Record<Platfo
               drop: { type: "array", items: { type: "object", properties: { start: { type: "number" }, end: { type: "number" } }, required: ["start", "end"] } },
               captionFixes: { type: "array", items: { type: "object", properties: { at: { type: "number" }, from: { type: "string" }, to: { type: "string" } }, required: ["at", "from", "to"] } },
               instructions: { type: "string", maxLength: 2000 },
+              layers: { type: "array", items: { type: "object" }, description: "Overlay layers burned into the video, up to 20: text, emoji or image (an image from list_overlay_assets, by sha256 as asset). See docs/agents.md, Overlays." },
+              overlayText: { type: "object", additionalProperties: { type: "string" }, description: "Text for the {placeholders} in text layers, by name, e.g. { hook: \"Stop scrolling\" }." },
             },
             additionalProperties: false,
           },
@@ -444,7 +462,7 @@ export function mcpTools(store: Store, runner: Runner, publishers: Record<Platfo
     {
       name: "create_edit",
       title: "Edit a video",
-      description: "Starts an edit of a video file on this computer, run locally in the background: cuts pauses, filler words and retakes, burns in word-synced captions, frames the speaker for 9:16, evens out the sound and zooms on cuts. Every setting defaults to on. look slideshow makes a slideshow instead, and needs no video. Uses no resources unless you tag them in resources or as @tag in instructions. Returns at once; follow with get_edit, then request_review with its edit_id so the user can approve, reject or redo it.",
+      description: "Starts an edit of a video file on this computer, run locally in the background: cuts pauses, filler words and retakes, burns in word-synced captions, frames the speaker for 9:16, evens out the sound and zooms on cuts. Every setting defaults to on. settings.layers (up to 20 text, emoji or Overlay Library image layers) and settings.overlayText (the {placeholders} in them) burn overlays over the video. look slideshow makes a slideshow instead, and needs no video. Uses no resources unless you tag them in resources or as @tag in instructions. Returns at once; follow with get_edit, then request_review with its edit_id so the user can approve, reject or redo it.",
       inputSchema: {
         type: "object",
         properties: {
@@ -459,6 +477,8 @@ export function mcpTools(store: Store, runner: Runner, publishers: Record<Platfo
               punchIn: { type: "boolean", default: true },
               look: { enum: ["fancy", "slideshow"] },
               instructions: { type: "string", maxLength: 2000 },
+              layers: { type: "array", items: { type: "object" }, description: "Overlay layers burned into the video, up to 20: text, emoji or image (an image from list_overlay_assets, by sha256 as asset). See docs/agents.md, Overlays." },
+              overlayText: { type: "object", additionalProperties: { type: "string" }, description: "Text for the {placeholders} in text layers, by name, e.g. { hook: \"Stop scrolling\" }." },
             },
             additionalProperties: false,
           },
@@ -536,6 +556,68 @@ export function mcpTools(store: Store, runner: Runner, publishers: Record<Platfo
         if (image) saveThumbnail(made.id, image);
         if (makeDefault) setDefaultStyle(store, made.id);
         return { style: styleView(made), next: `Tell the user it's on the Editing Styles tab, and that a Drive video named like Name_11.1.26_5.30.pm_${styleToken(made)}.mp4 is edited this way.` };
+      },
+    },
+    {
+      name: "list_overlay_assets",
+      title: "List the Overlay Library",
+      description: "Lists the Overlay Library. It is the one shared set of transparent PNG and WebP pictures an overlay image layer can use; each comes with its sha256 (a layer's asset), name, type, size and whether it has transparency.",
+      inputSchema: { type: "object", properties: {}, additionalProperties: false },
+      annotations: { readOnlyHint: true, openWorldHint: false },
+      async run() {
+        return { assets: listAssets(store).map((a) => ({ ...a, url: `/api/overlays/assets/${a.sha256}` })) };
+      },
+    },
+    {
+      name: "add_overlay_asset",
+      title: "Add an image to the Overlay Library",
+      description: "Adds an image to the Overlay Library. It must be PNG or WebP and comes from a file on this computer, up to 25 MB and 4096 px a side. Returns it with its sha256, which an image layer in create_edit's settings.layers names as asset. Adding the same file again returns the same image.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          path: { type: "string", description: "Absolute path of the image file on this computer." },
+          name: { type: "string", description: "What to call it in the library, e.g. \"Channel logo\"." },
+        },
+        required: ["path", "name"],
+        additionalProperties: false,
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      async run(args) {
+        const bytes = readLocalFile(str(args, "path"), MAX_ASSET_BYTES, "the image");
+        const made = await addAsset(store, str(args, "name"), bytes);
+        if (typeof made === "string") throw new ToolError(made);
+        return { ...made, url: `/api/overlays/assets/${made.sha256}` };
+      },
+    },
+    {
+      name: "list_fonts",
+      title: "List overlay fonts",
+      description: "Lists overlay fonts. They are the ones shipped with FreePoster and the ones the user added. A layer's font is a family name from this list.",
+      inputSchema: { type: "object", properties: {}, additionalProperties: false },
+      annotations: { readOnlyHint: true, openWorldHint: false },
+      async run() {
+        return { fonts: listFonts().map((f) => ({ ...f, url: `/api/overlays/fonts/${encodeURIComponent(f.file)}` })) };
+      },
+    },
+    {
+      name: "add_font",
+      title: "Add an overlay font",
+      description: "Adds an overlay font, .ttf or .otf. It comes from a file on this computer, up to 10 MB, for text overlay layers. Returns its family name, which a layer's font names.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          path: { type: "string", description: "Absolute path of the font file on this computer." },
+          name: { type: "string", description: "The file name to keep it under, ending in .ttf or .otf, e.g. \"Bebas.ttf\"." },
+        },
+        required: ["path", "name"],
+        additionalProperties: false,
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      async run(args) {
+        const bytes = readLocalFile(str(args, "path"), MAX_FONT_BYTES, "the font");
+        const made = addFont(str(args, "name"), bytes);
+        if (typeof made === "string") throw new ToolError(made);
+        return { ...made, url: `/api/overlays/fonts/${encodeURIComponent(made.file)}` };
       },
     },
     {
