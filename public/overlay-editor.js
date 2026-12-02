@@ -156,8 +156,8 @@
     '<p class="muted oe-note">Top layer first: higher layers draw over lower ones.</p>' +
     '<ol class="oe-list" data-oe-list></ol>' +
     '<div class="oe-props" data-oe-props></div>' +
-    '<h3>Exact preview</h3>' +
-    '<div class="oe-adds"><label class="oe-inline">At second <input type="number" min="0" step="0.1" value="0" data-oe-t></label>' +
+    '<h3 data-oe-exact>Exact preview</h3>' +
+    '<div class="oe-adds" data-oe-exact><label class="oe-inline">At second <input type="number" min="0" step="0.1" value="0" data-oe-t></label>' +
     '<button type="button" data-oe-preview-btn>Exact preview</button></div>' +
     '<div data-oe-ptext></div>' +
     '<div class="ol-error" data-oe-preview-error role="alert" hidden></div>' +
@@ -167,12 +167,22 @@
     '<button type="button" data-oe-close>Close</button><button type="button" class="go" data-oe-save>Save</button></div>';
 
   /** Opens the editor for a custom style. `onSaved` runs after each successful save, so the caller can reload its list. */
-  function openOverlayEditor(style, onSaved) {
+  function openOverlayEditor(style, onSaved, opts) {
+    var photo = !!opts && opts.mode === "photo"; // one carousel slide: no timing, no exact preview, saved through opts.save
     var dlg = document.createElement("dialog");
     dlg.className = "cp-dialog oe-dialog";
     dlg.setAttribute("aria-labelledby", "oeTitle");
     dlg.innerHTML = SHELL;
-    dlg.querySelector("#oeTitle").textContent = "Overlays: " + style.name;
+    dlg.querySelector("#oeTitle").textContent = photo && opts.title ? opts.title : "Overlays: " + style.name;
+    if (photo) {
+      dlg.querySelectorAll("[data-oe-exact]").forEach(function (el) { el.hidden = true; });
+      if (opts.background) {
+        var bg = dlg.querySelector("[data-oe-frame]").style;
+        bg.backgroundImage = "url(" + JSON.stringify(opts.background) + ")";
+        bg.backgroundSize = "cover";
+        bg.backgroundPosition = "center";
+      }
+    }
     var $ = function (sel) { return dlg.querySelector(sel); };
     var stageEl = $("[data-oe-stage]");
     var frameEl = $("[data-oe-frame]");
@@ -458,10 +468,10 @@
       }
       var frame = l.type === "image" && l.fit === "frame";
       html += choose("Anchor", "anchor", ANCHORS) + num("X offset", "x", -1920, 1920, 1) + num("Y offset", "y", -1920, 1920, 1) +
-        num("Start (s)", "start", 0, 86400, 0.1) + num("End (s)", "end", 0, 86400, 0.1, "end of video") +
-        num("Fade (s)", "fadeSec", 0, 2, 0.1) + num("Opacity", "opacity", 0, 1, 0.05) +
+        (photo ? "" : num("Start (s)", "start", 0, 86400, 0.1)) + (photo ? "" : num("End (s)", "end", 0, 86400, 0.1, "end of video")) +
+        (photo ? "" : num("Fade (s)", "fadeSec", 0, 2, 0.1)) + num("Opacity", "opacity", 0, 1, 0.05) +
         check("Keep inside the safe zone", "safe") + "</div>" +
-        '<p class="muted oe-note">An empty end means the end of the video. A fade is at most half the layer\'s time on screen.</p>' +
+        (photo ? "" : '<p class="muted oe-note">An empty end means the end of the video. A fade is at most half the layer\'s time on screen.</p>') +
         '<div class="ol-error" data-oe-problem role="alert" hidden></div><div class="ol-error" data-oe-font-error role="alert" hidden></div>';
       if (stageNote(l)) html = '<p class="note" role="status">' + esc(stageNote(l)) + "</p>" + html;
       propsEl.innerHTML = html;
@@ -669,9 +679,12 @@
       btn.disabled = true;
       showError("[data-oe-save-error]", "");
       setStatus("Saving…");
-      request("/api/styles/" + encodeURIComponent(style.id) + "/layers", {
-        method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ layers: items.map(function (it) { return it.l; }) }),
-      }).then(function (view) {
+      var saving = photo
+        ? opts.save(items.map(function (it) { var l = {}; Object.keys(it.l).forEach(function (k) { l[k] = it.l[k]; }); l.start = 0; l.end = null; l.fadeSec = 0; return l; })).then(function (saved) { return { layers: saved }; })
+        : request("/api/styles/" + encodeURIComponent(style.id) + "/layers", {
+          method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ layers: items.map(function (it) { return it.l; }) }),
+        });
+      saving.then(function (view) {
         // The server's copy, defaults filled in, keeping which side each text was explicitly given.
         var kept = items;
         items = (view.layers || []).map(function (l, j) { var it = withDefaults(l); if (kept[j]) it.alignSet = kept[j].alignSet; return it; });
