@@ -38,7 +38,8 @@ export interface TextLayer extends LayerBase {
   /**
    * Which side of the text block sits on the anchor point: the horizontal part of the ASS \an code, and
    * multi-line text is justified to that side too. The vertical part comes from `anchor`, so anchor "top" with
-   * align "left" is \an7 at the top anchor point.
+   * align "left" is \an7 at the top anchor point. When left out it follows the anchor's side (top-left: "left",
+   * bottom-right: "right", top/center/bottom: "center").
    */
   align: "left" | "center" | "right";
 }
@@ -149,7 +150,10 @@ function parseLayer(raw: unknown, i: number): Layer {
     const problem = typeof text === "string" ? textProblem(text) : "is missing";
     if (problem === EMOJI) throw new Error(`${where} text ${problem}: put emoji in an emoji layer`);
     if (problem || typeof text !== "string") throw new Error(`${where} text ${problem}: it must be 1 to ${MAX_TEXT} characters`);
-    const align = get("align", TEXT_DEFAULTS.align);
+    // Left out, align follows the anchor's side, so text anchored top-left grows rightward from the corner
+    // instead of being centred on it and hanging off the frame.
+    const sideAlign = col(base.anchor) === 0 ? "left" : col(base.anchor) === 1 ? "right" : TEXT_DEFAULTS.align;
+    const align = get("align", sideAlign);
     if (align !== "left" && align !== "center" && align !== "right") throw new Error(`${where} align must be left, center or right`);
     const font = get("font", TEXT_DEFAULTS.font);
     if (typeof font !== "string" || !font.trim() || font.length > 60) throw new Error(`${where} font must be a font name`);

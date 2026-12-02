@@ -15,6 +15,12 @@ test("parseLayers fills defaults", () => {
     type: "text", text: "Hi", start: 0, end: null, anchor: "center", x: 0, y: 0, opacity: 1, fadeSec: 0, safe: true,
     font: "Montserrat", size: 96, color: "#FFFFFF", outlineColor: "#000000", outline: 6, shadow: 0, box: null, bold: true, italic: false, align: "center",
   });
+  const align = (raw: Record<string, unknown>) => { const l = parseLayers([{ type: "text", text: "Hi", ...raw }])[0]; return l.type === "text" && l.align; };
+  assert.equal(align({ anchor: "top-left" }), "left");
+  assert.equal(align({ anchor: "left" }), "left");
+  assert.equal(align({ anchor: "bottom-right" }), "right");
+  assert.equal(align({ anchor: "top" }), "center");
+  assert.equal(align({ anchor: "top-left", align: "right" }), "right"); // an explicit align wins
   const e = parseLayers([{ type: "emoji", emoji: "🔥" }])[0];
   assert.equal(e.type === "emoji" && e.size, 160);
   const i = parseLayers([{ type: "image", asset: "a".repeat(64) }])[0];
