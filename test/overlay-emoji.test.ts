@@ -1,4 +1,5 @@
 // Emoji images: codepoint names, and fetching a Noto Emoji PNG once then serving it from the cache.
+import "./isolated-home.ts";
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
