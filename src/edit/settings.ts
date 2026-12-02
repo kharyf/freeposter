@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { ResourceKind } from "../resources/store.ts";
+import { parseLayers, parseOverlayText, type Layer } from "./overlays/layers.ts";
 
 /** A stretch of the source video, in seconds. */
 export interface Range {
@@ -30,6 +31,10 @@ export interface EditSettings {
   look?: "fancy" | "slideshow";
   /** what the user asked for in words; resources are also tagged in it as @tag */
   instructions?: string;
+  /** text, emoji and picture layers burned into the video */
+  layers?: Layer[];
+  /** text for the {placeholders} in the layers' text, by name */
+  overlayText?: Record<string, string>;
   /** the account set whose resources this edit may use (not part of its key) */
   setId?: number;
   /** the resources this edit uses, fixed when it was made so a later change or delete can't alter it */
@@ -99,13 +104,18 @@ export function parseEditSettings(raw: unknown, base: EditSettings = DEFAULT_EDI
       if (v.length > MAX_INSTRUCTIONS) throw new Error(`edit setting instructions takes at most ${MAX_INSTRUCTIONS} characters`);
       if (v.trim()) out.instructions = v.trim();
       else delete out.instructions;
+    } else if (k === "layers") {
+      out.layers = parseLayers(v);
+    } else if (k === "overlayText") {
+      out.overlayText = parseOverlayText(v);
     } else if (k === "resources" || k === "setId") {
       throw new Error("resources are chosen by tag beside the settings, not inside them");
     } else {
       throw new Error(`${k} is not an edit setting`);
     }
   }
-  for (const k of ["keep", "drop", "captionFixes"] as const) if (out[k] && !out[k]!.length) delete out[k];
+  for (const k of ["keep", "drop", "captionFixes", "layers"] as const) if (out[k] && !out[k]!.length) delete out[k];
+  if (out.overlayText && !Object.keys(out.overlayText).length) delete out.overlayText;
   return out;
 }
 
@@ -122,6 +132,8 @@ export function editKey(sourceSha: string, s: EditSettings): string {
   for (const k of ["captionFixes", "drop", "keep"] as const) if (s[k]?.length) entries.push([k, s[k]]);
   if (s.look) entries.push(["look", s.look]);
   if (s.instructions) entries.push(["instructions", s.instructions]);
+  if (s.layers?.length) entries.push(["layers", s.layers]);
+  if (s.overlayText && Object.keys(s.overlayText).length) entries.push(["overlayText", s.overlayText]);
   // The file's hash, not its path or id: the same file under another tag is the same edit.
   if (s.resources?.length) entries.push(["resources", s.resources.map((r) => [r.id, r.sha256, r.as])]);
   const canonical = JSON.stringify([EDIT_VERSION, ...entries]);

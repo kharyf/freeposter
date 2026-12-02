@@ -5,6 +5,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { codeDir } from "../../config.ts";
 import { templateParams, type ShotSpec, type TemplateParam } from "../../produce/spec.ts";
+import { isSingleEmoji } from "../overlays/layers.ts";
 import { fancyFontFile, PALETTE } from "./palette.ts";
 
 /** Checks beyond the production schema's: a fixed list of values, a count of separated parts, a single emoji. */
@@ -70,8 +71,6 @@ export function fancyTemplates(): Record<string, FancyTemplate> {
   return (loaded = out);
 }
 
-const graphemes = (s: string) => [...new Intl.Segmenter("en", { granularity: "grapheme" }).segment(s)].map((g) => g.segment);
-
 /** Params checked like a production's Blender template params, plus the Fancy checks; every problem is listed. */
 export function checkParams(t: FancyTemplate, raw: unknown): { params: Record<string, string | number | boolean>; problems: string[] } {
   const problems: string[] = [];
@@ -89,8 +88,7 @@ export function checkParams(t: FancyTemplate, raw: unknown): { params: Record<st
       }
     }
     if (p.emoji) {
-      const g = graphemes(v.trim());
-      if (g.length !== 1 || !/\p{Extended_Pictographic}|\p{Regional_Indicator}/u.test(g[0])) problems.push(`params.${k} must be a single emoji`);
+      if (!isSingleEmoji(v)) problems.push(`params.${k} must be a single emoji`);
     }
   }
   return { params, problems };
