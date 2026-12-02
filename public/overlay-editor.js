@@ -169,13 +169,15 @@
   /** Opens the editor for a custom style. `onSaved` runs after each successful save, so the caller can reload its list. */
   function openOverlayEditor(style, onSaved, opts) {
     var photo = !!opts && opts.mode === "photo"; // one carousel slide: no timing, no exact preview, saved through opts.save
+    // On a photo slide there is no timing: every layer is on for the whole slide, whatever it arrived with.
+    function slideLayer(r) { var it = withDefaults(r); if (photo) { it.l.start = 0; it.l.end = null; it.l.fadeSec = 0; } return it; }
     var dlg = document.createElement("dialog");
     dlg.className = "cp-dialog oe-dialog";
     dlg.setAttribute("aria-labelledby", "oeTitle");
     dlg.innerHTML = SHELL;
     dlg.querySelector("#oeTitle").textContent = photo && opts.title ? opts.title : "Overlays: " + style.name;
     if (photo) {
-      dlg.querySelectorAll("[data-oe-exact]").forEach(function (el) { el.hidden = true; });
+      dlg.querySelectorAll("[data-oe-exact]").forEach(function (el) { el.hidden = true; el.style.display = "none"; }); // .oe-adds is display:flex, which beats [hidden]
       if (opts.background) {
         var bg = dlg.querySelector("[data-oe-frame]").style;
         bg.backgroundImage = "url(" + JSON.stringify(opts.background) + ")";
@@ -190,7 +192,7 @@
     var propsEl = $("[data-oe-props]");
     var opener = document.activeElement;
 
-    var items = (style.layers || []).map(withDefaults);
+    var items = (style.layers || []).map(slideLayer);
     var sel = items.length ? items.length - 1 : -1;
     var dirty = false;
     var assets = {}; // sha256 -> library asset (name, width, height, hasAlpha)
@@ -582,7 +584,7 @@
     // ---- Adding layers.
     function add(raw) {
       if (items.length >= MAX_LAYERS) { showError("[data-oe-add-error]", "A style takes at most " + MAX_LAYERS + " layers."); return false; }
-      items.push(withDefaults(raw));
+      items.push(slideLayer(raw));
       sel = items.length - 1;
       changed();
       return true;
@@ -687,7 +689,7 @@
       saving.then(function (view) {
         // The server's copy, defaults filled in, keeping which side each text was explicitly given.
         var kept = items;
-        items = (view.layers || []).map(function (l, j) { var it = withDefaults(l); if (kept[j]) it.alignSet = kept[j].alignSet; return it; });
+        items = (view.layers || []).map(function (l, j) { var it = slideLayer(l); if (kept[j]) it.alignSet = kept[j].alignSet; return it; });
         dirty = false;
         setStatus("Saved.");
         redraw();
