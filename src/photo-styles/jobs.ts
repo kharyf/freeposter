@@ -28,6 +28,8 @@ export interface JobDeps {
   fetcher?: Fetcher;
   /** the clock, for dropping settled jobs (default: Date.now) */
   now?: () => number;
+  /** deletes a folder and everything in it (default: rmSync recursive); a failure is logged, never thrown */
+  remove?: (path: string) => void;
 }
 
 /** How long a settled job and its slides are kept. */
@@ -60,7 +62,7 @@ export class PhotoStyleJobs {
     this.root = deps.dir ?? join(dataDir, "photo-styles", "jobs");
     this.now = deps.now ?? Date.now;
     // Jobs are in memory only, so folders left from an earlier run belong to no job.
-    rmSync(this.root, { recursive: true, force: true });
+    this.removeDir(this.root);
   }
 
   /** Checks everything that can be checked now (throws Error with a plain message), then makes the slides in the background. */
@@ -99,7 +101,8 @@ export class PhotoStyleJobs {
       settledAt: null,
     };
     this.jobs.set(id, job);
-    void this.run(job, photo.path, sources, slides, edit ? { prompt, model, again: !!input.editAgain } : null);
+    this.run(job, photo.path, sources, slides, edit ? { prompt, model, again: !!input.editAgain } : null)
+      .catch((err) => console.error(`photo style job ${id}: ${(err as Error).message}`));
     return { ...job.view, notes: [...job.view.notes] };
   }
 
@@ -220,7 +223,7 @@ export class PhotoStyleJobs {
         view.state = "failed";
         view.error = (err as Error).message || String(err);
       }
-      rmSync(job.dir, { recursive: true, force: true });
+      this.removeDir(job.dir);
     }
     job.settledAt = this.now();
     job.timer = setTimeout(() => this.drop(job.view.id), KEEP_MS);
@@ -232,7 +235,14 @@ export class PhotoStyleJobs {
     if (!job) return;
     clearTimeout(job.timer);
     this.jobs.delete(id);
-    rmSync(job.dir, { recursive: true, force: true });
+    this.removeDir(job.dir);
+  }
+
+  /** Removes a folder; a file held open (an exiting ffmpeg, antivirus) is logged rather than thrown, so it can't
+   *  crash the server, stop it starting, or keep a job from settling. */
+  private removeDir(path: string) {
+    try { (this.deps.remove ?? ((p: string) => rmSync(p, { recursive: true, force: true })))(path); }
+    catch (err) { console.error(`photo styles: couldn't remove ${path}: ${(err as Error).message}`); }
   }
 
   /** Drops jobs settled more than 24 h ago (the timer does it too; this covers a clock that jumped). */

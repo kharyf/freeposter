@@ -246,3 +246,38 @@ test("settled jobs are dropped after 24 hours", async () => {
   assert.equal(s.jobs.get(v.id), undefined);
   assert.equal(existsSync(slide), false);
 });
+
+test("a folder that can't be removed never stops a job settling or escapes", async () => {
+  let now = Date.now();
+  const tried: string[] = [];
+  const escaped: unknown[] = [];
+  const onEscape = (e: unknown) => escaped.push(e);
+  process.on("unhandledRejection", onEscape);
+  process.on("uncaughtException", onEscape);
+  try {
+    // the constructor's wipe of the jobs folder fails too, and must not throw
+    const s = await setup({
+      now: () => now,
+      remove: (p) => { tried.push(p); throw Object.assign(new Error("EBUSY: resource busy or locked"), { code: "EBUSY" }); },
+      edit: async () => { throw new Fatal("x: WanGP failed:\nboom"); },
+    });
+    assert.equal(tried.length, 1);
+    const photo = await s.add(1, "cake");
+    const failed = await settle(s.jobs, s.jobs.make(input(photo.id, [{ source: { kind: "edited" }, layers: [] }])).id);
+    assert.equal(failed.state, "failed");
+    assert.match(failed.error!, /boom/);
+    assert.equal(tried.length, 2, "the failed job's folder was tried");
+    const ready = await settle(s.jobs, s.jobs.make(input(photo.id, [{ source: { kind: "original" }, layers: [] }])).id);
+    assert.equal(ready.state, "ready", ready.error ?? "");
+    // both jobs settled (settledAt set), so 24 h later get drops them without throwing
+    now += 25 * 3600_000;
+    assert.equal(s.jobs.get(ready.id), undefined);
+    assert.equal(s.jobs.get(failed.id), undefined);
+    assert.equal(tried.length, 4);
+    await new Promise((r) => setTimeout(r, 50));
+    assert.deepEqual(escaped, []);
+  } finally {
+    process.off("unhandledRejection", onEscape);
+    process.off("uncaughtException", onEscape);
+  }
+});
