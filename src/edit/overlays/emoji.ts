@@ -9,7 +9,7 @@ import { imageKind } from "../styles.ts";
 export type Fetcher = (url: string) => Promise<{ ok: boolean; arrayBuffer(): Promise<ArrayBuffer> }>;
 
 /** Pinned to a release tag so the pictures never change under us. */
-const NOTO_BASE = "https://raw.githubusercontent.com/googlefonts/noto-emoji/v2.047/png/512";
+const NOTO_BASE = "https://cdn.jsdelivr.net/gh/googlefonts/noto-emoji@v2.047/png/512";
 
 /** The file name Noto uses for an emoji: its codepoints in hex joined by "_", without the invisible
  *  "show as emoji" selector (U+FE0F), which Noto leaves out of its names. */

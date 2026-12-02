@@ -25,7 +25,7 @@ test("emojiPng fetches once then uses the cache", async () => {
   assert.ok(a && existsSync(a));
   assert.equal(a, b);
   assert.equal(urls.length, 1);
-  assert.equal(urls[0], "https://raw.githubusercontent.com/googlefonts/noto-emoji/v2.047/png/512/emoji_u1f525.png");
+  assert.equal(urls[0], "https://cdn.jsdelivr.net/gh/googlefonts/noto-emoji@v2.047/png/512/emoji_u1f525.png");
   assert.deepEqual(readFileSync(a), bytes);
   assert.deepEqual(readdirSync(join(dataDir, "emoji")).filter((f) => f.endsWith(".part")), []);
 });
