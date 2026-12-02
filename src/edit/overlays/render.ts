@@ -3,7 +3,7 @@
 // overlay filter, so soft, half-transparent edges blend into the video instead of turning into a box.
 // The same graph serves the full render and a one-frame preview.
 import { randomUUID } from "node:crypto";
-import { unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { probe } from "../../media.ts";
 import { clock, escape, SAFE_AREA } from "../captions.ts";
@@ -13,13 +13,14 @@ import type { EditSettings } from "../settings.ts";
 import { filterPath } from "../transcribe.ts";
 import { emojiPng, type Fetcher } from "./emoji.ts";
 import { assFamily, fontsDir } from "./fonts.ts";
-import { anchorPoint, fillLayers, placeBox, type EmojiLayer, type ImageLayer, type Layer, type TextLayer } from "./layers.ts";
+import { anchorPoint, fillLayers, placeBox, textProblem, type EmojiLayer, type ImageLayer, type Layer, type TextLayer } from "./layers.ts";
 import { assetPath } from "./library.ts";
 
 const W = 1080;
 const H = 1920;
-/** The same cap parseLayers puts on text; filled-in placeholders can push a layer past it. */
-const MAX_TEXT = 200;
+/** The tallest a picture is scaled: twice the frame. A sliver-thin image at full width would otherwise be
+ *  hundreds of thousands of pixels tall, gigabytes a frame. */
+const MAX_IMAGE_H = 2 * H;
 
 /** One drawing step, bottom to top: a run of consecutive text layers as one ASS file, or one image or emoji. */
 export type DrawStep =
@@ -30,6 +31,9 @@ export type DrawStep =
 const even = (v: number) => Math.max(2, Math.floor(v / 2) * 2);
 /** Numbers for the filter graph: never exponent notation, at most millisecond precision. */
 const n = (v: number) => String(Number(v.toFixed(3)));
+/** A fade in and out that fits the layer's time on screen: at most half of it each, so the out-fade never starts
+ *  before the layer does (ffmpeg rejects a negative start, failing the whole render). */
+const fadeFor = (l: { start: number; fadeSec: number }, end: number) => Math.max(0, Math.min(l.fadeSec, (end - l.start) / 2));
 
 /**
  * The layers that will actually draw, in order, as drawing steps. Anything that can't be drawn (a missing
@@ -55,8 +59,8 @@ export async function resolveLayers(s: EditSettings, videoSec: number, o: { fetc
     const timed = { ...l, end: Math.min(l.end ?? videoSec, videoSec) };
     if (timed.type === "text") {
       // overlayText is only length-checked when saved, so the filled text gets the checks a written layer gets.
-      if (timed.text.length > MAX_TEXT) { notes.push(`overlay text for layer ${i + 1} is too long`); continue; }
-      if (/\p{Extended_Pictographic}/u.test(timed.text)) { notes.push(`overlay text for layer ${i + 1} contains an emoji`); continue; }
+      const problem = textProblem(timed.text);
+      if (problem) { notes.push(`overlay text for layer ${i + 1} ${problem}`); continue; }
       run.push(timed);
       continue;
     }
@@ -75,9 +79,11 @@ export async function resolveLayers(s: EditSettings, videoSec: number, o: { fetc
       // The file's real size, not the library's record of it, so an old or hand-placed file still scales right.
       const p = await probe(path).catch(() => null);
       if (!p?.width || !p.height) { notes.push(`overlay image ${timed.asset.slice(0, 8)} can't be read`); continue; }
-      const wide = timed.width ?? Math.min(p.width, W);
+      let wide = timed.width ?? Math.min(p.width, W);
+      let tall = (wide * p.height) / p.width;
+      if (tall > MAX_IMAGE_H) { wide = (wide * MAX_IMAGE_H) / tall; tall = MAX_IMAGE_H; }
       w = even(wide);
-      h = even((wide * p.height) / p.width);
+      h = even(tall);
     }
     flush();
     steps.push({ kind: "image", path, layer: timed, w, h });
@@ -89,7 +95,11 @@ export async function resolveLayers(s: EditSettings, videoSec: number, o: { fetc
 /** "#RRGGBB" or "#RRGGBBAA" times an opacity, as an ASS colour. */
 const boxHex = (box: string, opacity: number) => assHex(box.slice(0, 7), (box.length === 9 ? parseInt(box.slice(7), 16) / 255 : 1) * opacity);
 
-/** An ASS file drawing these text layers, each with its own style; earlier layers are drawn underneath. */
+/**
+ * An ASS file drawing these text layers, each with its own style; earlier layers are drawn underneath. Each line's
+ * \an code takes its row from the anchor and its column from `align` (the side of the text on the anchor point,
+ * which multi-line text is justified to); see TextLayer.align.
+ */
 export function buildLayerAss(layers: TextLayer[], videoSec: number): string {
   const styles = layers.map((l, i) => {
     const an = anchorPoint(l).an;
@@ -105,8 +115,8 @@ export function buildLayerAss(layers: TextLayer[], videoSec: number): string {
   });
   const events = layers.map((l, i) => {
     const { x, y, an } = anchorPoint(l);
-    const fade = Math.round(l.fadeSec * 1000);
     const end = Math.min(l.end ?? videoSec, videoSec);
+    const fade = Math.round(fadeFor(l, end) * 1000);
     const text = escape(l.text).replace(/\r?\n/g, "\\N");
     return `Dialogue: ${i},${clock(l.start)},${clock(end)},L${i},,0,0,0,,{\\an${an}\\pos(${x},${y})\\fad(${fade},${fade})}${text}`;
   });
@@ -142,8 +152,9 @@ export function layersGraph(parts: string[], vIn: string, steps: DrawStep[], o: 
       const l = st.layer;
       const end = Math.min(l.end ?? o.videoSec, o.videoSec);
       // format=rgba first: scaling or fading in a format without alpha would flatten soft edges onto black.
-      const fade = l.fadeSec > 0
-        ? `,fade=t=in:st=${n(l.start)}:d=${n(l.fadeSec)}:alpha=1,fade=t=out:st=${n(end - l.fadeSec)}:d=${n(l.fadeSec)}:alpha=1`
+      const f = fadeFor(l, end);
+      const fade = f > 0
+        ? `,fade=t=in:st=${n(l.start)}:d=${n(f)}:alpha=1,fade=t=out:st=${n(Math.max(l.start, end - f))}:d=${n(f)}:alpha=1`
         : "";
       parts.push(`[${input++}:v]format=rgba,scale=${st.w}:${st.h},colorchannelmixer=aa=${n(l.opacity)}${fade}[im${i}]`);
       const { x, y } = l.type === "image" && l.fit === "frame" ? { x: 0, y: 0 } : placeBox(l, st.w, st.h);
@@ -156,22 +167,27 @@ export function layersGraph(parts: string[], vIn: string, steps: DrawStep[], o: 
   return v;
 }
 
-/** ffmpeg input args for the image steps, in order: ["-loop","1","-t",sec,"-i",path] each. */
+/** ffmpeg input args for the image steps, in order: ["-loop","1","-framerate","30","-t",sec,"-i",path] each. */
 export function layerInputArgs(steps: DrawStep[], videoSec: number): string[] {
-  // A looped still gets advancing timestamps, which the fades and enable= need.
-  return steps.flatMap((st) => (st.kind === "image" ? ["-loop", "1", "-t", n(videoSec), "-i", st.path] : []));
+  // A looped still gets advancing timestamps, which the fades and enable= need; at 30 fps, the output's rate,
+  // a fade steps once per frame instead of image2's default 25.
+  return steps.flatMap((st) => (st.kind === "image" ? ["-loop", "1", "-framerate", "30", "-t", n(videoSec), "-i", st.path] : []));
 }
 
 const isImage = (path: string) => /\.(png|jpe?g|webp|bmp)$/i.test(path);
 
 /** One frame at second `t`, drawn over `background` (an image or video path; null = a grey checkerboard), as a PNG. */
-export async function renderPreviewFrame(s: EditSettings, background: string | null, t: number, outPath: string): Promise<{ notes: string[] }> {
+export async function renderPreviewFrame(s: EditSettings, background: string | null, at: number, outPath: string): Promise<{ notes: string[] }> {
+  const duration = background && !isImage(background) ? (await probe(background)).durationSec : 0;
+  // Past a video's end there is no frame to seek to, so show one near its end instead. Half a second back, since
+  // the container's duration can run past the last frame's start (frame length, a longer audio track).
+  const t = duration > 0 ? Math.max(0, Math.min(at, duration - 0.5)) : at;
   // Layers run to the end of the video; with no video length to go by, end a few seconds after t, past the
   // longest fade-out, so a layer showing at t isn't caught fading out.
-  const duration = background && !isImage(background) ? (await probe(background)).durationSec : 0;
   const videoSec = duration > t ? duration : t + 3;
   const { steps, notes } = await resolveLayers(s, videoSec);
   const assFiles: string[] = [];
+  try { unlinkSync(outPath); } catch { /* no old frame */ } // so the check below can't pass on a stale file
   try {
     for (const st of steps) {
       if (st.kind !== "ass") continue;
@@ -195,6 +211,8 @@ export async function renderPreviewFrame(s: EditSettings, background: string | n
       ...bgInput, ...layerInputArgs(steps, videoSec),
       "-filter_complex", parts.join(";"), "-map", "[vout]", "-frames:v", "1", "-update", "1", outPath,
     ], 0);
+    // ffmpeg exits cleanly having written nothing when there's no frame at t; say so rather than leave no file.
+    if (!existsSync(outPath)) throw new Error(`no frame at ${n(t)}s to preview`);
   } finally {
     for (const f of assFiles) try { unlinkSync(f); } catch { /* already gone */ }
   }

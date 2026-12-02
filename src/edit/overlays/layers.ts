@@ -35,6 +35,11 @@ export interface TextLayer extends LayerBase {
   box: string | null;
   bold: boolean;
   italic: boolean;
+  /**
+   * Which side of the text block sits on the anchor point: the horizontal part of the ASS \an code, and
+   * multi-line text is justified to that side too. The vertical part comes from `anchor`, so anchor "top" with
+   * align "left" is \an7 at the top anchor point.
+   */
   align: "left" | "center" | "right";
 }
 
@@ -61,7 +66,8 @@ export const MAX_LAYERS = 20;
 const W = 1080;
 const H = 1920;
 const MAX_SECONDS = 86400;
-const MAX_TEXT = 200;
+/** The longest a text layer's text may be, before and after its placeholders are filled. */
+export const MAX_TEXT = 200;
 const MAX_PLACEHOLDERS = 20;
 const ANCHORS: readonly Anchor[] = ["top-left", "top", "top-right", "left", "center", "right", "bottom-left", "bottom", "bottom-right"];
 
@@ -73,7 +79,21 @@ export function isSingleEmoji(s: string): boolean {
   return g.length === 1 && /\p{Extended_Pictographic}|\p{Regional_Indicator}/u.test(g[0]);
 }
 
-const COMMON_KEYS = ["start", "end", "anchor", "x", "y", "opacity", "fadeSec", "safe"];
+const EMOJI = "contains an emoji";
+
+/**
+ * What's wrong with a text layer's text, as the end of a sentence ("is too long"), or null. Checked when a layer
+ * is written and again once its placeholders are filled, since per-post text can make a good layer bad.
+ */
+export function textProblem(text: string): string | null {
+  if (!text.trim()) return "is empty";
+  if (text.length > MAX_TEXT) return "is too long";
+  // libass can't draw colour emoji; they belong in an emoji layer.
+  if (/\p{Extended_Pictographic}/u.test(text)) return EMOJI;
+  return null;
+}
+
+const COMMON_KEYS =["start", "end", "anchor", "x", "y", "opacity", "fadeSec", "safe"];
 const TEXT_DEFAULTS = {
   font: "Montserrat", size: 96, color: "#FFFFFF", outlineColor: "#000000", outline: 6, shadow: 0,
   box: null, bold: true, italic: false, align: "center",
@@ -126,8 +146,9 @@ function parseLayer(raw: unknown, i: number): Layer {
 
   if (type === "text") {
     const text = r.text;
-    if (typeof text !== "string" || !text.trim() || text.length > MAX_TEXT) throw new Error(`${where} text must be 1 to ${MAX_TEXT} characters`);
-    if (/\p{Extended_Pictographic}/u.test(text)) throw new Error(`${where} text can't hold an emoji: put emoji in an emoji layer`);
+    const problem = typeof text === "string" ? textProblem(text) : "is missing";
+    if (problem === EMOJI) throw new Error(`${where} text ${problem}: put emoji in an emoji layer`);
+    if (problem || typeof text !== "string") throw new Error(`${where} text ${problem}: it must be 1 to ${MAX_TEXT} characters`);
     const align = get("align", TEXT_DEFAULTS.align);
     if (align !== "left" && align !== "center" && align !== "right") throw new Error(`${where} align must be left, center or right`);
     const font = get("font", TEXT_DEFAULTS.font);
@@ -227,11 +248,16 @@ export function placeBox(l: Placement, w: number, h: number): { x: number; y: nu
 /** ASS alignment numbers (\an) by anchor: 1-3 bottom, 4-6 middle, 7-9 top, each left to right. */
 const AN: Record<Anchor, number> = { "bottom-left": 1, bottom: 2, "bottom-right": 3, left: 4, center: 5, right: 6, "top-left": 7, top: 8, "top-right": 9 };
 
-/** The point a text line is pinned to (\pos) with its \an alignment; clamped into SAFE_AREA when safe. */
-export function anchorPoint(l: Placement): { x: number; y: number; an: number } {
+const ALIGN_COL = { left: 0, center: 1, right: 2 } as const;
+
+/**
+ * The point a text line is pinned to (\pos) with its \an alignment; clamped into SAFE_AREA when safe. The \an
+ * row comes from the anchor; its column from `align` when given (see TextLayer.align), else from the anchor.
+ */
+export function anchorPoint(l: Placement & { align?: TextLayer["align"] }): { x: number; y: number; an: number } {
   const x = Math.round(col(l.anchor) * W + l.x);
   const y = Math.round(row(l.anchor) * H + l.y);
-  return l.safe
-    ? { x: clamp(x, SAFE.left, SAFE.right), y: clamp(y, SAFE.top, SAFE.bottom), an: AN[l.anchor] }
-    : { x, y, an: AN[l.anchor] };
+  const rowStart = row(l.anchor) === 0 ? 7 : row(l.anchor) === 1 ? 1 : 4;
+  const an = l.align ? rowStart + ALIGN_COL[l.align] : AN[l.anchor];
+  return l.safe ? { x: clamp(x, SAFE.left, SAFE.right), y: clamp(y, SAFE.top, SAFE.bottom), an } : { x, y, an };
 }

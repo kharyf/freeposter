@@ -74,7 +74,46 @@ test("layersGraph keeps pictures RGBA and fades them by alpha", async () => {
   assert.match(parts[0], /^\[v\]ass=filename='C\\:\/x\/a\.ass':fontsdir='.*'\[ov0\]$/);
   assert.equal(parts[1], "[2:v]format=rgba,scale=20:20,colorchannelmixer=aa=0.8,fade=t=in:st=1:d=0.5:alpha=1,fade=t=out:st=2.5:d=0.5:alpha=1[im1]");
   assert.equal(parts[2], "[ov0][im1]overlay=x=10:y=20:enable='between(t,1,3)':format=auto:eof_action=pass[ov1]");
-  assert.deepEqual(layerInputArgs(steps, 4), ["-loop", "1", "-t", "4", "-i", (steps[1] as any).path]);
+  assert.deepEqual(layerInputArgs(steps, 4), ["-loop", "1", "-framerate", "30", "-t", "4", "-i", (steps[1] as any).path]);
+});
+
+test("align sets the column of the \\an code, the anchor its row", () => {
+  const ass = (anchor: string, align: string) => buildLayerAss(parseLayers([{ type: "text", text: "hi", anchor, align }]) as any, 4);
+  assert.ok(ass("bottom", "left").includes("{\\an1\\pos(540,"));
+  assert.ok(ass("top", "left").includes("{\\an7\\pos(540,"));
+  assert.ok(ass("center", "right").includes("{\\an6\\pos(540,960)"));
+  assert.ok(ass("top-right", "center").includes("{\\an8\\pos("));
+});
+
+test("a fade longer than the layer is shortened to fit", async () => {
+  const sha = await asset("f.png", "color=red:s=20x20");
+  const s = withLayers([
+    { type: "text", text: "quick", start: 0, end: 1, fadeSec: 2 },
+    { type: "image", asset: sha, start: 0, end: 1, fadeSec: 2 },
+  ]);
+  const { steps } = await resolveLayers(s, 4);
+  assert.ok(steps[0].kind === "ass" && steps[0].ass.includes("\\fad(500,500)"));
+  const parts: string[] = [];
+  layersGraph(parts, "[v]", steps, { firstInput: 1, videoSec: 4, assFiles: ["a.ass"] });
+  assert.ok(parts[1].includes("fade=t=in:st=0:d=0.5:alpha=1,fade=t=out:st=0.5:d=0.5:alpha=1"), parts[1]);
+  // ffmpeg used to reject the negative out-fade start, failing the render.
+  const { file } = await frame(s, black, 0.5);
+  assert.ok(pixelAt(file, 0, 540, 960).length === 3);
+});
+
+test("a very tall image is capped at twice the frame height", async () => {
+  const sha = await asset("sliver.png", "color=red:s=8x4096");
+  const { steps } = await resolveLayers(withLayers([{ type: "image", asset: sha, width: 1080 }]), 4);
+  assert.ok(steps[0].kind === "image");
+  assert.equal(steps[0].h, 3840);
+  assert.equal(steps[0].w, 6); // 1080 * 3840 / 552960 = 7.5, down to even
+});
+
+test("a preview past the end of the video shows its last frame", async () => {
+  const red = await asset("late.png", "color=red:s=100x100");
+  const { file } = await frame(withLayers([{ type: "image", asset: red, fit: "frame" }]), black, 10);
+  const [r] = pixelAt(file, 0, 5, 5);
+  assert.ok(r > 200);
 });
 
 test("resolveLayers skips late layers and missing placeholders", async () => {
