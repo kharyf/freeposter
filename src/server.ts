@@ -6,7 +6,7 @@ import { createReadStream, existsSync, readFileSync, statSync, unlinkSync, write
 import { join } from "node:path";
 import { accountSets, createAccountSet, defaultSetId, deleteAccountSet, noteSignInSet, placeInSet, takeSignInSet, defaultTikTokPrefs, renameAccountSet, setDefaultSet, setDefaultTikTokPrefs, setSharing, setToken, sharedFrom, sharingPairs, type Sharing } from "./accounts.ts";
 import { calendar, campaignPlan, postOutcome } from "./calendar.ts";
-import { allStyles, createStyle, defaultStyleId, deleteStyle, fancyToolNote, hasSample, type ToolHealth, MAX_THUMBNAIL_BYTES, sampleVideoPath, saveThumbnail, setDefaultStyle, STYLE_STEPS, styleById, styleToken, thumbnail, thumbnailProblem, thumbnailSvg, uploadedThumbnail, isPhotoStyle } from "./edit/styles.ts";
+import { allStyles, createStyle, defaultStyleId, deleteStyle, fancyToolNote, hasSample, type ToolHealth, MAX_THUMBNAIL_BYTES, sampleVideoPath, saveThumbnail, setDefaultStyle, setStyleLayers, STYLE_STEPS, styleById, styleToken, thumbnail, thumbnailProblem, thumbnailSvg, uploadedThumbnail, isPhotoStyle } from "./edit/styles.ts";
 import * as openrouter from "./ai/openrouter.ts";
 import { AI_JOBS, PROVIDER_IDS, type AiJob, type ProviderId } from "./ai/providers.ts";
 import type { AiService } from "./ai/router.ts";
@@ -147,6 +147,7 @@ export function buildServer(store: Store, runner: Runner, publishers: Record<Pla
       /** a Slideshow style: a campaign row with it posts photos, its length counting them */
       photos: isPhotoStyle(s),
       steps: Object.fromEntries(STYLE_STEPS.map((step) => [step.key, s.settings[step.key]])),
+      layers: s.settings.layers ?? [],
       isDefault: s.id === defaultStyle,
       hasSample: hasSample(s.id),
       // Changes when a new image is given, so the window doesn't show an old one from its cache.
@@ -832,9 +833,11 @@ export function buildServer(store: Store, runner: Runner, publishers: Record<Pla
       }
       let steps: unknown;
       try { steps = fields.steps ? JSON.parse(fields.steps) : undefined; } catch { throw new Error("steps must be JSON"); }
+      let layers: unknown;
+      try { layers = fields.layers ? JSON.parse(fields.layers) : undefined; } catch { throw new Error("layers must be JSON"); }
       const imageProblem = image ? thumbnailProblem(image) : null;
       if (imageProblem) throw new Error(imageProblem);
-      const made = createStyle(store, { name: fields.name ?? "", description: fields.description, steps: steps as never });
+      const made = createStyle(store, { name: fields.name ?? "", description: fields.description, steps: steps as never, layers });
       if (typeof made === "string") throw new Error(made);
       if (image) saveThumbnail(made.id, image);
       if (fields.makeDefault === "true") setDefaultStyle(store, made.id);
@@ -842,6 +845,13 @@ export function buildServer(store: Store, runner: Runner, publishers: Record<Pla
     } catch (err) {
       return reply.code(400).send({ error: (err as Error).message });
     }
+  });
+
+  // Replaces a custom style's overlay layers: { layers: [...] }; an empty list removes them.
+  app.put<{ Params: { id: string }; Body: { layers?: unknown } }>("/api/styles/:id/layers", async (req, reply) => {
+    const made = setStyleLayers(store, req.params.id, (req.body ?? {}).layers);
+    if (typeof made === "string") return reply.code(made === "no such editing style" ? 404 : 400).send({ error: made });
+    return styleViews().find((s) => s.id === made.id);
   });
 
   app.delete<{ Params: { id: string } }>("/api/styles/:id", async (req, reply) => {

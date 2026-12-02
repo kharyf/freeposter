@@ -6,12 +6,13 @@ import { test } from "node:test";
 import { createAccountSet, setNameProblem } from "../src/accounts.ts";
 import { config, dataDir } from "../src/config.ts";
 import { DEFAULT_EDIT } from "../src/edit/settings.ts";
-import { allStyles, createStyle, defaultStyleId, deleteStyle, fancyToolNote, migrateFancyStyle, saveThumbnail, uploadedThumbnail, sampleVideoPath, setDefaultStyle, styleById, styleNameProblem, thumbnail, thumbnailSvg, type EditingStyle } from "../src/edit/styles.ts";
+import { addAsset } from "../src/edit/overlays/library.ts";
+import { allStyles, createStyle, defaultStyleId, deleteStyle, fancyToolNote, migrateFancyStyle, saveThumbnail, uploadedThumbnail, sampleVideoPath, setDefaultStyle, setStyleLayers, styleById, styleNameProblem, thumbnail, thumbnailSvg, type EditingStyle } from "../src/edit/styles.ts";
 import { publishers } from "../src/platforms/index.ts";
 import { ReviewService } from "../src/review/service.ts";
 import { Runner } from "../src/runner.ts";
 import { buildServer, fancyHealthCheck } from "../src/server.ts";
-import { multipart, newStore, tmp } from "./helpers.ts";
+import { makeVideo, multipart, newStore, tmp } from "./helpers.ts";
 
 /** A real 1x1 PNG. */
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=", "base64");
@@ -411,4 +412,86 @@ test("when every graphics tool is healthy, Fancy has no tool note", async () => 
   const { app } = server(producer);
   const fancy = (await app.inject("/api/styles")).json().styles.find((s: any) => s.id === "fancy");
   assert.equal(fancy.toolNote, null);
+});
+
+// ---- styles that carry overlay layers ----
+
+const RGBA = readFileSync(makeVideo(tmp(), "layer.png", ["-f", "lavfi", "-i", "color=red@0.5:s=40x40,format=rgba", "-frames:v", "1"]));
+const libraryImage = async (store: ReturnType<typeof newStore>) => {
+  const a = await addAsset(store, "logo", RGBA);
+  assert.equal(typeof a, "object", String(a));
+  return (a as { sha256: string }).sha256;
+};
+
+test("createStyle with layers stores them", async () => {
+  const store = newStore();
+  const asset = await libraryImage(store);
+  const style = made(createStyle(store, { name: "Branded", layers: [{ type: "text", text: "hi" }, { type: "image", asset }] }));
+  assert.equal(style.settings.layers?.length, 2);
+  assert.equal(styleById(store, "branded")?.settings.layers?.[0].type, "text");
+  assert.equal(made(createStyle(store, { name: "Plain" })).settings.layers, undefined);
+});
+
+test("createStyle rejects an unknown image", () => {
+  const store = newStore();
+  const asset = "ab".repeat(32);
+  const r = createStyle(store, { name: "Branded", layers: [{ type: "image", asset }] });
+  assert.equal(r, "overlay image abababab isn't in the Overlay Library");
+  assert.match(createStyle(store, { name: "Branded", layers: "nope" }) as string, /must be a list/);
+  assert.equal(allStyles(store).length, 3, "nothing saved");
+});
+
+test("setStyleLayers refuses built-ins and deleted styles", () => {
+  const store = newStore();
+  assert.equal(setStyleLayers(store, "basic", []), "built-in styles can't be changed; add a style from it instead");
+  made(createStyle(store, { name: "Mine" }));
+  const set = made(setStyleLayers(store, "mine", [{ type: "emoji", emoji: "🔥" }]));
+  assert.equal(set.settings.layers?.length, 1);
+  assert.equal(made(setStyleLayers(store, "mine", [])).settings.layers, undefined, "empty removes them");
+  assert.match(setStyleLayers(store, "mine", [{ type: "bogus" }]) as string, /type must be/);
+  deleteStyle(store, "mine");
+  assert.equal(setStyleLayers(store, "mine", []), "no such editing style");
+});
+
+test("PUT /api/styles/:id/layers round-trips", async () => {
+  const { store, app } = server();
+  const asset = await libraryImage(store);
+  made(createStyle(store, { name: "Mine" }));
+  const put = (id: string, payload: unknown) => app.inject({ method: "PUT", url: `/api/styles/${id}/layers`, payload: payload as never });
+  let res = await put("mine", { layers: [{ type: "text", text: "hello" }, { type: "image", asset }] });
+  assert.equal(res.statusCode, 200, res.body);
+  assert.equal(res.json().layers.length, 2);
+  const listed = (await app.inject("/api/styles")).json().styles.find((s: any) => s.id === "mine");
+  assert.equal(listed.layers[0].text, "hello");
+  assert.deepEqual((await app.inject("/api/styles")).json().styles[0].layers, []);
+  res = await put("mine", { layers: [{ type: "image", asset: "cd".repeat(32) }] });
+  assert.equal(res.statusCode, 400);
+  assert.match(res.json().error, /Overlay Library/);
+  assert.equal((await put("basic", { layers: [] })).statusCode, 400);
+  assert.equal((await put("nope", { layers: [] })).statusCode, 404);
+  // POST accepts a layers field too
+  res = await app.inject({ method: "POST", url: "/api/styles", ...multipart({ name: "Posted", layers: JSON.stringify([{ type: "text", text: "x" }]) }) });
+  assert.equal(res.statusCode, 200, res.body);
+  assert.equal(styleById(store, "posted")?.settings.layers?.length, 1);
+});
+
+test("set_style_layers via MCP", async () => {
+  const { store, app } = server();
+  const asset = await libraryImage(store);
+  let id = 0;
+  const call = async (name: string, args: Record<string, unknown> = {}) =>
+    (await app.inject({ method: "POST", url: "/mcp?profile=full", headers: { host: `localhost:${config.port}` }, payload: { jsonrpc: "2.0", id: ++id, method: "tools/call", params: { name, arguments: args } } })).json().result;
+  let r = await call("add_editing_style", { name: "Branded", layers: [{ type: "image", asset }] });
+  assert.equal(r.isError, undefined, JSON.stringify(r));
+  assert.equal(r.structuredContent.style.layers.length, 1);
+  r = await call("add_editing_style", { name: "Bad", layers: [{ type: "image", asset: "ef".repeat(32) }] });
+  assert.equal(r.isError, true);
+  assert.match(r.content[0].text, /Overlay Library/);
+  r = await call("set_style_layers", { style_id: "branded", layers: [{ type: "text", text: "new" }] });
+  assert.equal(r.isError, undefined, JSON.stringify(r));
+  assert.equal(r.structuredContent.style.layers[0].text, "new");
+  assert.equal((await call("list_editing_styles")).structuredContent.styles.find((s: any) => s.id === "branded").layers.length, 1);
+  r = await call("set_style_layers", { style_id: "basic", layers: [] });
+  assert.equal(r.isError, true);
+  assert.match(r.content[0].text, /built-in/);
 });

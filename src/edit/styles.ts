@@ -10,6 +10,8 @@ import { isRaw, looksLikeDate, looksLikeTime } from "../drive/filename.ts";
 import { CARD_FONT_TTF_BASE64 } from "./fancy/card-font.ts";
 import { PALETTE } from "./fancy/palette.ts";
 import { fancyTemplates } from "./fancy/templates.ts";
+import { parseLayers, type Layer } from "./overlays/layers.ts";
+import { assetPath } from "./overlays/library.ts";
 import { DEFAULT_EDIT, type EditSettings } from "./settings.ts";
 
 export interface EditingStyle {
@@ -183,6 +185,18 @@ export interface NewStyle {
   name: string;
   description?: string;
   steps?: Partial<Record<StepKey, boolean>>;
+  /** overlay layers every video edited in this style gets; checked by parseLayers */
+  layers?: unknown;
+}
+
+/** Layers checked, and every library image they use known. Returns the layers, or why not (as text). */
+function checkedLayers(raw: unknown): Layer[] | string {
+  let layers: Layer[];
+  try { layers = parseLayers(raw); } catch (err) { return (err as Error).message; }
+  for (const l of layers) {
+    if (l.type === "image" && !assetPath(l.asset)) return `overlay image ${l.asset.slice(0, 8)} isn't in the Overlay Library`;
+  }
+  return layers;
 }
 
 /** A style's steps, checked: only the five switches (keep/drop/caption fixes belong to one video, not a style). */
@@ -217,9 +231,32 @@ export function createStyle(store: Store, input: NewStyle): EditingStyle | strin
   if (description.length > MAX_DESCRIPTION) return `a style's description is at most ${MAX_DESCRIPTION} characters`;
   let settings: EditSettings;
   try { settings = styleSettings(input.steps); } catch (err) { return (err as Error).message; }
+  if (input.layers !== undefined && input.layers !== null) {
+    const layers = checkedLayers(input.layers);
+    if (typeof layers === "string") return layers;
+    if (layers.length) settings.layers = layers;
+  }
   const style: SavedStyle = { id: newId(store, name), name, description, settings, createdAt: Date.now() };
   store.setPref(CUSTOM_PREF, [...saved(store), style]);
   removeThumbnail(style.id); // a leftover from a database since replaced would otherwise show as its own
+  return asStyle(style);
+}
+
+/**
+ * Replaces the layers of a style the user added (an empty list takes them all off). The style, or why not. Videos
+ * already given the style keep the layers they were edited with.
+ */
+export function setStyleLayers(store: Store, id: string, layers: unknown): EditingStyle | string {
+  if (BUILT_IN_STYLES.some((s) => s.id === id)) return "built-in styles can't be changed; add a style from it instead";
+  const all = saved(store);
+  const style = all.find((s) => s.id === id && !s.deleted);
+  if (!style) return "no such editing style";
+  const checked = checkedLayers(layers);
+  if (typeof checked === "string") return checked;
+  const settings = { ...style.settings };
+  if (checked.length) settings.layers = checked; else delete settings.layers;
+  style.settings = settings;
+  store.setPref(CUSTOM_PREF, all);
   return asStyle(style);
 }
 

@@ -24,7 +24,7 @@ import { createEditFor, isManifestSource } from "./edit/create.ts";
 import { parseEditSettings } from "./edit/settings.ts";
 import { setIdFrom } from "./resources/routes.ts";
 import { parseRefs } from "./resources/use.ts";
-import { allStyles, createStyle, defaultStyleId, saveThumbnail, setDefaultStyle, STYLE_STEPS, styleToken, thumbnailProblem, uploadedThumbnail, type EditingStyle } from "./edit/styles.ts";
+import { allStyles, createStyle, defaultStyleId, saveThumbnail, setDefaultStyle, setStyleLayers, STYLE_STEPS, styleToken, thumbnailProblem, uploadedThumbnail, type EditingStyle } from "./edit/styles.ts";
 import { EVENT_TYPES, eventView, nextEvent } from "./notify.ts";
 import type { ReviewService, ReviewRequest } from "./review/service.ts";
 import { REVIEW_STATES, type ReviewState } from "./review/store.ts";
@@ -203,6 +203,7 @@ export function mcpTools(store: Store, runner: Runner, publishers: Record<Platfo
     steps: Object.fromEntries(STYLE_STEPS.map((step) => [step.key, st.settings[step.key]])),
     thumbnail_url: `${config.baseUrl}/api/styles/${encodeURIComponent(st.id)}/thumbnail`,
     custom_thumbnail: uploadedThumbnail(st.id) !== null,
+    layers: st.settings.layers ?? [],
   });
 
   const tools: Tool[] = [
@@ -511,6 +512,7 @@ export function mcpTools(store: Store, runner: Runner, publishers: Record<Platfo
             additionalProperties: false,
           },
           thumbnail_path: { type: "string", description: "Absolute path of a PNG, JPEG or WebP image on this computer (up to 5 MB) showing an example of the style, ideally 9:16. Leave it out and FreePoster draws one from the steps." },
+          layers: { type: "array", items: { type: "object" }, description: "Overlay layers (text, emoji, transparent images from the Overlay Library) burned into every video edited in this style: a list of up to 20, as in create_edit's settings.layers." },
           make_default: { type: "boolean", default: false, description: "Make it the style Drive videos get when their name gives none. Only when the user asks." },
         },
         required: ["name"],
@@ -529,11 +531,31 @@ export function mcpTools(store: Store, runner: Runner, publishers: Record<Platfo
           const problem = thumbnailProblem(image);
           if (problem) throw new ToolError(problem);
         }
-        const made = createStyle(store, { name, description, steps: args.steps as never });
+        const made = createStyle(store, { name, description, steps: args.steps as never, layers: args.layers });
         if (typeof made === "string") throw new ToolError(made);
         if (image) saveThumbnail(made.id, image);
         if (makeDefault) setDefaultStyle(store, made.id);
         return { style: styleView(made), next: `Tell the user it's on the Editing Styles tab, and that a Drive video named like Name_11.1.26_5.30.pm_${styleToken(made)}.mp4 is edited this way.` };
+      },
+    },
+    {
+      name: "set_style_layers",
+      title: "Set an editing style's overlay layers",
+      description: "Replaces the overlay layers of an editing style the user added (not a built-in one), so every video edited in it gets them: premade overlays. An empty list removes them. Image layers use the sha256 of an image in the Overlay Library. Videos already edited keep the layers they had.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          style_id: { type: "string", description: "The style's id, from list_editing_styles." },
+          layers: { type: "array", items: { type: "object" }, description: "Up to 20 layers, as in create_edit's settings.layers; [] removes them all." },
+        },
+        required: ["style_id", "layers"],
+        additionalProperties: false,
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      async run(args) {
+        const made = setStyleLayers(store, str(args, "style_id"), args.layers);
+        if (typeof made === "string") throw new ToolError(made);
+        return { style: styleView(made) };
       },
     },
     {
