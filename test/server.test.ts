@@ -75,6 +75,16 @@ test("GET /campaign-rows.js serves the rules file", async () => {
   await app.close();
 });
 
+test("GET /overlay-library.js serves the Overlay Library script", async () => {
+  const store = newStore();
+  const app = buildServer(store, new Runner(store, real, tmp()), real);
+  const res = await app.inject({ method: "GET", url: "/overlay-library.js" });
+  assert.equal(res.statusCode, 200);
+  assert.match(String(res.headers["content-type"]), /text\/javascript/);
+  assert.match(res.body, /mountOverlayLibrary/);
+  await app.close();
+});
+
 test("GET /api/console returns captured lines; /console-view.js is served", async () => {
   const store = newStore();
   const app = buildServer(store, new Runner(store, real, tmp()), real);

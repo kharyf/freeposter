@@ -306,6 +306,25 @@
   .res-card .res-actions { display: flex; gap: 6px; justify-content: flex-end; }
   .res-card .res-actions button { padding: 2px 8px; font-size: 12px; }
   .res-uploading { font-size: 12px; color: var(--muted); }
+  /* ---- Overlay Library ---- */
+  .ol-section { margin-top: 26px; padding-top: 16px; border-top: 1px solid var(--line); }
+  .ol-section h3 { margin: 0 0 4px; font-size: 17px; }
+  .ol-lib { border: 1px dashed transparent; border-radius: 8px; padding: 4px; }
+  .ol-lib.dragging { border-color: var(--accent); }
+  .ol-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 14px; }
+  .ol-card { margin: 0; display: grid; gap: 4px; align-content: start; font-size: 13px; }
+  .ol-card .ol-pick { all: unset; display: grid; gap: 4px; cursor: pointer; border-radius: 8px; }
+  .ol-card .ol-pick:focus-visible .ol-thumb, .ol-card .ol-pick:hover .ol-thumb { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .ol-thumb { aspect-ratio: 1; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; display: grid; place-items: center;
+    --ck-a: #fff; --ck-b: #cfcfcf;
+    background: repeating-conic-gradient(var(--ck-b) 0% 25%, var(--ck-a) 0% 50%) 0 0 / 16px 16px; }
+  @media (prefers-color-scheme: dark) { .ol-thumb { --ck-a: #4a4945; --ck-b: #2e2d2b; } }
+  .ol-thumb img { max-width: 100%; max-height: 100%; object-fit: contain; display: block; }
+  .ol-name { font-weight: 600; overflow-wrap: anywhere; }
+  .ol-badge { justify-self: start; font-size: 11px; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--warn); color: var(--warn); }
+  .ol-actions { display: flex; justify-content: flex-end; }
+  .ol-actions button { padding: 2px 8px; font-size: 12px; }
+  dialog.ol-dialog { max-width: min(760px, calc(100vw - 32px)); width: 100%; max-height: 85vh; overflow: auto; }
   /* ---- Editing Styles tab ---- */
   .styles-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 20px; }
   .style-card { margin: 0; }
@@ -748,8 +767,13 @@
 </div>
 
 <div id="resources" class="panel page" data-tab="resources" role="tabpanel" aria-label="Resources" hidden>
-  <p class="muted">Text, audio, images and videos kept for each account set. An edit uses a resource only when you tag it (<code>@tag</code>).</p>
+  <p class="muted">The text, audio, images and videos above are kept for each account set. An edit uses a resource only when you tag it (<code>@tag</code>).</p>
   <div id="resourcesBody"></div>
+  <section class="ol-section">
+    <h3>Overlay Library</h3>
+    <p class="muted">Transparent PNG and WebP images for overlays. Every account set and editing style can use them.</p>
+    <div id="overlayLibrary"></div>
+  </section>
 </div>
 
 <div id="calendar" class="panel page" data-tab="calendar" role="tabpanel" aria-label="Calendar" hidden>
@@ -817,6 +841,7 @@
 </div>
 <script src="/layout.js"></script>
 <script src="/campaign-rows.js"></script>
+<script src="/overlay-library.js"></script>
 <script src="/console-view.js"></script>
 <script>
 const COLORS = { tiktok: "var(--tiktok)", instagram: "var(--instagram)", facebook: "var(--facebook)", x: "var(--x)", youtube: "var(--youtube)" };
@@ -3040,6 +3065,7 @@ function resourceCard(r) {
 }
 
 async function showResources() {
+  void window.mountOverlayLibrary($("overlayLibrary"));
   let sets;
   try { ({ sets } = await (await fetch("/api/resources")).json()); } catch { return; }
   $("resourcesBody").innerHTML = sets.map((s) => `
