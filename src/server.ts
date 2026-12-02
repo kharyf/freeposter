@@ -18,6 +18,7 @@ import type { SignIn, Store } from "./db.ts";
 import { sendFile } from "./send-file.ts";
 import { registerResourceRoutes, setIdFrom } from "./resources/routes.ts";
 import { registerOverlayRoutes } from "./edit/overlays/routes.ts";
+import { registerPhotoStyleRoutes } from "./photo-styles/routes.ts";
 import { ResourceStore } from "./resources/store.ts";
 import { mcpTools, registerMcp, trustedRequest } from "./mcp.ts";
 import { registerAgentApi } from "./api/routes.ts";
@@ -796,6 +797,7 @@ export function buildServer(store: Store, runner: Runner, publishers: Record<Pla
 
   registerResourceRoutes(app, store, resources);
   registerOverlayRoutes(app, store);
+  registerPhotoStyleRoutes(app, store, { resources, gpu: producer ? (fn, o) => producer.waitForGpu(fn, o) : (fn) => fn() });
 
   // ---- editing styles: the built-in ones and the ones the user adds, each with a thumbnail ----
 

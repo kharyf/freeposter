@@ -1,0 +1,86 @@
+// Photo Style HTTP routes: the library of styles, and making slides from one over HTTP.
+import "./isolated-home.ts";
+import assert from "node:assert/strict";
+import { copyFileSync } from "node:fs";
+import { join } from "node:path";
+import { test } from "node:test";
+import Fastify from "fastify";
+import { coverImage } from "../src/photo-styles/images.ts";
+import { PhotoStyleJobs, type JobDeps } from "../src/photo-styles/jobs.ts";
+import { registerPhotoStyleRoutes } from "../src/photo-styles/routes.ts";
+import { registerResourceRoutes } from "../src/resources/routes.ts";
+import { ResourceStore } from "../src/resources/store.ts";
+import { makeVideo, newStore, tmp } from "./helpers.ts";
+
+const dir = tmp();
+const greenPng = makeVideo(dir, "green.png", ["-f", "lavfi", "-i", "color=c=green:s=200x200", "-frames:v", "1"]);
+const photoPng = makeVideo(dir, "photo.png", ["-f", "lavfi", "-i", "testsrc2=s=800x600", "-frames:v", "1"]);
+
+async function server() {
+  const store = newStore();
+  const resources = new ResourceStore(store);
+  const edit: JobDeps["edit"] = async (_b, _p, out) => { await coverImage(greenPng, out); };
+  const deps: JobDeps = { resources, gpu: (fn) => fn(), edit, model: () => "test-model", dir: join(tmp(), "jobs") };
+  const app = Fastify();
+  registerResourceRoutes(app, store, resources);
+  registerPhotoStyleRoutes(app, store, { ...deps, jobs: new PhotoStyleJobs(deps) });
+  const copy = join(dir, `copy-${Math.random().toString(16).slice(2)}.png`);
+  copyFileSync(photoPng, copy);
+  const photo = await resources.addFile(1, copy, "cake.png", { tag: "cake" });
+  if (typeof photo === "string") throw new Error(photo);
+  return { app, photo };
+}
+
+const slides = [{ source: { kind: "edited" }, layers: [] }, { source: { kind: "zoom", of: 0, percent: 50 }, layers: [] }];
+
+test("styles make a CRUD round trip, and a bad one is a 400", async () => {
+  const { app } = await server();
+  const made = await app.inject({ method: "POST", url: "/api/photo-styles", payload: { name: "Wrap", prompt: "wrap it", slides } });
+  assert.equal(made.statusCode, 200, made.body);
+  const id = made.json().id;
+  const list = (await app.inject({ url: "/api/photo-styles" })).json();
+  assert.deepEqual(list.styles.map((s: { id: string }) => s.id), [id]);
+  assert.equal(typeof list.editModel, "string");
+  const put = await app.inject({ method: "PUT", url: `/api/photo-styles/${id}`, payload: { name: "Wrap 2" } });
+  assert.equal(put.json().name, "Wrap 2");
+  assert.equal((await app.inject({ method: "PUT", url: "/api/photo-styles/nope", payload: { name: "x" } })).statusCode, 404);
+  const bad = await app.inject({ method: "POST", url: "/api/photo-styles", payload: { name: "Bad", prompt: "p", slides: [{ source: { kind: "edited" }, layers: [] }, { source: { kind: "zoom", of: 1, percent: 50 }, layers: [] }] } });
+  assert.equal(bad.statusCode, 400);
+  assert.match(bad.json().error, /earlier slide/);
+  assert.deepEqual((await app.inject({ method: "DELETE", url: `/api/photo-styles/${id}` })).json(), { ok: true });
+  assert.equal((await app.inject({ method: "DELETE", url: `/api/photo-styles/${id}` })).statusCode, 404);
+  assert.equal((await app.inject({ url: "/api/photo-styles" })).json().styles.length, 0);
+});
+
+test("make, poll, fetch a slide, then use the slides", async () => {
+  const { app, photo } = await server();
+  const made = await app.inject({ method: "POST", url: "/api/photo-styles/make", payload: { setId: 1, photoResourceId: photo.id, styleName: "Wrap", prompt: "wrap it", slides } });
+  assert.equal(made.statusCode, 200, made.body);
+  const id = made.json().id;
+  let view = made.json();
+  for (let i = 0; i < 200 && view.state !== "ready"; i++) {
+    await new Promise((r) => setTimeout(r, 50));
+    view = (await app.inject({ url: `/api/photo-styles/jobs/${id}` })).json();
+  }
+  assert.equal(view.state, "ready", view.error ?? "");
+  const img = await app.inject({ url: `/api/photo-styles/jobs/${id}/slides/0` });
+  assert.equal(img.headers["content-type"], "image/jpeg");
+  assert.equal(img.headers["cache-control"], "no-store");
+  assert.equal((await app.inject({ url: `/api/photo-styles/jobs/${id}/slides/5` })).statusCode, 404);
+  assert.equal((await app.inject({ url: "/api/photo-styles/jobs/nope" })).statusCode, 404);
+  const used = await app.inject({ method: "POST", url: `/api/photo-styles/jobs/${id}/use` });
+  assert.equal(used.statusCode, 200, used.body);
+  const { resourceIds } = used.json();
+  assert.equal(resourceIds.length, 2);
+  const listed = (await app.inject({ url: "/api/resources?set=1" })).json();
+  const have = listed.sets.find((s: { id: number }) => s.id === 1).resources.map((r: { id: number }) => r.id);
+  for (const r of resourceIds) assert.ok(have.includes(r));
+});
+
+test("cancelling or using an unknown job is a 404", async () => {
+  const { app } = await server();
+  assert.equal((await app.inject({ method: "POST", url: "/api/photo-styles/jobs/nope/cancel" })).statusCode, 404);
+  assert.equal((await app.inject({ method: "POST", url: "/api/photo-styles/jobs/nope/use" })).statusCode, 404);
+  const bad = await app.inject({ method: "POST", url: "/api/photo-styles/make", payload: { setId: 1, photoResourceId: 999, styleName: "x", prompt: "p", slides } });
+  assert.equal(bad.statusCode, 400);
+});
