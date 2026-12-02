@@ -5,6 +5,7 @@ import { AiService, setAi } from "./ai/router.ts";
 import { config, dataDir, isConfigured, isLocalUrl } from "./config.ts";
 import { loadKey } from "./crypto.ts";
 import { Store } from "./db.ts";
+import { syncShippedFonts } from "./edit/overlays/fonts.ts";
 import { migrateFancyStyle } from "./edit/styles.ts";
 import { writeCaption } from "./caption.ts";
 import { Captioner } from "./captioner.ts";
@@ -56,6 +57,7 @@ export async function startApp(options: ServerOptions = {}): Promise<RunningApp>
 
   const store = new Store(join(dataDir, "freeposter.db"), loadKey(dataDir));
   migrateFancyStyle(store);
+  syncShippedFonts(); // libass reads fonts from data/fonts, so the shipped ones are copied there
   // Captions, titles and lyric spotting ask the user's AI providers, in their order for each job.
   const ai = new AiService(store);
   setAi(ai);
