@@ -63,3 +63,25 @@ test("deleteFont refuses built-in", () => {
   assert.ok(existsSync(join(fontsDir(), "Anton-Regular.ttf")));
   assert.equal(deleteFont("../x.ttf"), false);
 });
+
+test("ttfFamily survives an odd-length UTF-16 record", () => {
+  const anton = Buffer.from(readFileSync(join(shipped, "Anton-Regular.ttf")));
+  // Make the platform 3 nameID 1 record's length odd; the family must still decode.
+  const tables = anton.readUInt16BE(4);
+  let nameOff = 0;
+  for (let i = 0; i < tables; i++) if (anton.toString("latin1", 12 + i * 16, 16 + i * 16) === "name") nameOff = anton.readUInt32BE(20 + i * 16);
+  const count = anton.readUInt16BE(nameOff + 2);
+  for (let i = 0; i < count; i++) {
+    const r = nameOff + 6 + i * 12;
+    if (anton.readUInt16BE(r) === 3 && anton.readUInt16BE(r + 6) === 1) anton.writeUInt16BE(anton.readUInt16BE(r + 8) + 1, r + 8);
+  }
+  assert.equal(ttfFamily(anton), "Anton");
+});
+
+test("addFont with a very long name returns a FontInfo, not a throw", () => {
+  const anton = readFileSync(join(shipped, "Anton-Regular.ttf"));
+  const added = addFont(`${"x".repeat(400)}.ttf`, anton);
+  assert.ok(typeof added !== "string");
+  assert.ok(added.file.length < 120 && added.file.endsWith(".ttf"));
+  assert.equal(deleteFont(added.file), true);
+});

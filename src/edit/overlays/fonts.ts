@@ -30,23 +30,25 @@ let synced = false;
 export function fontsDir(): string {
   const dir = join(dataDir, "fonts");
   mkdirSync(dir, { recursive: true });
-  if (!synced) {
-    synced = true;
-    syncShippedFonts();
-  }
+  if (!synced) syncShippedFonts(); // sets the flag only once it worked, so a throwing sync is retried
   return dir;
 }
 
 /** Copies the shipped fonts into fontsDir() when missing or a different size (so an updated font replaces the old one). */
 export function syncShippedFonts(): void {
-  synced = true;
   const dir = join(dataDir, "fonts");
   mkdirSync(dir, { recursive: true });
+  // A wrong unpacked path in a packaged build would otherwise lose the fonts silently (libass falls back to a default one).
+  if (!existsSync(shippedOverlayDir())) console.warn(`overlay fonts folder is missing: ${shippedOverlayDir()}`);
   for (const src of shippedFiles()) {
-    if (!existsSync(src)) continue;
+    if (!existsSync(src)) {
+      if (existsSync(shippedOverlayDir()) || src.includes("PlayfairDisplay")) console.warn(`shipped font is missing: ${src}`);
+      continue;
+    }
     const dest = join(dir, basename(src));
     if (!existsSync(dest) || statSync(dest).size !== statSync(src).size) copyFileSync(src, dest);
   }
+  synced = true;
 }
 
 /** The family name inside a TrueType/OpenType file (name table: nameID 16 if present, else 1), or null if it isn't one. */
@@ -79,7 +81,7 @@ export function ttfFamily(bytes: Buffer): string | null {
       const raw = bytes.subarray(start, start + len);
       let text: string;
       if (platform === 3) {
-        text = Buffer.from(raw).swap16().toString("utf16le");
+        text = Buffer.from(raw.subarray(0, len & ~1)).swap16().toString("utf16le");
       } else {
         text = raw.toString("latin1");
       }
@@ -111,10 +113,16 @@ export function addFont(name: string, bytes: Buffer): FontInfo | string {
   if (bytes.length > MAX_FONT_BYTES) return "the font is bigger than 10 MB";
   const family = ttfFamily(bytes);
   if (!family) return "that file has no readable font family name";
-  const clean = basename(name).replace(/[^A-Za-z0-9._-]+/g, "_");
+  const cleaned = basename(name).replace(/[^A-Za-z0-9._-]+/g, "_");
+  const ext = /\.(ttf|otf)$/i.exec(cleaned)![0];
+  const clean = cleaned.slice(0, -ext.length).slice(0, 80) + ext; // keeps the file name within what the disk allows
   const file = `user-${createHash("sha256").update(bytes).digest("hex").slice(0, 8)}-${clean}`;
   const dir = fontsDir();
-  if (!existsSync(join(dir, file))) writeFileSync(join(dir, file), bytes);
+  try {
+    if (!existsSync(join(dir, file))) writeFileSync(join(dir, file), bytes);
+  } catch (e) {
+    return `could not save the font: ${e instanceof Error ? e.message : String(e)}`;
+  }
   return { family, file, builtIn: false };
 }
 
