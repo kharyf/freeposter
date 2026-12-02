@@ -19,6 +19,8 @@ export interface EditOptions {
   command?: (args: string[]) => { bin: string; args: string[] };
   signal: AbortSignal;
   onProgress?: (fraction: number) => void;
+  /** deletes the work folder (default: rmSync recursive); a failure is logged, never thrown */
+  remove?: (path: string) => void;
 }
 
 /** Kept edits older than this are deleted when a job starts. */
@@ -65,7 +67,10 @@ export async function editImage(base: string, prompt: string, outPath: string, o
     if (!image) throw new Fatal(`image edit: WanGP finished but wrote no image:\n${tail}`);
     await coverImage(image, outPath);
   } finally {
-    rmSync(workDir, { recursive: true, force: true });
+    // A cancelled WanGP whose process tree is still exiting, or antivirus, can hold a file (EBUSY on Windows). Thrown
+    // from here it would replace WanGP's own error or fail an edit that succeeded, so it's only logged.
+    try { (o.remove ?? ((p: string) => rmSync(p, { recursive: true, force: true })))(workDir); }
+    catch (err) { console.error(`photo styles: couldn't remove ${workDir}: ${(err as Error).message}`); }
   }
 }
 

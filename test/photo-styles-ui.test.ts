@@ -167,3 +167,62 @@ test("Edit overlays draws over the slide's image before overlays (the pre route)
   const editor = ps.slice(ps.indexOf("title: \"Slide \" + (i + 1) + \" overlays (this post only)\""));
   assert.match(editor.slice(0, 300), /\.pre\b/);
 });
+
+// ---- Final review: Use these can't add slides that no longer match the panel ----
+
+const STALE = "You changed the slides. Make slides again to use your changes.";
+
+test("a ready job goes stale when the slides or prompt change: Use these and Edit again hide, and the panel says why", () => {
+  assert.ok(ps.includes(STALE), "verbatim message");
+  const mount = fnBody("mountPost");
+  // the post panel's onChange and the prompt input both mark the job stale
+  assert.match(mount, /onChange: \(\) => \{[^}]*markStale\(\)/);
+  assert.match(mount, /"#psPostPrompt"\)\.addEventListener\("input", \(e\) => \{[^}]*markStale\(\)/);
+  const draw = fnBody("drawJob");
+  assert.match(draw, /"#psUseThese"\)\.hidden = [^;]*stale/);
+  assert.match(draw, /"#psAgain"\)\.hidden = [^;]*stale/);
+  assert.match(draw, /"#psStale"\)\.hidden = !\(ready && stale\)/);
+});
+
+test("a stale job can't be used by any path, and making slides again clears it", () => {
+  // useThese refuses a stale job (a click, or a retry after a failed pick)
+  assert.match(fnBody("useThese"), /if \(!job \|\| job\.state !== "ready" \|\| isStale\(\)\) return;/);
+  // make remembers which edit of the panel it sent, so a change made while it was on its way still counts
+  const make = fnBody("make");
+  assert.ok(make.includes("const edits = panel.edits"));
+  assert.ok(make.includes("panel.jobEdits = edits"));
+  // a job made from older slides doesn't hand its pre-overlay images to slides that changed since
+  assert.match(fnBody("setJob"), /!isStale\(\)/);
+});
+
+test("a slide whose source changed drops the pre-overlay image it was given, and so do zooms of it", () => {
+  const { clearChangedPre, moveSlide } = loadPhotoStyles().helpers;
+  const withPre = (source: any, pre: string) => {
+    const s: any = { source, layers: [], pre };
+    s.preKey = JSON.stringify(source);
+    return s;
+  };
+  const slides = [
+    withPre({ kind: "edited" }, "/pre/0"),
+    withPre({ kind: "original" }, "/pre/1"),
+    withPre({ kind: "zoom", of: 0, percent: 50 }, "/pre/2"),
+    withPre({ kind: "zoom", of: 1, percent: 50 }, "/pre/3"),
+  ];
+  // nothing changed: every slide keeps its image
+  clearChangedPre(slides);
+  assert.deepEqual(slides.map((s: any) => s.pre), ["/pre/0", "/pre/1", "/pre/2", "/pre/3"]);
+  // slide 1 now uses the edit, slide 4's zoom % changed: both lose theirs; slide 3 zooms an unchanged slide 1
+  slides[0].source = { kind: "original" };
+  slides[3].source.percent = 70;
+  clearChangedPre(slides);
+  assert.deepEqual(slides.map((s: any) => s.pre), [undefined, "/pre/1", undefined, undefined],
+    "slide 3 zooms slide 1, whose image changed");
+  // moving a slide keeps its image with it (copySlide carries pre and preKey)
+  const moved = moveSlide([withPre({ kind: "edited" }, "/a"), withPre({ kind: "original" }, "/b")], 1, 0);
+  clearChangedPre(moved);
+  assert.deepEqual(moved.map((s: any) => s.pre), ["/b", "/a"]);
+  // a zoom that falls back to Original photo after a move loses its zoom image
+  const z = moveSlide([withPre({ kind: "edited" }, "/a"), withPre({ kind: "zoom", of: 0, percent: 50 }, "/z")], 1, 0);
+  clearChangedPre(z);
+  assert.equal(z[0].pre, undefined);
+});

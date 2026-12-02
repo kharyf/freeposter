@@ -1,6 +1,6 @@
 // Photo Style jobs: one photo + a style's slides → 1080x1920 JPEG slides, with the WanGP edit kept and reused.
 import assert from "node:assert/strict";
-import { copyFileSync, existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, readdirSync, readFileSync, rmSync, statSync, utimesSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { dataDir } from "../src/config.ts";
@@ -9,6 +9,7 @@ import { Fatal } from "../src/produce/adapters/errors.ts";
 import { coverImage } from "../src/photo-styles/images.ts";
 import { PhotoStyleJobs, type JobDeps, type JobView, type MakeInput } from "../src/photo-styles/jobs.ts";
 import { ResourceStore } from "../src/resources/store.ts";
+import { cleanOldEdits } from "../src/photo-styles/wangp-edit.ts";
 import { probe } from "../src/media.ts";
 import { makeVideo, newStore, tmp } from "./helpers.ts";
 
@@ -101,6 +102,25 @@ test("a second make reuses the kept edit; Edit again runs WanGP again", async ()
   assert.equal(again.state, "ready");
   assert.equal(again.editReused, false);
   assert.equal(s.calls.length, 2);
+});
+
+test("reusing a kept edit refreshes its age, so a series used every day isn't edited again after 30 days", async () => {
+  const s = await setup();
+  const photo = await s.add(1, "cake");
+  const slides = [{ source: { kind: "edited" }, layers: [] }];
+  const before = new Set(keptEdits());
+  const first = await settle(s.jobs, s.jobs.make(input(photo.id, slides, { prompt: "kept for a month" })).id);
+  assert.equal(first.state, "ready", first.error ?? "");
+  const made = keptEdits().filter((n) => !before.has(n));
+  assert.equal(made.length, 1);
+  const kept = join(editsDir(), made[0]);
+  const daysAgo = (d: number) => (Date.now() - d * 24 * 3600_000) / 1000;
+  utimesSync(kept, daysAgo(29), daysAgo(29));
+  const second = await settle(s.jobs, s.jobs.make(input(photo.id, slides, { prompt: "kept for a month" })).id);
+  assert.equal(second.editReused, true);
+  assert.ok(Date.now() - statSync(kept).mtimeMs < 3600_000, "used just now");
+  cleanOldEdits(Date.now() + 2 * 24 * 3600_000);
+  assert.ok(existsSync(kept), "29 days old plus 2 days, but used 2 days ago: kept");
 });
 
 test("no WanGP run when no slide is edited", async () => {

@@ -10,6 +10,7 @@
   const NO_MODEL = "Set a WanGP image-edit model in Setup to use Edited image.";
   const WAITING = "Waiting for the graphics card (a campaign video is rendering)";
   const SAVED_AS_ORIGINAL = "Slides using a specific image were saved as Original photo.";
+  const STALE = "You changed the slides. Make slides again to use your changes.";
   const ESCAPES = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 
   function esc(s) {
@@ -33,8 +34,19 @@
 
   function copySlide(s) {
     const out = { source: Object.assign({}, s.source), layers: (s.layers || []).map((l) => Object.assign({}, l)) };
-    if (s.pre) out.pre = s.pre;
+    if (s.pre) { out.pre = s.pre; out.preKey = s.preKey; }
     return out;
+  }
+
+  /** A slide's pre-overlay image (from the last made slides) is kept for the overlay editor's background only while
+   *  the slide still shows what it showed then: one whose source (or zoom %) changed drops it, and so does a zoom of
+   *  a slide that dropped its own. Zooms only look at earlier slides, so one pass in order catches chains. */
+  function clearChangedPre(slides) {
+    slides.forEach((s) => {
+      if (!s.pre) return;
+      const zoomOfChanged = s.source.kind === "zoom" && !(slides[s.source.of] && slides[s.source.of].pre);
+      if (s.preKey !== JSON.stringify(s.source) || zoomOfChanged) { delete s.pre; delete s.preKey; }
+    });
   }
 
   function sourceValue(src) {
@@ -318,12 +330,24 @@
   const panel = {
     el: null, ctx: null, on: false, setId: null, styleId: "", photoId: null, prompt: "", list: null,
     job: null, stamp: 0, gen: 0, timer: null, msg: "",
+    /** counts changes to the slides and prompt; jobEdits is the count the current job was made from */
+    edits: 0, jobEdits: 0,
     /** { jobId, ids, picked } once Use these added a job's slides */
     used: null,
     /** polls in a row that failed, for the back-off */
     errors: 0,
   };
   const p$ = (sel) => panel.el.querySelector(sel);
+
+  /** The job's slides no longer match the panel: the slides or prompt changed after it was made. */
+  const isStale = () => !!panel.job && panel.edits !== panel.jobEdits;
+
+  /** A slide or the prompt changed: a job made before can't be used (its slides lack the change). */
+  function markStale() {
+    panel.edits++;
+    if (panel.list) clearChangedPre(panel.list.slides);
+    drawJob();
+  }
 
   /** ctx: { setId: () => number, images: () => Resource[], pick: (ids) => Promise|void }. Safe to call often: the panel
    *  keeps its state and only redraws. */
@@ -360,6 +384,7 @@
       '<div id="psState" role="status" style="margin-top:8px"></div>' +
       '<ul id="psNotes" class="ps-notes"></ul>' +
       '<div id="psPreviews" class="ps-previews"></div>' +
+      '<div class="ps-warn" id="psStale" hidden>' + esc(STALE) + "</div>" +
       '<div class="ps-actions" id="psDone" hidden><button type="button" class="primary" id="psUseThese">Use these</button>' +
       '<button type="button" id="psAgain">Edit again</button></div>' +
       '<div id="psMsg" class="muted" style="margin-top:6px"></div>' +
@@ -372,7 +397,7 @@
         // the slide's image before its overlays, from the last made slides: the made slide already has them drawn
         background: panel.list.slides[i] && panel.list.slides[i].pre ? panel.list.slides[i].pre : null,
       }),
-      onChange: () => showNoModel(p$("[data-ps-nomodel]"), panel.list.slides),
+      onChange: () => { showNoModel(p$("[data-ps-nomodel]"), panel.list.slides); markStale(); },
     });
     p$("#psUse").addEventListener("change", (e) => {
       panel.on = e.target.checked;
@@ -385,7 +410,7 @@
     });
     p$("#psStyle").addEventListener("change", (e) => chooseStyle(e.target.value));
     p$("#psPhoto").addEventListener("change", (e) => { panel.photoId = Number(e.target.value) || null; dropJob(); drawPost(); });
-    p$("#psPostPrompt").addEventListener("input", (e) => { panel.prompt = e.target.value; });
+    p$("#psPostPrompt").addEventListener("input", (e) => { panel.prompt = e.target.value; markStale(); });
     p$("#psMake").addEventListener("click", () => void make(false));
     p$("#psAgain").addEventListener("click", () => void make(true));
     p$("#psCancel").addEventListener("click", () => void cancelJob());
@@ -453,6 +478,7 @@
     const job = panel.job;
     const busy = !!job && !SETTLED.includes(job.state);
     const ready = !!job && job.state === "ready";
+    const stale = isStale();
     p$("#psMake").disabled = busy || !panel.photoId;
     p$("#psCancel").hidden = !busy;
     p$("#psState").textContent = job ? stateText(job) : "";
@@ -464,8 +490,10 @@
       : "";
     p$("#psDone").hidden = !ready;
     // Use these is done once per job; after a failed pick it stays, and trying again doesn't add the slides twice.
-    p$("#psUseThese").hidden = !!(panel.used && panel.used.jobId === (job && job.id) && panel.used.picked);
-    p$("#psAgain").hidden = !(ready && usesEdit(panel.list.slides));
+    // A stale job's slides lack the latest changes: only Make slides (which clears it) is offered.
+    p$("#psUseThese").hidden = stale || !!(panel.used && panel.used.jobId === (job && job.id) && panel.used.picked);
+    p$("#psAgain").hidden = stale || !(ready && usesEdit(panel.list.slides));
+    p$("#psStale").hidden = !(ready && stale);
     p$("#psMsg").textContent = panel.msg;
   }
 
@@ -486,7 +514,7 @@
     panel.job = null;
     panel.used = null;
     panel.errors = 0;
-    if (panel.list) for (const s of panel.list.slides) delete s.pre;
+    if (panel.list) for (const s of panel.list.slides) { delete s.pre; delete s.preKey; }
   }
 
   const stillOpen = () => panel.on && panel.el && panel.el.isConnected && panel.el.offsetParent !== null;
@@ -527,9 +555,11 @@
   function setJob(view) {
     const wasReady = panel.job && panel.job.id === view.id && panel.job.state === "ready";
     panel.job = view;
-    if (view.state === "ready" && !wasReady) {
+    if (view.state === "ready" && !wasReady && !isStale()) {
       panel.stamp = Date.now();
-      panel.list.slides.forEach((s, i) => { if (i < view.slides) s.pre = preUrl(view.id, i, panel.stamp); });
+      panel.list.slides.forEach((s, i) => {
+        if (i < view.slides) { s.pre = preUrl(view.id, i, panel.stamp); s.preKey = JSON.stringify(s.source); }
+      });
     }
     drawJob();
   }
@@ -543,6 +573,8 @@
     const gen = panel.gen;
     panel.msg = "";
     p$("#psMake").disabled = true;
+    // the panel as sent: a change made while the request is on its way leaves the new job stale
+    const edits = panel.edits;
     try {
       const view = await request("/api/photo-styles/make", post({
         setId: panel.setId, photoResourceId: panel.photoId, styleName: style.name, prompt: panel.prompt,
@@ -551,6 +583,7 @@
       if (gen !== panel.gen) return;
       panel.used = null;
       panel.errors = 0;
+      panel.jobEdits = edits;
       setJob(view);
       if (!SETTLED.includes(view.state)) poll();
     } catch (err) {
@@ -575,7 +608,7 @@
 
   async function useThese() {
     const job = panel.job;
-    if (!job || job.state !== "ready") return;
+    if (!job || job.state !== "ready" || isStale()) return;
     const btn = p$("#psUseThese");
     btn.disabled = true;
     try {
@@ -618,6 +651,6 @@
   root.PhotoStyles = {
     renderSection,
     renderPostPanel,
-    helpers: { sourceOptions, moveSlide, removeSlide, styleSlides, payloadSlides },
+    helpers: { sourceOptions, moveSlide, removeSlide, styleSlides, payloadSlides, clearChangedPre },
   };
 })(window);

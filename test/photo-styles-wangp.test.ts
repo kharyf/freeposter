@@ -101,3 +101,18 @@ test("cleanOldEdits keeps recent edits", () => {
   assert.equal(existsSync(old), false);
   assert.equal(existsSync(recent), true);
 });
+
+test("a work folder that can't be removed (EBUSY) doesn't fail an edit that succeeded", async () => {
+  const out = join(tmp(), "edited.png");
+  const tried: string[] = [];
+  const busy = (p: string) => { tried.push(p); throw Object.assign(new Error("EBUSY: resource busy or locked"), { code: "EBUSY" }); };
+  await editImage(basePhoto(), "x", out, { ...opts(fakeWanGP("ok").command), remove: busy });
+  assert.equal(tried.length, 1, "it tried to remove the work folder");
+  assert.equal((await probe(out)).width, 1080);
+});
+
+test("a work folder that can't be removed doesn't replace WanGP's own error", async () => {
+  const busy = () => { throw new Error("EBUSY: resource busy or locked"); };
+  await assert.rejects(editImage(basePhoto(), "x", join(tmp(), "e.png"), { ...opts(fakeWanGP("silent").command), remove: busy }),
+    (e: Error) => e instanceof Fatal && /WanGP finished but wrote no image/.test(e.message));
+});

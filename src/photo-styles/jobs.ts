@@ -2,7 +2,7 @@
 // it) waits for the GPU lane and is kept under data/photo-styles/edits, so the same photo, prompt and model is edited
 // once. Jobs live in memory; their files sit in data/photo-styles/jobs/<id>/ and both go 24 h after the job settles.
 import { createHash, randomUUID } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, unlinkSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, unlinkSync, utimesSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { dataDir } from "../config.ts";
 import type { Fetcher } from "../edit/overlays/emoji.ts";
@@ -183,6 +183,9 @@ export class PhotoStyleJobs {
         if (!edit.again && existsSync(kept)) {
           copyFileSync(kept, edited);
           view.editReused = true;
+          // Kept edits expire 30 days after their last use, not their making, so a series used every day keeps its edit.
+          try { const t = new Date(); utimesSync(kept, t, t); }
+          catch (err) { console.error(`photo styles: couldn't refresh ${kept}: ${(err as Error).message}`); }
         } else {
           // WanGP writes into the job folder; only a finished edit is copied in beside the kept ones and renamed
           // into place, so a failed or cancelled edit never leaves a kept file.
