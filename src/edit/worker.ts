@@ -144,7 +144,10 @@ export class EditWorker {
       const out = join(this.dir, `${edit.key}.mp4`);
       // The kept source stretches: a redo note's "0:14" in the edit maps back to the source through these.
       const cuts = join(this.dir, `${edit.key}.cuts.json`);
-      const extras = extrasOf(edit.settings, (p) => readFileSync(p, "utf8"));
+      // Layers need the edited length (to leave out ones that start too late); it is the sum of the kept segments.
+      const sourceSec = (await probe(edit.sourcePath)).durationSec;
+      const editedSec = planSegments(transcript, edit.settings, sourceSec).reduce((t, g) => t + g.end - g.start, 0);
+      const extras = await extrasOf(edit.settings, (p) => readFileSync(p, "utf8"), editedSec);
       const media = hasMediaExtras(extras);
       let durationSec: number;
       if (existsSync(out)) {
@@ -170,7 +173,7 @@ export class EditWorker {
         }
       }
       // Basic and custom styles don't write the AI's notes; say so rather than ignore text the user gave.
-      const notes = extras.context ? ["text resources are only used by Fancy and Slideshow"] : [];
+      const notes = [...(extras.context ? ["text resources are only used by Fancy and Slideshow"] : []), ...extras.notes];
       this.store.updateEdit(edit.id, { state: "ready", progress: 1, outputPath: out, durationSec, error: null, cutsPath: cuts, notes });
       this.announceReady(edit, durationSec);
     } catch (err) {
@@ -221,7 +224,7 @@ export class EditWorker {
     const cuts = join(this.dir, `${edit.key}.cuts.json`);
     writeFileSync(cuts, JSON.stringify(segments));
 
-    const extras = extrasOf(s, (p) => readFileSync(p, "utf8"));
+    const extras = await extrasOf(s, (p) => readFileSync(p, "utf8"), editedSec);
     const media = hasMediaExtras(extras);
     log(edit, "planning graphics");
     // Notes from the user change what the AI plans, so they are part of the plan's cache name.
@@ -236,7 +239,7 @@ export class EditWorker {
     mkdirSync(graphicsDir, { recursive: true });
     const graphics = await renderGraphics(plan.graphics, { dir: graphicsDir, adapters: tools, signal, onProgress: (f) => progress(0.1 + 0.5 * f) });
     progress(0.6);
-    const notes = [...(words.length ? [] : ["no speech heard: no graphics or captions"]), ...plan.notes, ...graphics.notes];
+    const notes = [...(words.length ? [] : ["no speech heard: no graphics or captions"]), ...plan.notes, ...graphics.notes, ...extras.notes];
 
     let faces: FaceKey[] | null = null;
     if (s.reframe) {
@@ -301,7 +304,8 @@ export class EditWorker {
     this.store.updateEdit(edit.id, { state: "editing" });
     const hasVideo = !isManifestSource(edit.sourcePath);
     const uses = s.resources ?? [];
-    const extras = extrasOf(s, (p) => readFileSync(p, "utf8"));
+    // The music path is wanted before the plan; the layers wait for the plan's length.
+    const music = uses.find((u) => u.as === "music")?.path ?? null;
     const temp: string[] = [];
     const framesDir = join(this.dir, `${edit.key}.frames`);
     try {
@@ -344,8 +348,8 @@ export class EditWorker {
       }
 
       let musicSec: number | null = null;
-      if (extras.music) {
-        const m = await sniffKind(extras.music, extras.music);
+      if (music) {
+        const m = await sniffKind(music, music);
         musicSec = typeof m === "string" ? null : m.durationSec;
       }
       const notesText = uses.filter((u) => u.as === "context").map((u) => { try { return readFileSync(u.path, "utf8"); } catch { return ""; } }).filter(Boolean).join("\n\n").slice(0, 6000);
@@ -363,19 +367,20 @@ export class EditWorker {
       });
       log(edit, "editing");
       const out = join(this.dir, `${edit.key}.mp4`);
-      const base = extras.overlay ? join(this.dir, `${edit.key}.base.mp4`) : out;
+      const extras = await extrasOf(s, (p) => readFileSync(p, "utf8"), plan.durationSec);
+      const base = extras.overlay || extras.layers.length ? join(this.dir, `${edit.key}.base.mp4`) : out;
       let { durationSec } = await renderSlideshow({
-        slides, text: plan.slides, captionsAss, speechPath, musicPath: extras.music, totalSec: plan.durationSec, outPath: base, signal,
+        slides, text: plan.slides, captionsAss, speechPath, musicPath: music, totalSec: plan.durationSec, outPath: base, signal,
         onProgress: (f) => progress(0.1 + 0.8 * f),
       });
-      if (extras.overlay) {
+      if (extras.overlay || extras.layers.length) {
         try {
-          ({ durationSec } = await applyExtras(base, out, { music: null, overlay: extras.overlay, endClip: null, context: "" }, { signal, onProgress: (f) => progress(0.9 + 0.1 * f) }));
+          ({ durationSec } = await applyExtras(base, out, { music: null, overlay: extras.overlay, endClip: null, context: "", layers: extras.layers, notes: [] }, { signal, onProgress: (f) => progress(0.9 + 0.1 * f) }));
         } finally {
           try { unlinkSync(base); } catch {}
         }
       }
-      this.store.updateEdit(edit.id, { state: "ready", progress: 1, outputPath: out, durationSec, error: null, cutsPath, notes: plan.notes });
+      this.store.updateEdit(edit.id, { state: "ready", progress: 1, outputPath: out, durationSec, error: null, cutsPath, notes: [...plan.notes, ...extras.notes] });
       this.announceReady(edit, durationSec);
     } catch (err) {
       this.fail(edit, err);

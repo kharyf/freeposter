@@ -53,6 +53,16 @@ export function pixelAt(video: string, t: number, x: number, y: number): [number
   return [out[0], out[1], out[2]];
 }
 
+/** Whether a pure-white pixel sits in the 4-pixel band at row y of the frame at t (the band, since yuv420p can't be cropped to one pixel). */
+export function whiteInBand(video: string, t: number, y: number): boolean {
+  const out = execFileSync("ffmpeg", [
+    "-hide_banner", "-loglevel", "error", "-ss", String(t), "-i", video,
+    "-frames:v", "1", "-vf", `scale=1080:1920,format=rgb24,crop=1080:4:0:${y}`, "-f", "rawvideo", "-pix_fmt", "rgb24", "-",
+  ]);
+  for (let i = 0; i + 2 < out.length; i += 3) if (out[i] > 240 && out[i + 1] > 240 && out[i + 2] > 240) return true;
+  return false;
+}
+
 export const sha256 =(path: string) => createHash("sha256").update(readFileSync(path)).digest("hex");
 
 export function newStore(dir = tmp()) {

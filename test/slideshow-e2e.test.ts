@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
 import { createEditFor } from "../src/edit/create.ts";
+import { parseLayers } from "../src/edit/overlays/layers.ts";
 import { DEFAULT_EDIT } from "../src/edit/settings.ts";
 import { styleById, thumbnail } from "../src/edit/styles.ts";
 import { EditWorker } from "../src/edit/worker.ts";
@@ -98,4 +99,18 @@ test("the Slideshow style card has its own thumbnail", () => {
   assert.match(svg, /2\/5/);
   assert.match(svg, /aria-label="Example frame"/);
   assert.match(svg, /3 tips for mornings/);
+});
+
+test("a Slideshow edit with layers runs the extras pass and notes what it left out", async () => {
+  const { store, rs, worker, dir } = setup();
+  await rs.addFile(1, png("red"), "a.png", { tag: "a" });
+  const layers = parseLayers([{ type: "text", text: "HELLO" }, { type: "text", text: "{cta}" }]);
+  const edit = createEditFor(store, rs, { source: null, settings: { ...SLIDESHOW, instructions: "x", layers }, setId: 1, refs: [{ tag: "a" }] }) as any;
+  await worker.tick();
+  const done = store.edit(edit.id)!;
+  assert.equal(done.state, "ready", done.error ?? "");
+  assert.ok(done.notes.includes("overlay text cta was not given, so its layer was left out"), done.notes.join("|"));
+  assert.ok(!readdirSync(dir).some((f) => f.endsWith(".base.mp4") || f.endsWith(".ass")));
+  const p = await probe(done.outputPath!);
+  assert.deepEqual([p.width, p.height], [1080, 1920]);
 });

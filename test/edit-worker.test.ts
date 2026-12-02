@@ -1,14 +1,15 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { before, test } from "node:test";
 import type { Publisher, PublishContext } from "../src/platforms/base.ts";
 import { config } from "../src/config.ts";
 import { Runner } from "../src/runner.ts";
 import { EditWorker } from "../src/edit/worker.ts";
+import { parseLayers } from "../src/edit/overlays/layers.ts";
 import { DEFAULT_EDIT } from "../src/edit/settings.ts";
 import type { Platform } from "../src/types.ts";
-import { account, makeVideo, newStore, sha256, tmp, verticalSilent } from "./helpers.ts";
+import { account, makeVideo, newStore, whiteInBand, sha256, tmp, verticalSilent } from "./helpers.ts";
 
 let dir: string;
 let video: string; // 4 s
@@ -328,4 +329,18 @@ test("a campaign's edit.ready says FreePoster sends it for review itself", async
   const body = JSON.parse(store.outbox().find((e) => e.event === "edit.ready")!.body);
   assert.equal(body.campaign_task_id, task);
   assert.match(body.summary, /campaign video.*FreePoster sends it to the user for review itself; don't call request_review/);
+});
+
+test("a Basic edit with layers burns them, and says what it left out", async () => {
+  const store = newStore();
+  const dirOut = tmp();
+  const worker = new EditWorker(store, { dir: dirOut, findLyrics: async () => [], transcribe: async () => ({ words, language: null }) });
+  const settings = { ...DEFAULT_EDIT, layers: parseLayers([{ type: "text", text: "HELLO", size: 300, outline: 0 }, { type: "text", text: "{cta}" }]) };
+  const edit = store.createEdit(video, sha256(video), settings);
+  await worker.tick();
+  const done = store.edit(edit.id)!;
+  assert.equal(done.state, "ready", done.error ?? "");
+  assert.ok(done.notes.includes("overlay text cta was not given, so its layer was left out"), done.notes.join("|"));
+  assert.ok(!readdirSync(dirOut).some((f) => f.endsWith(".base.mp4") || f.endsWith(".ass")));
+  assert.ok(whiteInBand(done.outputPath!, 0.5, 960), "the text is on the video");
 });
