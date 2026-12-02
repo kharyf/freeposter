@@ -175,7 +175,7 @@ Deleting a resource keeps its file, so an edit that was already queued still ren
 
 Known limitation: a JPEG's EXIF rotation is not applied to image slides, so a phone photo taken sideways can appear turned.
 
-Photo posts (image resources posted as a TikTok or Instagram carousel, a Facebook multi-photo post or an X post with up to 4 images) are made only in the FreePoster window, under New Post → Photos. Agents can't make or request them yet: `request_review` takes videos.
+Photo posts (image resources posted as a TikTok or Instagram carousel, a Facebook multi-photo post or an X post with up to 4 images) are made only in the FreePoster window, under New Post → Photos. Agents can't make or request them yet: `request_review` takes videos. Photo Styles are window-only too: they're made on the Editing Styles tab and used in New Post → Photos.
 
 ## 8. Overlays
 

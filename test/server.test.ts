@@ -95,6 +95,16 @@ test("GET /overlay-editor.js serves the overlay editor script", async () => {
   await app.close();
 });
 
+test("GET /photo-styles.js serves the Photo Styles script", async () => {
+  const store = newStore();
+  const app = buildServer(store, new Runner(store, real, tmp()), real);
+  const res = await app.inject({ method: "GET", url: "/photo-styles.js" });
+  assert.equal(res.statusCode, 200);
+  assert.match(String(res.headers["content-type"]), /text\/javascript/);
+  assert.match(res.body, /PhotoStyles/);
+  await app.close();
+});
+
 test("GET /api/console returns captured lines; /console-view.js is served", async () => {
   const store = newStore();
   const app = buildServer(store, new Runner(store, real, tmp()), real);

@@ -64,6 +64,8 @@ In **New Post → Photos**, pick images from the Resources tab in the order they
 
 FreePoster refuses a post with more images than a chosen platform takes instead of dropping images. Each platform gets its own copy of every image: Instagram's are fitted whole onto a 4:5 frame over a blurred fill, because Instagram crops carousel images to one shape.
 
+**Photo Styles** turn one photo into a whole carousel. Make one at the bottom of the **Editing Styles** tab: an edit prompt for WanGP (e.g. "wrap the subject in bubble wrap") and up to 35 slides, each showing the edited image, the original photo, or a zoom into an earlier slide, with its own overlays. In **New Post → Photos**, tick **Use a Photo Style**, choose the style and a photo, adjust the prompt or slides for this post if you like (a slide can also show another image from the account set), then **Make slides**. While a campaign video is rendering the edit waits for the graphics card; **Cancel** stops it. **Use these** adds the slides to the account set's images and picks them for the post. An edit is kept for 30 days and reused for the same photo and prompt; **Edit again** makes a new one. Edited images need a WanGP image-edit model (Setup; blank uses `qwen_image_edit_plus2_20B` when WanGP has it).
+
 A photo post needs a caption, isn't scored in Analytics yet, and can't go to YouTube (YouTube's image posts are open only to its launch partners for now).
 
 > [!IMPORTANT]

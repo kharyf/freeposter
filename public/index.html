@@ -419,6 +419,45 @@
   .style-form .field-note.err { color: var(--bad); font-size: 13px; }
   .style-form .form-actions { display: flex; gap: 8px; margin-top: 16px; }
   .style-form .form-actions button.primary { width: auto; margin: 0; padding: 8px 16px; }
+  /* ---- Photo Styles (public/photo-styles.js): the Editing Styles tab's section and New Post → Photos' panel ---- */
+  .photo-styles { margin-top: 32px; border-top: 1px solid var(--line); padding-top: 16px; max-width: 820px; }
+  .photo-styles h3 { margin: 0; font-size: 17px; }
+  .ps-head { display: flex; align-items: flex-start; gap: 16px; margin-bottom: 12px; }
+  .ps-head > div { flex: 1; }
+  .ps-head p { margin: 4px 0 0; }
+  .ps-head button { flex: none; font-weight: 600; }
+  .ps-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; }
+  .ps-card { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; min-width: 0; }
+  .ps-card h4 { margin: 0; font-size: 15px; overflow-wrap: anywhere; }
+  .ps-card p { margin: 6px 0 0; overflow-wrap: anywhere; }
+  .ps-card .card-actions { margin-top: 8px; display: flex; justify-content: flex-end; gap: 6px; }
+  .ps-card .card-actions button, .ps-slide button, .ps-post .ps-actions button { padding: 2px 8px; font-size: 12px; }
+  .ps-form { border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; margin-bottom: 16px; }
+  .ps-form[hidden] { display: none; }
+  .ps-form textarea, .ps-post textarea { min-height: 60px; }
+  .ps-warn { color: var(--warn); font-size: 13px; margin: 6px 0; }
+  .ps-warn[hidden] { display: none; }
+  .ps-error { color: var(--bad); font-size: 13px; margin: 6px 0; white-space: pre-line; }
+  .ps-slides { list-style: none; padding: 0; margin: 10px 0; display: grid; gap: 8px; }
+  .ps-slide { border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px 10px; }
+  .ps-slide-head { display: flex; align-items: center; gap: 6px; }
+  .ps-slide-head strong { margin-right: auto; font-size: 13px; }
+  .ps-slide label { margin-top: 6px; }
+  .ps-slide input[type=number] { width: 90px; }
+  .ps-slide [data-ps-overlays] { margin-top: 8px; }
+  .ps-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; align-items: center; }
+  .ps-actions[hidden] { display: none; }
+  .ps-actions button.primary, .ps-form .ps-actions button.primary { width: auto; margin: 0; padding: 8px 16px; font-size: 14px; }
+  .ps-post { margin: 10px 0; }
+  .ps-post .ps-toggle { display: flex; align-items: center; gap: 6px; font-weight: 400; }
+  .ps-post .ps-toggle input { margin: 0; }
+  .ps-post .ps-body { border: 1px solid var(--line); border-radius: 8px; padding: 4px 12px 12px; margin-top: 6px; }
+  .ps-post .ps-body[hidden] { display: none; }
+  .ps-notes { margin: 6px 0; padding-left: 18px; font-size: 13px; color: var(--warn); }
+  .ps-previews { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+  .ps-previews figure { margin: 0; width: 120px; }
+  .ps-previews img { width: 120px; aspect-ratio: 9 / 16; object-fit: cover; border: 1px solid var(--line); border-radius: 6px; display: block; }
+  .ps-previews figcaption { font-size: 12px; color: var(--muted); text-align: center; }
   /* ---- Calendar tab ---- */
   .cal-head { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
   .cal-head h2 { margin: 0 auto 0 0; font-size: 20px; text-transform: none; letter-spacing: -0.01em; color: var(--ink); }
@@ -691,6 +730,7 @@
         <div id="photoBox" hidden>
           <label for="photoSet">Images from</label>
           <select id="photoSet"></select>
+          <div id="photoStyleBox" class="ps-post"></div>
           <div class="muted">Tap images in the order they should appear. TikTok opens on the cover; the other platforms open on the first image.</div>
           <div id="photoPicker" class="photo-grid" aria-label="Images to post"></div>
           <div id="photoCount" class="muted"></div>
@@ -818,6 +858,7 @@
     </section>
   </form>
   <div id="stylesBody" class="styles-grid"></div>
+  <section id="photoStyles" class="photo-styles"></section>
 </div>
 
 <div id="resources" class="panel page" data-tab="resources" role="tabpanel" aria-label="Resources" hidden>
@@ -897,6 +938,7 @@
 <script src="/campaign-rows.js"></script>
 <script src="/overlay-library.js"></script>
 <script src="/overlay-editor.js"></script>
+<script src="/photo-styles.js"></script>
 <script src="/console-view.js"></script>
 <script>
 const COLORS = { tiktok: "var(--tiktok)", instagram: "var(--instagram)", facebook: "var(--facebook)", x: "var(--x)", youtube: "var(--youtube)" };
@@ -1341,7 +1383,7 @@ function onTabShown(id) {
 
 /** Resources were added, removed or renamed (here, or maybe by an agent): New Post's pickers show the sets as they are now. */
 function resourcesChanged() {
-  if (photosMode()) void loadPhotoResources();
+  if (photosMode()) { void loadPhotoResources(); drawPhotoStyles(); }
   if (editSets.length) void loadEditResources();
 }
 
@@ -1557,10 +1599,10 @@ function field(key, label, hint = "", type = "text") {
 }
 
 /** A WanGP model slot: a list of the models the WanGP install has for that group, filled by loadWangpModels. */
-function wangpPicker(key, group, label, hint) {
+function wangpPicker(key, group, label, hint, blank = "None chosen") {
   const current = settings.values[key] ?? "";
   return `<div class="field"><label for="f_${key}">${label}</label>
-    <select id="f_${key}" data-key="${key}" data-wangp="${group}"><option value="${esc(current)}">${current ? esc(current) : "None chosen"}</option></select>
+    <select id="f_${key}" data-key="${key}" data-wangp="${group}" data-blank="${esc(blank)}"><option value="${esc(current)}">${current ? esc(current) : esc(blank)}</option></select>
     <div class="hint">${hint}</div></div>`;
 }
 
@@ -1579,7 +1621,7 @@ async function loadWangpModels() {
     const current = select.value;
     // The saved choice stays listed even when this install doesn't have it, so saving the step doesn't drop it.
     const ids = [...new Set([...(current ? [current] : []), ...(models[select.dataset.wangp] ?? [])])];
-    select.innerHTML = `<option value="">None chosen</option>` + ids.map((id) => `<option value="${esc(id)}">${esc(id)}</option>`).join("");
+    select.innerHTML = `<option value="">${esc(select.dataset.blank || "None chosen")}</option>` + ids.map((id) => `<option value="${esc(id)}">${esc(id)}</option>`).join("");
     select.value = current;
   }
 }
@@ -1683,7 +1725,7 @@ function stepHtml(step) {
         ${wangpPicker("WANGP_SPEECH_MODEL", "speech", "WanGP speech model", "Speaks campaign videos' voiceovers. Needed for generated campaign videos.")}
         ${wangpPicker("WANGP_AUDIO_MODEL", "audio", "WanGP audio model", "Music: makes campaign videos' soundtracks. Needed for generated campaign videos.")}
         ${wangpPicker("WANGP_PRESENTER_MODEL", "presenter", "WanGP talking presenter model", "Optional: a talking face driven by the voiceover.")}
-        ${wangpPicker("WANGP_IMAGE_EDIT_MODEL", "image-edit", "WanGP image-edit model", "Edits photos for Photo Styles, e.g. wrapping the subject in bubble wrap.")}
+        ${wangpPicker("WANGP_IMAGE_EDIT_MODEL", "image-edit", "WanGP image-edit model", "Edits photos for Photo Styles, e.g. wrapping the subject in bubble wrap. Blank uses qwen_image_edit_plus2_20B when WanGP has it.", "Default (qwen_image_edit_plus2_20B)")}
         ${field("BLENDER_PATH", "Blender", "Blank uses the newest Blender installed; or the full path to blender.exe")}
         ${field("WANGP_TIMEOUT_MIN", "WanGP time limit per shot (minutes)", "default 30", "number")}
       </div>
@@ -2593,6 +2635,24 @@ function drawPhotoPicker() {
     </div>`;
   }).join("") || `<div class="muted">No images in this account set yet. Add some in the Resources tab.</div>`;
   updatePhotoCount();
+  drawPhotoStyles();
+}
+
+/** New Post → Photos' "Use a Photo Style" panel (public/photo-styles.js); it keeps its own state between draws. */
+const photoStyleCtx = {
+  setId: () => Number($("photoSet").value),
+  images: () => (photoSets.find((s) => String(s.id) === $("photoSet").value)?.resources ?? []).filter((r) => r.kind === "image"),
+  // Made slides are new resources: reload the set first, or the picker would drop ids it doesn't know yet.
+  pick: async (ids) => {
+    photoPick = [...ids];
+    photoCover = photoPick[0] ?? null;
+    photoSetsSig = null;
+    await loadPhotoResources();
+    drawPhotoPicker();
+  },
+};
+function drawPhotoStyles() {
+  if (window.PhotoStyles && photosMode()) PhotoStyles.renderPostPanel($("photoStyleBox"), photoStyleCtx);
 }
 
 /** "N of <cap>" for the chosen accounts, naming the platform that limits it; Publish stays off while it can't go out. */
@@ -3074,6 +3134,7 @@ if (params.size) history.replaceState(null, "", "/");
 // ---- Editing Styles tab: each style with its thumbnail and sample, which one is the default, and adding new ones ----
 
 function renderStyles() {
+  if (window.PhotoStyles) PhotoStyles.renderSection($("photoStyles"));
   if (!status.editingStyles) return; // status not loaded yet; loadStatus redraws
   const many = status.editingStyles.length > 1;
   const steps = status.styleSteps;
