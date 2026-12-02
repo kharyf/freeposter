@@ -9,7 +9,7 @@ import { styleById, thumbnail } from "../src/edit/styles.ts";
 import { EditWorker } from "../src/edit/worker.ts";
 import { probe } from "../src/media.ts";
 import { ResourceStore } from "../src/resources/store.ts";
-import { landscape60, makeVideo, newStore, sha256, tmp } from "./helpers.ts";
+import { landscape60, makeVideo, newStore, sha256, tmp, whiteInBand } from "./helpers.ts";
 
 const SLIDESHOW = { ...DEFAULT_EDIT, look: "slideshow" as const };
 const noAi = async () => { throw new Error("no AI provider is connected"); };
@@ -104,7 +104,7 @@ test("the Slideshow style card has its own thumbnail", () => {
 test("a Slideshow edit with layers runs the extras pass and notes what it left out", async () => {
   const { store, rs, worker, dir } = setup();
   await rs.addFile(1, png("red"), "a.png", { tag: "a" });
-  const layers = parseLayers([{ type: "text", text: "HELLO" }, { type: "text", text: "{cta}" }]);
+  const layers = parseLayers([{ type: "text", text: "HELLO", size: 300, outline: 0 }, { type: "text", text: "{cta}" }]);
   const edit = createEditFor(store, rs, { source: null, settings: { ...SLIDESHOW, instructions: "x", layers }, setId: 1, refs: [{ tag: "a" }] }) as any;
   await worker.tick();
   const done = store.edit(edit.id)!;
@@ -113,4 +113,5 @@ test("a Slideshow edit with layers runs the extras pass and notes what it left o
   assert.ok(!readdirSync(dir).some((f) => f.endsWith(".base.mp4") || f.endsWith(".ass")));
   const p = await probe(done.outputPath!);
   assert.deepEqual([p.width, p.height], [1080, 1920]);
+  assert.ok(whiteInBand(done.outputPath!, 0.5, 960), "the layer is drawn");
 });

@@ -123,28 +123,23 @@ export async function applyExtras(inPath: string, outPath: string, e: Extras, o:
       writeFileSync(file, st.ass);
       assFiles.push(file);
     }
-  } catch (err) {
-    for (const f of assFiles) try { unlinkSync(f); } catch {}
-    throw err;
-  }
-  const graph = extrasFilterGraph({
-    videoSec: main.durationSec, hasAudio: main.hasAudio, music: Boolean(e.music), overlay: Boolean(e.overlay),
-    endClip: end ? { hasAudio: end.hasAudio, sec: end.durationSec } : null,
-    layers: e.layers.length ? { steps: e.layers, assFiles } : null,
-  });
-  const args = [
-    "-y", "-hide_banner", "-loglevel", "error", "-nostats", "-progress", "pipe:1",
-    "-i", inPath,
-    ...(e.music ? ["-stream_loop", "-1", "-i", e.music] : []),
-    ...(e.overlay ? ["-i", e.overlay] : []),
-    ...(e.endClip ? ["-i", e.endClip] : []),
-    ...layerInputArgs(e.layers, main.durationSec),
-    "-filter_complex", graph,
-    "-map", "[vout]", "-map", "[aout]",
-    "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-c:a", "aac", "-b:a", "192k",
-    "-movflags", "+faststart", part,
-  ];
-  try {
+    const graph = extrasFilterGraph({
+      videoSec: main.durationSec, hasAudio: main.hasAudio, music: Boolean(e.music), overlay: Boolean(e.overlay),
+      endClip: end ? { hasAudio: end.hasAudio, sec: end.durationSec } : null,
+      layers: e.layers.length ? { steps: e.layers, assFiles } : null,
+    });
+    const args = [
+      "-y", "-hide_banner", "-loglevel", "error", "-nostats", "-progress", "pipe:1",
+      "-i", inPath,
+      ...(e.music ? ["-stream_loop", "-1", "-i", e.music] : []),
+      ...(e.overlay ? ["-i", e.overlay] : []),
+      ...(e.endClip ? ["-i", e.endClip] : []),
+      ...layerInputArgs(e.layers, main.durationSec),
+      "-filter_complex", graph,
+      "-map", "[vout]", "-map", "[aout]",
+      "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-c:a", "aac", "-b:a", "192k",
+      "-movflags", "+faststart", part,
+    ];
     await runFfmpeg(args, totalSec, o.onProgress, o.signal);
     renameSync(part, outPath);
   } finally {

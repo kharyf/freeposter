@@ -88,9 +88,7 @@ test("extrasFilterGraph draws layers before the logo", async () => {
   const g = extrasFilterGraph({ videoSec: 10, hasAudio: true, music: false, overlay: true, endClip: null, layers: { steps: layers, assFiles: ["/tmp/a.ass"] } });
   assert.match(g, /ass=filename=/);
   assert.match(g, /overlay=x=/);
-  const lastLabel = /\[(ov\d+)\]/g;
-  const labels = [...g.matchAll(lastLabel)].map((m) => m.index!);
-  assert.ok(g.indexOf("overlay=x=main_w-overlay_w-40") > Math.max(...labels));
+  assert.ok(g.indexOf("ass=filename=") >= 0 && g.indexOf("ass=filename=") < g.indexOf("overlay=x=main_w-overlay_w-40"));
   // no layers: the graph is the one it always was
   const plain = extrasFilterGraph({ videoSec: 10, hasAudio: true, music: false, overlay: true, endClip: null });
   assert.doesNotMatch(plain, /ass=/);
@@ -108,4 +106,25 @@ test("applyExtras with only layers", async () => {
   assert.equal(whiteInBand(base, 1, 960), false, "the test pattern has no white there already");
   assert.ok(whiteInBand(out, 1, 960), "the white text is drawn across the middle");
   assert.deepEqual(readdirSync(join(out, "..")).filter((f) => f.endsWith(".ass")), [], "ass files cleaned up");
+});
+
+test("extrasFilterGraph numbers the layers' pictures after the other inputs and keeps them off the end clip", async () => {
+  const { layers: text } = await extrasOf(withText(), () => "", 10);
+  const [pic] = parseLayers([{ type: "image", asset: "a".repeat(64) }]);
+  const steps = [...text, { kind: "image" as const, path: "/p.png", layer: pic as any, w: 100, h: 100 }];
+  const g = extrasFilterGraph({ videoSec: 10, hasAudio: true, music: true, overlay: true, endClip: { hasAudio: true, sec: 3 }, layers: { steps, assFiles: ["/tmp/a.ass"] } });
+  // music 1, logo 2, end clip 3, so the picture is input 4
+  assert.match(g, /\[4:v\]format=rgba/);
+  const parts = g.split(";");
+  const at = (re: RegExp) => parts.findIndex((p) => re.test(p));
+  const lastLayer = at(/overlay=x=\d+:y=\d+:enable/);
+  const logo = at(/overlay=x=main_w-overlay_w-40/);
+  const concat = at(/concat=n=2/);
+  assert.ok(lastLayer >= 0 && lastLayer < logo && logo < concat);
+  // the logo's output is what the concat takes as the main video
+  const logoOut = /\[(\w+)\]$/.exec(parts[logo])![1];
+  assert.ok(parts[concat].startsWith(`[${logoOut}][amain][ev]`), parts[concat]);
+  // the end clip goes through the frame fit only
+  assert.match(parts[at(/^\[3:v\]/)], /^\[3:v\]scale=1080:1920.*\[ev\]$/);
+  assert.ok(!/(ass=|enable=)/.test(parts[at(/^\[3:v\]/)]));
 });

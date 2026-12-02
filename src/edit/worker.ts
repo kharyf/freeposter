@@ -145,8 +145,10 @@ export class EditWorker {
       // The kept source stretches: a redo note's "0:14" in the edit maps back to the source through these.
       const cuts = join(this.dir, `${edit.key}.cuts.json`);
       // Layers need the edited length (to leave out ones that start too late); it is the sum of the kept segments.
-      const sourceSec = (await probe(edit.sourcePath)).durationSec;
-      const editedSec = planSegments(transcript, edit.settings, sourceSec).reduce((t, g) => t + g.end - g.start, 0);
+      // Only worked out when there are layers, so other edits skip the extra probe.
+      const editedSec = edit.settings.layers?.length
+        ? planSegments(transcript, edit.settings, (await probe(edit.sourcePath)).durationSec).reduce((t, g) => t + g.end - g.start, 0)
+        : 0;
       const extras = await extrasOf(edit.settings, (p) => readFileSync(p, "utf8"), editedSec);
       const media = hasMediaExtras(extras);
       let durationSec: number;
