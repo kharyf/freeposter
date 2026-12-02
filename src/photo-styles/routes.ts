@@ -40,6 +40,12 @@ export function registerPhotoStyleRoutes(app: FastifyInstance, store: Store, dep
     return reply.type("image/jpeg").header("cache-control", "no-store").send(readFileSync(path));
   });
 
+  app.get<{ Params: { id: string; n: string } }>("/api/photo-styles/jobs/:id/pre/:n", async (req, reply) => {
+    const path = /^\d+$/.test(req.params.n) ? jobs.prePath(req.params.id, Number(req.params.n)) : null;
+    if (!path) return reply.code(404).send({ error: "no such slide" });
+    return reply.type("image/png").header("cache-control", "no-store").send(readFileSync(path));
+  });
+
   app.post<{ Params: { id: string } }>("/api/photo-styles/jobs/:id/cancel", async (req, reply) => {
     if (!jobs.cancel(req.params.id)) return reply.code(404).send({ error: "no such job, or it has finished" });
     return { ok: true };

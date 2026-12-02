@@ -44,6 +44,10 @@ interface Job {
   controller: AbortController;
   settledAt: number | null;
   timer?: NodeJS.Timeout;
+  /** each slide's image before its overlays, kept while the job is (for the overlay editor's background) */
+  pre: string[];
+  /** the resources the first Use these added; later calls return them instead of adding the slides again */
+  used?: Resource[];
 }
 
 const sha256File = (path: string) => createHash("sha256").update(readFileSync(path)).digest("hex");
@@ -99,6 +103,7 @@ export class PhotoStyleJobs {
       name: `${input.styleName.trim()} – ${photo.tag}`,
       controller: new AbortController(),
       settledAt: null,
+      pre: [],
     };
     this.jobs.set(id, job);
     this.run(job, photo.path, sources, slides, edit ? { prompt, model, again: !!input.editAgain } : null)
@@ -119,6 +124,13 @@ export class PhotoStyleJobs {
     return join(job.dir, `slide-${n + 1}.jpg`);
   }
 
+  /** The n-th slide's (0-based) image before its overlays (a 1080x1920 PNG), of a ready job, else null. */
+  prePath(id: string, n: number): string | null {
+    const job = this.jobs.get(id);
+    if (!job || job.view.state !== "ready" || !Number.isInteger(n) || n < 0 || n >= job.view.slides) return null;
+    return job.pre[n] ?? null;
+  }
+
   /** Stops a job that hasn't settled (waiting for the GPU, editing or drawing). False when there's nothing to stop. */
   cancel(id: string): boolean {
     const job = this.jobs.get(id);
@@ -127,7 +139,8 @@ export class PhotoStyleJobs {
     return true;
   }
 
-  /** Adds a ready job's slides to its account set as image resources, in slide order. Can be called again. */
+  /** Adds a ready job's slides to its account set as image resources, in slide order. Once: a later call returns the
+   *  resources the first one added (a double click or a retry never adds the set twice). */
   use(id: string): Promise<Resource[]> {
     const next = this.useChain.then(() => this.addSlides(id));
     this.useChain = next.catch(() => {});
@@ -138,6 +151,7 @@ export class PhotoStyleJobs {
     const job = this.jobs.get(id);
     if (!job) throw new Error("no such job");
     if (job.view.state !== "ready") throw new Error("the slides aren't ready");
+    if (job.used) return [...job.used];
     const added: Resource[] = [];
     for (let i = 0; i < job.view.slides; i++) {
       const name = `${job.name} – ${i + 1}`;
@@ -147,7 +161,8 @@ export class PhotoStyleJobs {
       if (typeof r === "string") throw new Error(`slide ${i + 1}: ${r}`);
       added.push(r);
     }
-    return added;
+    job.used = added;
+    return [...added];
   }
 
   private async run(job: Job, photoPath: string, sources: (Resource | null)[], slides: PhotoSlide[], edit: { prompt: string; model: string; again: boolean } | null) {
@@ -214,7 +229,9 @@ export class PhotoStyleJobs {
         view.progress = drawFrom + ((1 - drawFrom) * (i + 1)) / slides.length;
       }
       stopIfCancelled();
-      for (const p of ["base.png", "edited.png", ...slides.map((_, i) => `pre-${i + 1}.png`)]) tryUnlink(join(job.dir, p));
+      // Each slide's pre-overlay image stays for the overlay editor; only images no slide shows go.
+      for (const p of [base, edited]) if (!pre.includes(p)) tryUnlink(p);
+      job.pre = pre;
       view.progress = 1;
       view.state = "ready";
     } catch (err) {

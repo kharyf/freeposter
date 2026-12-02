@@ -132,3 +132,38 @@ test("docs mention Photo Styles", () => {
   assert.ok(readFileSync("README.md", "utf8").includes("Photo Style"));
   assert.ok(/Photo Styles are window-only too/.test(readFileSync("docs/agents.md", "utf8")));
 });
+
+/** The source of one function in photo-styles.js, up to the next top-level-in-IIFE function. */
+function fnBody(name: string): string {
+  const at = ps.indexOf(`function ${name}(`);
+  assert.ok(at >= 0, `function ${name} not found`);
+  const next = ps.indexOf("\n  function ", at + 1);
+  const nextAsync = ps.indexOf("\n  async function ", at + 1);
+  const ends = [next, nextAsync].filter((i) => i > 0);
+  return ps.slice(at, ends.length ? Math.min(...ends) : undefined);
+}
+
+test("Use these calls /use once per job; a failed pick retries without adding the slides again", () => {
+  const body = fnBody("useThese");
+  assert.ok(body.includes("/use"));
+  assert.match(body, /if \(!used\b|used = panel\.used/);
+  assert.ok(body.includes("panel.used = { jobId: job.id"), "remembers the job's resources");
+  assert.ok(fnBody("drawJob").includes("panel.used.picked"), "Use these is hidden once the slides were picked");
+});
+
+test("dropping a job that hasn't settled cancels it on the server", () => {
+  const body = fnBody("dropJob");
+  assert.ok(body.includes("/cancel"));
+  assert.ok(body.includes("SETTLED.includes"));
+});
+
+test("polling shows errors instead of retrying silently", () => {
+  const body = fnBody("poll");
+  assert.ok(body.includes("panel.msg = err.message"));
+});
+
+test("Edit overlays draws over the slide's image before overlays (the pre route), not the made slide", () => {
+  assert.ok(ps.includes('"/pre/"'));
+  const editor = ps.slice(ps.indexOf("title: \"Slide \" + (i + 1) + \" overlays (this post only)\""));
+  assert.match(editor.slice(0, 300), /\.pre\b/);
+});

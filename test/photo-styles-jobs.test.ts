@@ -207,11 +207,40 @@ test("Use these adds the slides as image resources in order", async () => {
   assert.deepEqual(used.map((r) => r.name), ["Bubble wrap – cake – 1", "Bubble wrap – cake – 2"]);
   assert.ok(used.every((r) => r.kind === "image" && r.setId === 1));
   assert.ok(existsSync(s.jobs.slidePath(v.id, 0)!), "the job keeps its slides");
-  const again = await s.jobs.use(v.id);
-  assert.equal(again.length, 2);
-  assert.notEqual(again[0].tag, used[0].tag);
-  assert.match(again[0].tag, /-2$/);
   await assert.rejects(s.jobs.use("nope"), /no such|ready/);
+});
+
+test("using a job twice adds its slides once and returns the same resources", async () => {
+  const s = await setup();
+  const photo = await s.add(1, "cake");
+  const v = await settle(s.jobs, s.jobs.make(input(photo.id, [{ source: { kind: "original" }, layers: [] }, { source: { kind: "original" }, layers: [] }])).id);
+  assert.equal(v.state, "ready", v.error ?? "");
+  const [a, b] = await Promise.all([s.jobs.use(v.id), s.jobs.use(v.id)]);
+  const c = await s.jobs.use(v.id);
+  assert.deepEqual(b.map((r) => r.id), a.map((r) => r.id));
+  assert.deepEqual(c.map((r) => r.id), a.map((r) => r.id));
+  assert.equal(s.resources.list(1).filter((r) => r.name.startsWith("Bubble wrap – cake –")).length, 2);
+});
+
+test("a ready job keeps each slide's image from before its overlays", async () => {
+  const s = await setup();
+  const photo = await s.add(1, "cake");
+  const red = await s.libPng("red");
+  const v = await settle(s.jobs, s.jobs.make(input(photo.id, [
+    { source: { kind: "edited" }, layers: [imgLayer(red)] },
+    { source: { kind: "original" }, layers: [] },
+    { source: { kind: "zoom", of: 0, percent: 50 }, layers: [] },
+  ])).id);
+  assert.equal(v.state, "ready", v.error ?? "");
+  for (const i of [0, 1, 2]) {
+    const p = s.jobs.prePath(v.id, i)!;
+    assert.ok(p && existsSync(p), "slide " + i);
+    const info = await probe(p);
+    assert.deepEqual([info.width, info.height], [1080, 1920]);
+  }
+  assert.equal(s.jobs.prePath(v.id, 3), null);
+  assert.equal(s.jobs.prePath(v.id, -1), null);
+  assert.equal(s.jobs.prePath("nope", 0), null);
 });
 
 test("state goes waiting-gpu → editing → drawing → ready", async () => {

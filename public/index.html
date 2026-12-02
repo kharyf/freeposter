@@ -2649,6 +2649,7 @@ const photoStyleCtx = {
     photoSetsSig = null;
     await loadPhotoResources();
     drawPhotoPicker();
+    if (photoPick.length < ids.length) throw new Error("The slides were added to Resources, but the images couldn't be reloaded. Try Use these again.");
   },
 };
 function drawPhotoStyles() {

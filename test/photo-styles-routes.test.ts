@@ -67,6 +67,13 @@ test("make, poll, fetch a slide, then use the slides", async () => {
   assert.equal(img.headers["content-type"], "image/jpeg");
   assert.equal(img.headers["cache-control"], "no-store");
   assert.equal((await app.inject({ url: `/api/photo-styles/jobs/${id}/slides/5` })).statusCode, 404);
+  const pre = await app.inject({ url: `/api/photo-styles/jobs/${id}/pre/1` });
+  assert.equal(pre.statusCode, 200);
+  assert.equal(pre.headers["content-type"], "image/png");
+  assert.equal(pre.headers["cache-control"], "no-store");
+  assert.equal((await app.inject({ url: `/api/photo-styles/jobs/${id}/pre/5` })).statusCode, 404);
+  assert.equal((await app.inject({ url: `/api/photo-styles/jobs/${id}/pre/x` })).statusCode, 404);
+  assert.equal((await app.inject({ url: "/api/photo-styles/jobs/nope/pre/0" })).statusCode, 404);
   assert.equal((await app.inject({ url: "/api/photo-styles/jobs/nope" })).statusCode, 404);
   const used = await app.inject({ method: "POST", url: `/api/photo-styles/jobs/${id}/use` });
   assert.equal(used.statusCode, 200, used.body);
@@ -75,6 +82,8 @@ test("make, poll, fetch a slide, then use the slides", async () => {
   const listed = (await app.inject({ url: "/api/resources?set=1" })).json();
   const have = listed.sets.find((s: { id: number }) => s.id === 1).resources.map((r: { id: number }) => r.id);
   for (const r of resourceIds) assert.ok(have.includes(r));
+  const usedAgain = await app.inject({ method: "POST", url: `/api/photo-styles/jobs/${id}/use` });
+  assert.deepEqual(usedAgain.json().resourceIds, resourceIds, "a second use returns the first one's resources");
 });
 
 test("cancelling or using an unknown job is a 404", async () => {

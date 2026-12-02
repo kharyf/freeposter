@@ -33,7 +33,7 @@
 
   function copySlide(s) {
     const out = { source: Object.assign({}, s.source), layers: (s.layers || []).map((l) => Object.assign({}, l)) };
-    if (s.preview) out.preview = s.preview;
+    if (s.pre) out.pre = s.pre;
     return out;
   }
 
@@ -318,6 +318,10 @@
   const panel = {
     el: null, ctx: null, on: false, setId: null, styleId: "", photoId: null, prompt: "", list: null,
     job: null, stamp: 0, gen: 0, timer: null, msg: "",
+    /** { jobId, ids, picked } once Use these added a job's slides */
+    used: null,
+    /** polls in a row that failed, for the back-off */
+    errors: 0,
   };
   const p$ = (sel) => panel.el.querySelector(sel);
 
@@ -365,7 +369,8 @@
       images: () => panel.ctx.images(),
       editor: (i) => ({
         title: "Slide " + (i + 1) + " overlays (this post only)",
-        background: panel.list.slides[i] && panel.list.slides[i].preview ? panel.list.slides[i].preview : null,
+        // the slide's image before its overlays, from the last made slides: the made slide already has them drawn
+        background: panel.list.slides[i] && panel.list.slides[i].pre ? panel.list.slides[i].pre : null,
       }),
       onChange: () => showNoModel(p$("[data-ps-nomodel]"), panel.list.slides),
     });
@@ -441,6 +446,7 @@
   }
 
   const previewUrl = (id, n, stamp) => API + "/jobs/" + encodeURIComponent(id) + "/slides/" + n + "?t=" + stamp;
+  const preUrl = (id, n, stamp) => API + "/jobs/" + encodeURIComponent(id) + "/pre/" + n + "?t=" + stamp;
 
   function drawJob() {
     if (!panel.el) return;
@@ -457,6 +463,8 @@
         "<figcaption>Slide " + (n + 1) + "</figcaption></figure>").join("")
       : "";
     p$("#psDone").hidden = !ready;
+    // Use these is done once per job; after a failed pick it stays, and trying again doesn't add the slides twice.
+    p$("#psUseThese").hidden = !!(panel.used && panel.used.jobId === (job && job.id) && panel.used.picked);
     p$("#psAgain").hidden = !(ready && usesEdit(panel.list.slides));
     p$("#psMsg").textContent = panel.msg;
   }
@@ -466,12 +474,19 @@
     panel.timer = null;
   }
 
-  /** Forgets the job (the style or photo changed): its slides no longer match. */
+  /** Forgets the job (the style, photo or account set changed): its slides no longer match. One still running is
+   *  cancelled, so it doesn't hold the graphics card ahead of campaign videos with no Cancel button left to stop it. */
   function dropJob() {
     stopPolling();
     panel.gen++;
+    const job = panel.job;
+    if (job && !SETTLED.includes(job.state)) {
+      fetch(API + "/jobs/" + encodeURIComponent(job.id) + "/cancel", { method: "POST" }).catch(() => { /* it settles on its own */ });
+    }
     panel.job = null;
-    if (panel.list) for (const s of panel.list.slides) delete s.preview;
+    panel.used = null;
+    panel.errors = 0;
+    if (panel.list) for (const s of panel.list.slides) delete s.pre;
   }
 
   const stillOpen = () => panel.on && panel.el && panel.el.isConnected && panel.el.offsetParent !== null;
@@ -481,12 +496,15 @@
     stopPolling();
     if (!panel.job) return;
     const gen = panel.gen, id = panel.job.id;
+    // After an error, wait a little longer each time (up to 10 s) so a stopped server isn't asked every second.
+    const wait = Math.min(10000, POLL_MS * Math.pow(2, panel.errors || 0));
     panel.timer = setTimeout(async () => {
       panel.timer = null;
       if (gen !== panel.gen || !stillOpen()) return;
       try {
         const view = await request(API + "/jobs/" + encodeURIComponent(id));
         if (gen !== panel.gen) return;
+        if (panel.errors) { panel.errors = 0; panel.msg = ""; }
         setJob(view);
       } catch (err) {
         if (gen !== panel.gen) return;
@@ -496,9 +514,14 @@
           drawJob();
           return;
         }
+        panel.errors = (panel.errors || 0) + 1;
+        panel.msg = err.message === "Failed to fetch"
+          ? "Couldn't reach FreePoster to check on the slides. Still trying…"
+          : "Couldn't check on the slides: " + err.message + " Still trying…";
+        drawJob();
       }
       if (panel.job && !SETTLED.includes(panel.job.state)) poll();
-    }, POLL_MS);
+    }, wait);
   }
 
   function setJob(view) {
@@ -506,7 +529,7 @@
     panel.job = view;
     if (view.state === "ready" && !wasReady) {
       panel.stamp = Date.now();
-      panel.list.slides.forEach((s, i) => { if (i < view.slides) s.preview = previewUrl(view.id, i, panel.stamp); });
+      panel.list.slides.forEach((s, i) => { if (i < view.slides) s.pre = preUrl(view.id, i, panel.stamp); });
     }
     drawJob();
   }
@@ -526,6 +549,8 @@
         slides: payloadSlides(panel.list.slides), editAgain: !!again,
       }));
       if (gen !== panel.gen) return;
+      panel.used = null;
+      panel.errors = 0;
       setJob(view);
       if (!SETTLED.includes(view.state)) poll();
     } catch (err) {
@@ -554,9 +579,14 @@
     const btn = p$("#psUseThese");
     btn.disabled = true;
     try {
-      const out = await request(API + "/jobs/" + encodeURIComponent(job.id) + "/use", { method: "POST" });
-      await panel.ctx.pick(out.resourceIds);
-      panel.msg = "Added " + out.resourceIds.length + (out.resourceIds.length === 1 ? " slide" : " slides") +
+      let used = panel.used && panel.used.jobId === job.id ? panel.used : null;
+      if (!used) {
+        const out = await request(API + "/jobs/" + encodeURIComponent(job.id) + "/use", { method: "POST" });
+        used = panel.used = { jobId: job.id, ids: out.resourceIds, picked: false };
+      }
+      await panel.ctx.pick(used.ids);
+      used.picked = true;
+      panel.msg = "Added " + used.ids.length + (used.ids.length === 1 ? " slide" : " slides") +
         " to this account set's images and picked them for this post.";
     } catch (err) {
       panel.msg = err.message;
