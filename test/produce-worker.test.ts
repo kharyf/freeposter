@@ -205,7 +205,7 @@ test("a revise that changes no shots still re-assembles", async () => {
   const raw: any = rawSpec();
   raw.transitions = { default: { type: "crossfade", sec: 0.3 } };
   assert.deepEqual((await w.revise(p.id, raw)).changed, []);
-  const done = await settle(w, p.id, 15_000);
+  const done = await settle(w, p.id);
   assert.equal(done.state, "ready");
   assert.equal(done.revision, 2);
   assert.deepEqual(stats.renders, []);

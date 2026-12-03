@@ -45,8 +45,17 @@ jobs:
             exit 1
           fi
 
-      - name: Install ffmpeg (the tests render with it)
-        run: choco install ffmpeg -y --no-progress
+      # The full build, like the one Setup tells users to install (winget Gyan.FFmpeg). The plain "ffmpeg"
+      # package is the essentials build, which has no whisper filter, so transcription would fail.
+      - name: Install ffmpeg (the tests render and transcribe with it)
+        run: |
+          choco install ffmpeg-full -y --no-progress
+          export PATH="/c/ProgramData/chocolatey/bin:$PATH"
+          ffmpeg -version | head -1
+          if ! ffmpeg -hide_banner -filters | grep -qE '^\s*\S+\s+whisper\s'; then
+            echo "::error::This ffmpeg has no whisper filter; the transcription tests need it."
+            exit 1
+          fi
 
       - run: npm ci
 
