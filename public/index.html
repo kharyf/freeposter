@@ -275,6 +275,9 @@
   .post-kind label { display: flex; align-items: center; gap: 6px; margin: 0; padding: 6px 14px; font-weight: 400; cursor: pointer; }
   .post-kind label:has(input:checked) { background: var(--line); font-weight: 600; }
   .post-kind input { width: auto; margin: 0; }
+  .sound-pick { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .sound-pick select { flex: 1 1 200px; width: auto; }
+  .sound-pick audio { flex: 1 1 240px; height: 34px; max-width: 100%; }
   .photo-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 10px; margin: 8px 0; }
   .photo-tile { display: grid; gap: 4px; align-content: start; }
   .photo-pick { position: relative; padding: 0; border: 2px solid transparent; border-radius: 8px; background: var(--line); cursor: pointer; overflow: hidden; }
@@ -293,9 +296,8 @@
   .res-set.dragging { border-color: var(--accent); }
   .res-set h3 { margin: 0 0 8px; font-size: 17px; }
   .res-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
-  .res-tools input[type=file] { max-width: 260px; }
-  .res-text-form { display: grid; gap: 6px; margin: 0 0 10px; max-width: 520px; }
-  .res-text-form textarea { min-height: 90px; }
+  .res-tools .res-name-input { max-width: 260px; }
+  .res-tools .res-add { width: 34px; padding-left: 0; padding-right: 0; font-size: 18px; line-height: 1; }
   .res-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 14px; }
   .res-card { margin: 0; display: grid; gap: 6px; align-content: start; }
   .res-card img, .res-card video { width: 100%; max-height: 200px; object-fit: contain; border-radius: 6px; background: var(--line); }
@@ -771,6 +773,13 @@
         </div>
         </div>
 
+        <label for="sound">Sound</label>
+        <div class="sound-pick">
+          <select id="sound"><option value="">No sound</option></select>
+          <audio id="soundPreview" controls preload="none" hidden></audio>
+        </div>
+        <div id="soundNote" class="muted"></div>
+
         <label for="title">Title <span class="muted" id="titleHint">(YouTube; defaults to the caption's first line)</span></label>
         <input id="title" type="text" maxlength="100">
 
@@ -1240,7 +1249,7 @@ async function renderTikTok() {
 
 /** Duet and Stitch don't apply to photo posts; recommended music only does. */
 function syncTikTokKind() {
-  const photos = photosMode();
+  const photos = photoCarousel();
   for (const id of ["ttDuetRow", "ttStitchRow"]) if ($(id)) $(id).hidden = photos;
   if ($("ttMusicRow")) $("ttMusicRow").hidden = !photos;
 }
@@ -1258,7 +1267,7 @@ function tiktokOptions() {
     disableStitch: !$("ttStitch").checked,
     brandOrganic: disclose && $("ttOrganic").checked,
     brandContent: disclose && $("ttBranded").checked,
-    ...(photosMode() ? { autoAddMusic: $("ttMusic").checked } : {}),
+    ...(photoCarousel() ? { autoAddMusic: $("ttMusic").checked } : {}),
   };
 }
 
@@ -1383,6 +1392,7 @@ function onTabShown(id) {
 
 /** Resources were added, removed or renamed (here, or maybe by an agent): New Post's pickers show the sets as they are now. */
 function resourcesChanged() {
+  void loadSounds();
   if (photosMode()) { void loadPhotoResources(); drawPhotoStyles(); }
   if (editSets.length) void loadEditResources();
 }
@@ -1729,6 +1739,9 @@ function stepHtml(step) {
         ${field("BLENDER_PATH", "Blender", "Blank uses the newest Blender installed; or the full path to blender.exe")}
         ${field("WANGP_TIMEOUT_MIN", "WanGP time limit per shot (minutes)", "default 30", "number")}
       </div>
+      <h2 style="margin-top:16px">Sound library</h2>
+      <p>The Sound picker in New Post and on campaign rows lists the audio files (MP3, WAV, M4A, AAC, OGG, FLAC) in a folder of yours, subfolders included. FreePoster comes with no sounds: use music and sounds you have the rights to post.</p>
+      ${field("SOUNDS_DIR", "Sound library folder", "The full path, like C:\\Users\\you\\Music\\FreePoster Sounds. Blank: no sounds to pick from.")}
       <details><summary>Advanced</summary><div class="grid2">
         ${field("HYPERFRAMES_CMD", "HyperFrames command", "Blank uses FreePoster's own copy (install it above).")}
         ${field("CPU_LANE_CONCURRENCY", "Shots rendered side by side", "default 2 (HyperFrames, Remotion, files, edits); WanGP and Blender always take turns on the GPU", "number")}
@@ -2520,10 +2533,11 @@ async function submit(allowDuplicate = false) {
   if (scheduledAt === undefined) return;
   if (scheduledAt) fd.append("scheduledAt", String(scheduledAt));
   if (allowDuplicate) fd.append("allowDuplicate", "true");
+  if (chosenSound()) fd.append("sound", chosenSound());
   if (editing()) fd.append("editId", String(edit.id)); // the edit already has the video
   else fd.append("video", $("file").files[0]); // last, so fields arrive before the large file
   $("submit").disabled = true;
-  $("submit").textContent = "Uploading…";
+  $("submit").textContent = chosenSound() ? "Uploading and adding the sound…" : "Uploading…";
   try {
     const res = await fetch("/api/posts", { method: "POST", body: fd });
     const body = await res.json();
@@ -2536,7 +2550,7 @@ async function submit(allowDuplicate = false) {
     banner("ok", (scheduledAt
       ? `Scheduled for ${new Date(scheduledAt).toLocaleString()}. It's listed under Upcoming, where you can change the time or cancel it.`
       : "Queued. Each platform's status updates under Posts.") + writing);
-    $("form").reset(); $("preview").style.display = "none"; videoDuration = null; checkDuration();
+    $("form").reset(); $("preview").style.display = "none"; videoDuration = null; checkDuration(); syncSound();
     $("editBox").hidden = true; editRes = {}; resetEdit(); syncEditMode();
     $("tiktokBox").style.display = "none";
     loadPosts();
@@ -2564,9 +2578,60 @@ function photosMode() {
   return document.querySelector('input[name="postKind"]:checked')?.value === "photos";
 }
 
-/** In photo mode YouTube can't be chosen; switching back frees it again. */
+// ---- Sound: a sound from the user's library (the folder chosen in Setup), mixed into the post before it goes out ----
+
+/** The chosen sound's name, or "" for none. */
+function chosenSound() { return $("sound").value; }
+/** Photos posted as a swipeable carousel: Photos with no sound. With a sound they become a slideshow video. */
+function photoCarousel() { return photosMode() && !chosenSound(); }
+/** How long each photo shows in a slideshow video (the server's SECONDS_PER_PHOTO). */
+var SECONDS_PER_PHOTO = 3;
+
+var soundsSig = null;
+/** The library's sound names, for New Post's picker and the campaign table's Sound column. */
+var soundList = [];
+async function loadSounds() {
+  let body;
+  try { body = await (await fetch("/api/sounds")).json(); } catch { return; }
+  const sig = JSON.stringify(body);
+  if (sig === soundsSig) return;
+  soundsSig = sig;
+  soundList = body.sounds.map((s) => s.name);
+  if (typeof cp !== "undefined" && cp) keepFocus(renderCampaigns);
+  const was = chosenSound();
+  $("sound").innerHTML = `<option value="">No sound</option>` + body.sounds.map((s) => `<option value="${esc(s.name)}">${esc(s.name)}</option>`).join("");
+  if (body.sounds.some((s) => s.name === was)) $("sound").value = was;
+  $("sound").disabled = !body.sounds.length;
+  $("sound").dataset.empty = body.dir ? (body.sounds.length ? "" : "none") : "unset";
+  syncSound();
+}
+
+/** The note under the picker and its preview player; Photos switch between a carousel and a slideshow video. */
+function syncSound() {
+  const name = chosenSound();
+  const empty = $("sound").dataset.empty;
+  $("soundPreview").hidden = !name;
+  if (name) {
+    const src = `/api/sounds/file/${name.split("/").map(encodeURIComponent).join("/")}`;
+    if ($("soundPreview").getAttribute("src") !== src) $("soundPreview").src = src;
+  } else {
+    $("soundPreview").pause();
+    $("soundPreview").removeAttribute("src");
+  }
+  $("soundNote").innerHTML = empty === "unset"
+    ? `No sound library yet. Choose its folder in <a href="#" class="link" data-setup="production">Setup → Production tools</a>.`
+    : empty === "none" ? "Your sound library folder has no audio files yet."
+    : !name ? ""
+    : photosMode() ? `The photos post as a slideshow video (${SECONDS_PER_PHOTO} seconds each) with this sound, so they can go to YouTube too.`
+    : "Mixed under the video's own sound, looped to its length and faded out at the end.";
+  // Not renderTikTok(): redrawing it would clear the privacy choice. Only the rows that differ are switched.
+  if (photosMode()) { applyPhotoTargets(); updatePhotoCount(); syncTikTokKind(); }
+}
+$("sound").addEventListener("change", syncSound);
+
+/** Photos as a carousel can't go to YouTube; switching back (or picking a sound) frees it again. */
 function applyPhotoTargets() {
-  const photos = photosMode();
+  const photos = photoCarousel();
   for (const input of document.querySelectorAll("#targets input[data-platform]")) {
     const a = accountById(Number(input.value));
     const off = photos && !(input.dataset.platform in PHOTO_CAPS);
@@ -2590,6 +2655,7 @@ function syncPostKind() {
   $("caption").placeholder = photos ? "Describe the photos (required for photo posts)" : "Blank: your AI provider writes it from what's said, or from the on-screen text, before it posts";
   applyPhotoTargets();
   if (photos) void loadPhotoResources();
+  syncSound();
   syncTikTokKind();
   updateCounters();
   renderTikTok();
@@ -2660,6 +2726,13 @@ function drawPhotoStyles() {
 function updatePhotoCount() {
   if (!photosMode()) return;
   const n = photoPick.length;
+  if (!photoCarousel()) {
+    // A slideshow video: no per-platform image caps, and nothing to host.
+    $("photoCount").textContent = `${n} ${n === 1 ? "photo" : "photos"}, about ${Math.max(5, n * SECONDS_PER_PHOTO)} seconds`;
+    $("photoNote").textContent = "";
+    $("submit").disabled = false;
+    return;
+  }
   const platforms = [...new Set(selectedAccounts().map((a) => a.platform))].filter((p) => p in PHOTO_CAPS);
   const caps = platforms.length ? platforms : Object.keys(PHOTO_CAPS);
   const cap = Math.min(...caps.map((p) => PHOTO_CAPS[p]));
@@ -2707,9 +2780,10 @@ async function submitPhotos(allowDuplicate = false) {
   const body = {
     setId: Number($("photoSet").value), resourceIds: photoPick, coverIndex: Math.max(0, photoPick.indexOf(photoCover)),
     caption: $("caption").value, title: $("title").value, accounts: ids, tiktok, scheduledAt, allowDuplicate,
+    ...(chosenSound() ? { sound: chosenSound() } : {}),
   };
   $("submit").disabled = true;
-  $("submit").textContent = "Posting…";
+  $("submit").textContent = chosenSound() ? "Making the slideshow…" : "Posting…";
   try {
     const res = await fetch("/api/photo-posts", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
     const out = await res.json();
@@ -3192,15 +3266,11 @@ async function showResources() {
     <section class="res-set" data-set-id="${s.id}">
       <h3>${esc(s.name)}</h3>
       <div class="res-tools">
-        <input type="file" multiple accept="text/plain,.md,audio/*,image/png,image/jpeg,image/webp,video/*" data-res-upload="${s.id}" aria-label="Upload to ${esc(s.name)}">
-        <button type="button" data-res-addtext="${s.id}">Add text</button>
+        <input type="text" class="res-name-input" placeholder="Name" maxlength="80" data-res-name="${s.id}" aria-label="Name for the next resource added to ${esc(s.name)}">
+        <button type="button" class="res-add" data-res-pick="${s.id}" title="Add Resource" aria-label="Add Resource to ${esc(s.name)}">+</button>
+        <input type="file" multiple hidden accept="text/plain,.md,audio/*,image/png,image/jpeg,image/webp,video/*" data-res-upload="${s.id}">
         <span class="res-uploading" data-res-status="${s.id}"></span>
       </div>
-      <form class="res-text-form" data-res-textform="${s.id}" hidden>
-        <input type="text" name="name" placeholder="Name" maxlength="80" aria-label="Text name">
-        <textarea name="text" placeholder="Text the AI can use as context" aria-label="Text"></textarea>
-        <div><button type="submit" class="primary">Save</button></div>
-      </form>
       ${s.resources.length ? `<div class="res-grid">${s.resources.map(resourceCard).join("")}</div>` : `<div class="muted">${esc(RES_EMPTY)}</div>`}
     </section>`).join("");
   resourcesChanged();
@@ -3208,10 +3278,12 @@ async function showResources() {
 
 async function uploadResources(setId, files) {
   const note = document.querySelector(`[data-res-status="${setId}"]`);
-  for (const f of files) {
+  const name = document.querySelector(`[data-res-name="${setId}"]`)?.value.trim() ?? "";
+  for (const [i, f] of files.entries()) {
     if (note) note.textContent = `Uploading ${f.name}…`;
     const body = new FormData();
     body.append("setId", String(setId));
+    if (name) body.append("name", files.length > 1 ? `${name} ${i + 1}` : name);
     body.append("file", f);
     try {
       const res = await fetch("/api/resources", { method: "POST", body });
@@ -3226,8 +3298,8 @@ $("resourcesBody").addEventListener("change", (e) => {
   if (input && input.files.length) { const files = [...input.files]; input.value = ""; void uploadResources(Number(input.dataset.resUpload), files); }
 });
 $("resourcesBody").addEventListener("click", async (e) => {
-  const add = e.target.closest("[data-res-addtext]");
-  if (add) { const f = document.querySelector(`[data-res-textform="${add.dataset.resAddtext}"]`); f.hidden = !f.hidden; return; }
+  const pick = e.target.closest("[data-res-pick]");
+  if (pick) { document.querySelector(`[data-res-upload="${pick.dataset.resPick}"]`)?.click(); return; }
   const copy = e.target.closest("[data-res-copy]");
   if (copy) { try { await navigator.clipboard.writeText(`@${copy.dataset.resCopy}`); banner("ok", `Copied @${copy.dataset.resCopy}`, { hideAfter: 2000 }); } catch {} return; }
   const del = e.target.closest("[data-res-delete]");
@@ -3237,14 +3309,6 @@ $("resourcesBody").addEventListener("click", async (e) => {
     if (!res.ok) banner("err", (await res.json()).error);
     await showResources();
   }
-});
-$("resourcesBody").addEventListener("submit", async (e) => {
-  const form = e.target.closest("[data-res-textform]");
-  if (!form) return;
-  e.preventDefault();
-  const res = await fetch("/api/resources/text", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ setId: Number(form.dataset.resTextform), name: form.name.value, text: form.text.value }) });
-  if (!res.ok) { banner("err", (await res.json()).error); return; }
-  await showResources();
 });
 $("resourcesBody").addEventListener("keydown", async (e) => {
   const input = e.target.closest(".res-tag");
@@ -3989,6 +4053,7 @@ function cpFail(text) {
 
 async function loadCampaigns() {
   const seq = ++cpSeq;
+  void loadSounds(); // the Sound column's choices
   // ?today=1: every campaign's tasks for today come in the same answer (the Today panels)
   const [camps, lib, types] = await Promise.all([cpCall("GET", "/api/campaigns?today=1"), cpCall("GET", "/api/library"), cpCall("GET", "/api/types")]);
   if (seq !== cpSeq) return;
@@ -4202,6 +4267,7 @@ const cpCtx = () => ({
   defaultClaude: cp?.defaultClaude ?? "",
   defaultFilm: cp?.defaultFilm ?? cp?.defaultClaude ?? "",
   defaultStyle: cpDefaultStyle(),
+  sounds: soundList,
 });
 
 /** Why Save Changes is held back: a row without a time or a day (only while there is something to save). */
@@ -4251,6 +4317,8 @@ function cpRowHtml(c, r, withModel, withVideo) {
   const videoCell = FreePosterRows.usesVideoModel(r)
     ? `<select ${f("videoModel")} aria-label="Video model">${cpGroupOptions(FreePosterRows.videoModelOptions(r, ctx), r.videoModel ?? "")}</select>`
     : `<span class="muted" title="${drive ? "Drive videos are already made" : "Not made by WanGP"}">–</span>`;
+  // A sound from the library (Setup's folder), mixed in before the review; a Slideshow row with one posts a slideshow video.
+  const soundCell = `<select ${f("sound")} aria-label="Sound" title="${esc(photoRow ? "With a sound, the photos post as a slideshow video with it" : "Mixed under the video's own sound before it goes for review")}">${cpGroupOptions(FreePosterRows.soundOptions(r, ctx), r.sound ?? "")}</select>`;
   const typeOpts = [`<option value="" ${r.type === null ? "selected" : ""}>None</option>`]
     .concat(cpLib.types.map((t) => `<option value="${t.id}" ${t.id === r.type ? "selected" : ""}>${esc(t.name)}</option>`));
   const tp = cpTimeParts(r.time);
@@ -4276,6 +4344,7 @@ function cpRowHtml(c, r, withModel, withVideo) {
     <td>${cpPickSelect(c, r, "angle")}</td>
     <td>${cpPickSelect(c, r, "cta")}</td>
     <td>${styleCell}</td>
+    <td>${soundCell}</td>
     <td><select ${f("type")} aria-label="Type">${typeOpts.join("")}</select></td>
     <td><span class="cp-time${marked && !tp ? " cp-bad" : ""}" title="${tp ? "" : "A post time is needed"}"><select ${f("hour")} aria-label="Hour">${hours.join("")}</select>:<select ${f("minute")} aria-label="Minute" ${tp ? "" : "disabled"}>${minutes.join("")}</select>
       <select ${f("ampm")} aria-label="AM or PM" ${tp ? "" : "disabled"}><option value="am" ${tp?.pm ? "" : "selected"}>AM</option><option value="pm" ${tp?.pm ? "selected" : ""}>PM</option></select></span></td>
@@ -4293,9 +4362,9 @@ function cpTableHtml(c) {
   const idle = rows.map((r, i) => [i, cpRowIssues(r)]).filter(([, x]) => x.length);
   const withModel = FreePosterRows.showModelColumn(rows); // every row Drive: nothing is made, so no model to choose
   const withVideo = FreePosterRows.showVideoModelColumn(rows, cpCtx()); // WanGP connected, or a row still naming one of its models
-  const cols = 13 + (withModel ? 1 : 0) + (withVideo ? 1 : 0);
+  const cols = 14 + (withModel ? 1 : 0) + (withVideo ? 1 : 0);
   return `<div class="cp-table-wrap" data-cp-table="${c.id}"><table class="cp-table"><thead><tr>
-      <th>ID</th><th>Origin</th>${withModel ? "<th>Model</th>" : ""}${withVideo ? `<th title="The WanGP model the video is made with">Video Model</th>` : ""}<th>Quantity</th><th>Hook</th><th>Angle</th><th>CTA</th><th>Editing Style</th><th>Type</th><th>Time</th><th>Days</th><th>Length (s/#)</th><th>File Name / Instructions</th><th></th>
+      <th>ID</th><th>Origin</th>${withModel ? "<th>Model</th>" : ""}${withVideo ? `<th title="The WanGP model the video is made with">Video Model</th>` : ""}<th>Quantity</th><th>Hook</th><th>Angle</th><th>CTA</th><th>Editing Style</th><th title="A sound from your sound library (Setup → Production tools)">Sound</th><th>Type</th><th>Time</th><th>Days</th><th>Length (s/#)</th><th>File Name / Instructions</th><th></th>
     </tr></thead><tbody>${rows.length ? rows.map((r) => cpRowHtml(c, r, withModel, withVideo)).join("") : `<tr><td colspan="${cols}" class="muted">No videos yet: press + to add one.</td></tr>`}</tbody></table></div>
     <div class="cp-add-row"><button type="button" data-cp-addrow="${c.id}" id="cpAdd${c.id}" title="Add Video" aria-label="Add Video">+</button></div>
     ${idle.length ? `<div class="cp-idle">Not running yet:<ul>${idle.map(([i, x]) => `<li>Row ${i + 1}: ${esc(x.join(", "))}</li>`).join("")}</ul></div>` : ""}`;
@@ -4507,7 +4576,7 @@ function cpSetField(row, field, el, key) {
   else if (field === "hook" || field === "angle" || field === "cta") value = v.startsWith("n:") ? { pick: "named", id: Number(v.slice(2)) } : { pick: v };
   else if (field === "style") value = v === "" ? null : v;
   else if (field === "type") value = v === "" ? null : Number(v);
-  else if (field === "origin" || field === "model" || field === "videoModel" || field === "text") value = v;
+  else if (field === "origin" || field === "model" || field === "videoModel" || field === "sound" || field === "text") value = v;
   else if (field === "hour" || field === "minute" || field === "ampm") {
     const box = el.closest(".cp-time");
     const h = box.querySelector('[data-cp-field="hour"]').value;

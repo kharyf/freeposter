@@ -38,6 +38,7 @@ import { dayKey, lineTime, localAt, parseDay } from "./time.ts";
 import type { Production, ProductionStore } from "../produce/store.ts";
 import { generateMusic, generateSpeech } from "../produce/wan-audio.ts";
 import { hashFile } from "../review/media.ts";
+import { photoSlideshow, soundPath } from "../sounds.ts";
 import type { ReviewRequest, ReviewService, Subject } from "../review/service.ts";
 import { planRetirements, type Retirement } from "./remake.ts";
 import { ROW_INSTRUCTION_BASE, rowIdHex, type Row } from "./rows.ts";
@@ -518,7 +519,8 @@ export class CampaignWorker {
       case "editing":
         return this.checkEdit(t);
       case "reviewing":
-        if (t.reviewId === null) return this.requestReview(t, c);
+        // A Slideshow row with a sound renders its slideshow first: in the background, so other tasks don't wait.
+        if (t.reviewId === null) return c.photos && c.instruction.sound ? this.spawn(t, () => this.requestReview(t, c)) : this.requestReview(t, c);
         return this.followReview(t, c);
       case "scheduled":
         return this.followPost(t);
@@ -881,8 +883,22 @@ export class CampaignWorker {
   private async requestReview(t: CampaignTask, c: TaskChoices) {
     const all = setAccounts(this.store, c.accountSetId ?? defaultSetId(this.store));
     if (!all.length) return this.fail(t.id, "the campaign's account set has no accounts to post to");
+    // The row's sound (from the user's sound library): mixed into the video when its review's file is made. A
+    // Slideshow row with a sound posts its photos as a slideshow video with it, made here, so it goes everywhere.
+    const sound = c.instruction.sound;
+    let slideshow: string | undefined;
+    if (sound && c.photos) {
+      let soundFile: string;
+      try { soundFile = soundPath(sound); } catch (err) { return this.fail(t.id, (err as Error).message); }
+      const dir = join(this.dir, `task-${t.id}`);
+      mkdirSync(dir, { recursive: true });
+      slideshow = join(dir, `slideshow-${Date.now()}.mp4`);
+      log(t, `making a slideshow of ${c.photos.items.length} photos with the sound ${sound}`);
+      try { await photoSlideshow(c.photos.items.map((i) => i.path), soundFile, slideshow); }
+      catch (err) { return this.fail(t.id, `the slideshow couldn't be made: ${(err as Error).message}`); }
+    }
     // A photo post goes only to the platforms that take photos (not YouTube).
-    const accounts = c.photos ? all.filter((a) => isPhotoProfile(a.platform)) : all;
+    const accounts = c.photos && !slideshow ? all.filter((a) => isPhotoProfile(a.platform)) : all;
     if (!accounts.length) {
       return this.fail(t.id, `a photo post goes to ${(["tiktok", "instagram", "facebook", "x"] as const).map((p) => PHOTO_PLATFORM_NAMES[p]).join(", ")}, and the campaign's account set has none of them`);
     }
@@ -897,7 +913,8 @@ export class CampaignWorker {
     // An agent's film with no style is reviewed as it was delivered.
     // An agent's film goes under its look's name (or the kept video's), not its bare file name.
     const filmName = delivery ? lookByKey(this.store, delivery.manifest.look)?.name ?? c.libraryName ?? delivery.manifest.look : undefined;
-    const subject: Subject = c.photos ? { kind: "photos", photos: c.photos }
+    const subject: Subject = slideshow ? { kind: "file", path: slideshow, name: `${c.photos!.items.length} photos with ${sound}` }
+      : c.photos ? { kind: "photos", photos: c.photos }
       : file?.choice?.raw ? { kind: "file", path: file.sourcePath!, name: file.choice.name }
       : delivery && t.editId === null ? { kind: "file", path: delivery.path, name: filmName } : { kind: "edit", id: t.editId! };
     const keep = t.kind !== "post" && c.libraryName ? c.libraryName : undefined;
@@ -915,6 +932,7 @@ export class CampaignWorker {
       expireAtSchedule: false,
       expiresInHours: REVIEW_HOURS,
       ...(keep ? { keep } : {}),
+      ...(sound && !slideshow ? { sound } : {}),
     };
     // Types that all allow it (the task's own snapshot of them; the review service checks them again itself): it's
     // approved without the user once its file is made, and placed like any approved post. Otherwise it waits.
@@ -926,7 +944,7 @@ export class CampaignWorker {
       return;
     }
     this.campaigns.updateTask(t.id, { state: "reviewing", reviewId: review.id });
-    const what = subject.kind === "photos" ? `${subject.photos.items.length} photos` : subject.kind !== "file" ? `edit ${t.editId}` : file ? `the Drive file ${file.name}` : `the agent's film ${subject.path}`;
+    const what = subject.kind === "photos" ? `${subject.photos.items.length} photos` : slideshow ? `a slideshow of ${c.photos!.items.length} photos` : subject.kind !== "file" ? `edit ${t.editId}` : file ? `the Drive file ${file.name}` : `the agent's film ${subject.path}`;
     log(t, `${what} sent for review (review ${review.id})${review.auto ? ", approved by its types" : ""}`);
   }
 

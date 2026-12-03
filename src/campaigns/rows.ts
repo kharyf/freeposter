@@ -27,6 +27,11 @@ export interface Row {
    * Create row with a FreePoster editing style is made by WanGP, so any other row's is ignored.
    */
   videoModel: string | null;
+  /**
+   * A sound from the user's sound library (the folder chosen in Setup), by name, mixed into the video before it goes
+   * for review; a Slideshow row with one posts its photos as a slideshow video with it. Null: no sound.
+   */
+  sound: string | null;
   /** a video type id, or none */
   type: number | null;
   /** 24-hour "HH:MM" it posts at (a saved row always has one) */
@@ -60,7 +65,7 @@ export const rowIdHex = (id: number): string => (id <= 0 ? "new" : id.toString(1
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
-const KEYS = ["id", "quantity", "hook", "angle", "cta", "style", "model", "videoModel", "type", "time", "days", "sec", "origin", "text"];
+const KEYS = ["id", "quantity", "hook", "angle", "cta", "style", "model", "videoModel", "sound", "type", "time", "days", "sec", "origin", "text"];
 /** A WanGP video model id, `wangp:<model>`. */
 export const isVideoModelId = (v: unknown): v is string => typeof v === "string" && /^wangp:\S{1,200}$/.test(v);
 /** Whether a row's video is made by WanGP, so its video model is used: a Create row with a FreePoster editing style. */
@@ -85,6 +90,7 @@ export function migrateRow(raw: Record<string, unknown>): Record<string, unknown
   if (raw.origin === "agent" && look !== undefined && look !== null) out.style = look;
   if (out.model === undefined) out.model = null;
   if (out.videoModel === undefined) out.videoModel = null;
+  if (out.sound === undefined || out.sound === "") out.sound = null;
   return out;
 }
 
@@ -161,6 +167,8 @@ export function parseRows(raw: unknown, vocab: Vocabulary, known?: Set<number>):
     else if (r.model !== null && r.model.startsWith("wangp:")) problem("model is the AI that writes the video; a WanGP model goes in videoModel");
     if (r.videoModel !== null && !isVideoModelId(r.videoModel)) problem('videoModel must be a WanGP model id like "wangp:t2v_2_2", or null for the one set in Setup');
     else if (r.videoModel !== null && vocab.disabledModels?.includes(r.videoModel)) problem(`${r.videoModel} is turned off under AI Providers; turn it on there or pick another video model`);
+    // A sound is checked against the library when the video is made (the folder can change meanwhile).
+    if (r.sound !== null && !(typeof r.sound === "string" && r.sound.trim() && r.sound.length <= 300)) problem("sound must be a sound's name from the sound library, or null");
     // Compacted results drop null and empty fields, so a missing one reads as null (text: "").
     if (r.type !== null && r.type !== undefined && !(typeof r.type === "number" && vocab.types.some((t) => t.id === r.type))) problem(`no video type with id ${String(r.type)}`);
     if (r.time === null || r.time === undefined) problems.push(`${name}: needs a post time`);
@@ -183,7 +191,7 @@ export function parseRows(raw: unknown, vocab: Vocabulary, known?: Set<number>):
     if (r.origin === "drive" && text.includes("_")) problem("a Drive file name is the part before the first underscore, so it can't contain one");
     value.push({
       id, quantity: r.quantity as number, hook, angle, cta, style: style === undefined ? String(r.style) : style, model: r.model as string | null,
-      videoModel: r.videoModel as string | null, type: (r.type as number | null) ?? null, time: (r.time as string | null) ?? null, days, sec: (r.sec as number | null) ?? null, origin: r.origin as Row["origin"], text,
+      videoModel: r.videoModel as string | null, sound: typeof r.sound === "string" ? r.sound.trim() : null, type: (r.type as number | null) ?? null, time: (r.time as string | null) ?? null, days, sec: (r.sec as number | null) ?? null, origin: r.origin as Row["origin"], text,
     });
   });
   return problems.length ? { ok: false, problems } : { ok: true, value, warnings };
@@ -231,12 +239,13 @@ export function compileRows(rows: Row[], vocab?: Vocabulary): CompiledCampaign {
         kind: "make", count: r.quantity, ...(isLemo(r.style) ? { style: null, look: r.style! } : { style: r.style }),
         ...(isLemo(r.style) && r.origin === "create" ? { scripted: true as const } : {}), ...(r.model !== null ? { model: r.model } : {}),
         ...(usesVideoModel(r) && r.videoModel !== null ? { videoModel: r.videoModel } : {}),
+        ...(r.sound ? { sound: r.sound } : {}),
         sec: r.sec, hook: { ...r.hook }, angle: { ...r.angle }, cta: { ...r.cta }, types,
         post: r.time === null ? null : { at: r.time }, source, row: r.id, ...(r.text.trim() ? { instructions: r.text.trim() } : {}),
       }
       : {
         kind: "post", name: r.text.trim(), at: r.time, style: r.style, types, source, row: r.id,
-        hook: { ...r.hook }, angle: { ...r.angle }, cta: { ...r.cta }, sec: r.sec,
+        hook: { ...r.hook }, angle: { ...r.angle }, cta: { ...r.cta }, sec: r.sec, ...(r.sound ? { sound: r.sound } : {}),
       };
     for (const d of r.days) out.days[d].push(structuredClone(ins));
   });

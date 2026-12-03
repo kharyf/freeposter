@@ -71,6 +71,8 @@ export interface ReviewDraft {
   autoTypes?: number[];
   /** a photo post (subject "photos"): its images in order and the cover; approving posts exactly these */
   photos?: PhotoSet;
+  /** a sound from the user's sound library, mixed into the video when its exact file is made */
+  sound?: string;
 }
 
 export interface Review {

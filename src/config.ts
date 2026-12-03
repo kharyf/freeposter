@@ -85,6 +85,8 @@ export const SETTINGS = {
   BLENDER_PATH: { secret: false },
   CPU_LANE_CONCURRENCY: { secret: false },
   SHOT_RETENTION_DAYS: { secret: false },
+  // The user's own sound library: the folder whose audio files New Post's and the campaigns' Sound pickers offer.
+  SOUNDS_DIR: { secret: false },
   // Photo posts: the user's Cloudflare R2 bucket, served on a custom domain TikTok has verified.
   R2_ACCOUNT_ID: { secret: false },
   R2_ACCESS_KEY_ID: { secret: false },
@@ -159,6 +161,8 @@ function build() {
       bucket: setting("R2_BUCKET"),
       publicUrl: normalizeR2Public(setting("R2_PUBLIC_URL")),
     },
+    /** the sound library folder chosen in Setup; blank = no sounds to pick from */
+    soundsDir: setting("SOUNDS_DIR"),
     xMaxChars: Number(setting("X_MAX_CHARS", "280")),
     xMaxVideoSeconds: Number(setting("X_MAX_VIDEO_SECONDS", "140")),
     produce: {

@@ -2,7 +2,8 @@
 // the caption, the user decides in the window, and only an approval makes a post: of that file, which the runner
 // uploads only while it still has the approved hash.
 import { publicSettings } from "../edit/settings.ts";
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, statSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { captionVideo, transcriptText, type CaptionDeps } from "../caption.ts";
 import { CampaignStore, mayPostUnseen } from "../campaigns/store.ts";
@@ -18,6 +19,7 @@ import { captionTopicFor, checkDraft, coverOf, DuplicateError, type Draft } from
 import type { ProductionStore } from "../produce/store.ts";
 import type { Account, Platform, TikTokOptions } from "../types.ts";
 import { hashFile, makeMaster } from "./media.ts";
+import { mixSound, soundPath } from "../sounds.ts";
 import { OPEN_STATES, ReviewStore, type Decision, type Reason, type Review, type ReviewDraft } from "./store.ts";
 
 export const DEFAULT_EXPIRY_HOURS = 72;
@@ -46,6 +48,8 @@ export interface ReviewRequest {
   keep?: string;
   /** false: approving after the scheduled time still posts (at once). Drive videos wait for the user like this. */
   expireAtSchedule?: boolean;
+  /** a sound from the user's sound library, mixed into the video when the exact file is made (not for photos) */
+  sound?: string;
 }
 
 export interface Prepared {
@@ -62,6 +66,8 @@ export interface ReviewDeps {
   dir?: string;
   /** makes the master (ffmpeg; a stand-in in tests) */
   prepare?: (source: string, key: string, dir: string) => Promise<Prepared>;
+  /** mixes a library sound into a video (ffmpeg; a stand-in in tests) */
+  mixSound?: (video: string, sound: string, out: string) => Promise<string>;
   /** the master's speech, for a caption left blank */
   transcribe?: (path: string, sha256: string) => Promise<Transcript>;
   caption?: CaptionDeps;
@@ -261,6 +267,7 @@ export class ReviewService {
       accountIds: q.accountIds, caption: q.caption, title: q.title, scheduledAt: q.scheduledAt, tiktok: q.tiktok,
       allowDuplicate: q.allowDuplicate, captionTopic, ...(q.keep !== undefined ? { keep: q.keep } : {}), ...(autoTypes ? { autoTypes } : {}),
       ...(photos ? { photos } : {}),
+      ...(q.sound && !photos ? { sound: q.sound } : {}),
     };
     const { review, superseded } = this.reviews.create({ subjectKind: q.subject.kind, subjectId, revision, sourcePath: source, draft, expiresAt, requestedVia: q.via });
     for (const id of superseded) log(id, `replaced by review ${review.id}`);
@@ -323,7 +330,9 @@ export class ReviewService {
       if (stale) { this.reviews.close(r.id, "superseded", stale); return; }
       const key = `${r.subjectKind}-${r.subjectId ?? `r${r.id}`}-r${r.revision}`;
       log(r.id, r.draft.photos ? "checking the photos" : "making the exact file");
-      const made = r.draft.photos ? await preparePhotos(r.draft.photos) : await (this.deps.prepare ?? realPrepare)(r.sourcePath, key, this.dir);
+      const made = r.draft.photos ? await preparePhotos(r.draft.photos)
+        : r.draft.sound ? await this.prepareWithSound(r.sourcePath, r.draft.sound, `${key}-sound`)
+        : await (this.deps.prepare ?? realPrepare)(r.sourcePath, key, this.dir);
       const draft = { ...r.draft };
       if (draft.captionTopic) {
         const accounts = draft.accountIds.map((id) => this.store.account(id)).filter((a): a is Account => Boolean(a));
@@ -366,6 +375,21 @@ export class ReviewService {
       if (this.reviews.close(r.id, "failed", message)) {
         this.event(r, "review.failed", `Review ${r.id} of ${this.label(r).toLowerCase()} couldn't be prepared: ${message}`, { error: message });
       }
+    }
+  }
+
+  /** The exact file of a video with a sound from the library mixed in: the mix first, then the master made from it. */
+  private async prepareWithSound(source: string, sound: string, key: string): Promise<Prepared> {
+    const file = soundPath(sound);
+    // Masters are kept by key: the key names this exact sound file, so a changed sound never reuses an old master.
+    const st = statSync(file);
+    const id = createHash("sha256").update(`${file}|${st.size}|${st.mtimeMs}`).digest("hex").slice(0, 12);
+    const mixed = join(this.dir, `${key}-${id}-${Date.now()}.mix.mp4`);
+    try {
+      await (this.deps.mixSound ?? mixSound)(source, file, mixed);
+      return await (this.deps.prepare ?? realPrepare)(mixed, `${key}-${id}`, this.dir);
+    } finally {
+      try { unlinkSync(mixed); } catch {}
     }
   }
 

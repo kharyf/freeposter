@@ -142,6 +142,19 @@
     return groups;
   }
 
+  /**
+   * The Sound dropdown: no sound, then each sound in the library (the folder chosen in Setup). One the row names that's
+   * no longer in the library stays listed, marked, so it's never dropped silently (the row then can't run).
+   */
+  function soundOptions(row, ctx) {
+    var list = ctx.sounds || [];
+    var opts = [{ value: "", label: list.length ? "No sound" : "No sound (no library set up)" }]
+      .concat(list.map(function (s) { return { value: s, label: s }; }));
+    var s = row.sound;
+    if (s !== null && s !== undefined && s !== "" && list.indexOf(s) < 0) opts.push({ value: s, label: s + " (not in the sound library)", selected: true });
+    return [{ label: "", options: opts }];
+  }
+
   /** A Create row with a Slideshow style: it posts a photo carousel, and its length is how many photos (1 to 35). */
   function isPhotoRow(r, ctx) {
     return r.origin === "create" && ctx.styles.some(function (s) { return s.id === r.style && s.photos; });
@@ -151,7 +164,7 @@
   function applyChange(row, field, value, ctx) {
     var next = structuredClone(row);
     var flash;
-    if (field === "model" || field === "videoModel") next[field] = value === "" ? null : value;
+    if (field === "model" || field === "videoModel" || field === "sound") next[field] = value === "" ? null : value;
     else next[field] = value;
     if (field === "style" && row.origin === "create" && isLemo(value) && next.model === null) {
       next.model = defaultFilm(ctx);
@@ -247,7 +260,8 @@
       quantity: 1, hook: { pick: "random" }, angle: { pick: "random" }, cta: { pick: "random" },
       style: last && last.style != null ? last.style : defaultStyle, type: null, time: null, days: [], sec: 30, origin: "create",
       model: last && last.model !== undefined ? last.model : null,
-      videoModel: last && last.videoModel !== undefined ? last.videoModel : null, text: "",
+      videoModel: last && last.videoModel !== undefined ? last.videoModel : null,
+      sound: last && last.sound !== undefined ? last.sound : null, text: "",
     };
   }
 
@@ -271,7 +285,7 @@
     reviveGone: reviveGone,
     newRow: newRow,    hexId: hexId, saveProblems: saveProblems,
     isLemo: isLemo, isPhotoRow: isPhotoRow, isClaudeModel: isClaudeModel, isFilmModel: isFilmModel, claudeConnected: claudeConnected, filmAgentConnected: filmAgentConnected, originOptions: originOptions, showModelColumn: showModelColumn,
-    usesVideoModel: usesVideoModel, showVideoModelColumn: showVideoModelColumn, videoModelOptions: videoModelOptions,
+    usesVideoModel: usesVideoModel, showVideoModelColumn: showVideoModelColumn, videoModelOptions: videoModelOptions, soundOptions: soundOptions,
     styleGroups: styleGroups, modelOptions: modelOptions, applyChange: applyChange, rowIssues: rowIssues, sameRows: sameRows,
   };
 })(typeof globalThis !== "undefined" ? globalThis : this);

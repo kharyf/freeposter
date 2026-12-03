@@ -43,11 +43,14 @@ export const hasMediaExtras = (e: Extras): boolean => Boolean(e.music || e.overl
 const STEREO = "aresample=48000,aformat=channel_layouts=stereo";
 const sec3 = (n: number) => n.toFixed(3);
 
-/** An audio graph ending in [aout] (or `out`): the speech, the music ducked under it, or both. speechIn/musicIn are ffmpeg pad labels. */
-export function audioMixGraph(o: { speechIn: string | null; musicIn: string | null; sec: number; out?: string }): string {
+/**
+ * An audio graph ending in [aout] (or `out`): the speech, the music ducked under it, or both. speechIn/musicIn are ffmpeg
+ * pad labels. The music fades out over the last second unless `fadeOut` is false (when it ends on its own by then).
+ */
+export function audioMixGraph(o: { speechIn: string | null; musicIn: string | null; sec: number; out?: string; musicVolume?: number; fadeOut?: boolean }): string {
   const out = o.out ?? "aout";
   const music = o.musicIn
-    ? `${o.musicIn}atrim=0:${sec3(o.sec)},asetpts=PTS-STARTPTS,volume=0.25,afade=t=out:st=${sec3(Math.max(0, o.sec - 1))}:d=1`
+    ? `${o.musicIn}atrim=0:${sec3(o.sec)},asetpts=PTS-STARTPTS,volume=${o.musicVolume ?? 0.25}${o.fadeOut === false ? "" : `,afade=t=out:st=${sec3(Math.max(0, o.sec - 1))}:d=1`}`
     : null;
   if (o.speechIn && music) {
     return [

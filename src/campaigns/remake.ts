@@ -16,12 +16,13 @@ export interface Retirement {
  * Every Row field except the ones that only move a video (time, days) or count them (quantity), and the id. Checked against
  * Row at compile time: a new Row field fails typecheck until it is listed here or among the excluded ones.
  */
-const CONTENT_FIELDS = ["hook", "angle", "cta", "style", "model", "videoModel", "type", "sec", "origin", "text"] as const satisfies readonly (keyof Omit<Row, "id" | "time" | "days" | "quantity">)[];
+const CONTENT_FIELDS = ["hook", "angle", "cta", "style", "model", "videoModel", "sound", "type", "sec", "origin", "text"] as const satisfies readonly (keyof Omit<Row, "id" | "time" | "days" | "quantity">)[];
 type Missing = Exclude<keyof Omit<Row, "id" | "time" | "days" | "quantity">, (typeof CONTENT_FIELDS)[number]>;
 const _allClassified: [Missing] extends [never] ? true : never = true;
 void _allClassified;
 const content = (r: Row): string =>
-  JSON.stringify(CONTENT_FIELDS.map((k) => r[k]).map((v) => (v !== null && typeof v === "object" ? canon(v) : v)));
+  // A field missing from a row saved before it existed (sound) reads as null, so it doesn't count as a change.
+  JSON.stringify(CONTENT_FIELDS.map((k) => r[k] ?? null).map((v) => (v !== null && typeof v === "object" ? canon(v) : v)));
 const canon = (o: object): object => Object.fromEntries(Object.entries(o).sort(([a], [b]) => (a < b ? -1 : 1)));
 
 export function planRetirements(before: Row[], after: Row[]): Retirement[] {

@@ -60,7 +60,7 @@ export function slideTextAss(slides: Slide[], o: { numbers: boolean; captionsOn:
 const CARD_COLOR = PALETTE.ink.replace("#", "0x");
 
 /** The whole slideshow as one filter graph. Inputs: each slide in order, then the speech track, then the music (each only when used). */
-export function slideshowFilterGraph(o: { slides: RenderSlide[]; ass: string | null; captionsAss: string | null; speech: boolean; music: boolean; totalSec: number }): string {
+export function slideshowFilterGraph(o: { slides: RenderSlide[]; ass: string | null; captionsAss: string | null; speech: boolean; music: boolean; totalSec: number; plain?: boolean; musicVolume?: number; musicFadeOut?: boolean }): string {
   const n = o.slides.length;
   const parts: string[] = [];
   o.slides.forEach((s, i) => {
@@ -82,10 +82,11 @@ export function slideshowFilterGraph(o: { slides: RenderSlide[]; ass: string | n
     last = `[x${k + 1}]`;
   });
   const overlays = [o.ass ? `ass=filename=${filterPath(o.ass)}` : "", o.captionsAss ? `ass=filename=${filterPath(o.captionsAss)}` : ""].filter(Boolean);
-  parts.push(`${last}${[GRADE, ...overlays, "format=yuv420p"].join(",")}[vout]`);
+  // A plain slideshow (a photo post with a sound) shows the photos as they are: no grade.
+  parts.push(`${last}${[...(o.plain ? [] : [GRADE]), ...overlays, "format=yuv420p"].join(",")}[vout]`);
   const speechIdx = o.speech ? n : -1;
   const musicIdx = o.music ? n + (o.speech ? 1 : 0) : -1;
-  parts.push(audioMixGraph({ speechIn: o.speech ? `[${speechIdx}:a]` : null, musicIn: o.music ? `[${musicIdx}:a]` : null, sec: o.totalSec }));
+  parts.push(audioMixGraph({ speechIn: o.speech ? `[${speechIdx}:a]` : null, musicIn: o.music ? `[${musicIdx}:a]` : null, sec: o.totalSec, musicVolume: o.musicVolume, fadeOut: o.musicFadeOut }));
   return parts.join(";");
 }
 
@@ -128,7 +129,9 @@ export async function renderSpeechTrack(source: string, segments: Segment[], cle
 /** Renders the slideshow. `captionsAss` is the captions' ASS text (already timed to the narration), when they're on. */
 export async function renderSlideshow(o: {
   slides: RenderSlide[]; text: Slide[]; captionsAss: string | null; speechPath: string | null; musicPath: string | null;
-  totalSec: number; outPath: string; signal?: AbortSignal; onProgress?: (f: number) => void;
+  totalSec: number; outPath: string; signal?: AbortSignal; onProgress?: (f: number) => void; plain?: boolean; musicVolume?: number;
+  /** true: the music plays once, unfaded (it ends by totalSec on its own). Default: looped to fill, faded at the end. */
+  musicWhole?: boolean;
 }): Promise<{ durationSec: number }> {
   const textFile = `${o.outPath}.slides.ass`;
   const captionFile = `${o.outPath}.captions.ass`;
@@ -144,8 +147,8 @@ export async function renderSlideshow(o: {
     else inputs.push("-f", "lavfi", "-t", len, "-i", `color=c=${CARD_COLOR}:s=${W}x${H}:r=${FPS}`);
   });
   if (o.speechPath) inputs.push("-i", o.speechPath);
-  if (o.musicPath) inputs.push("-stream_loop", "-1", "-i", o.musicPath);
-  const graph = slideshowFilterGraph({ slides: o.slides, ass: textFile, captionsAss: o.captionsAss ? captionFile : null, speech: Boolean(o.speechPath), music: Boolean(o.musicPath), totalSec: o.totalSec });
+  if (o.musicPath) inputs.push(...(o.musicWhole ? [] : ["-stream_loop", "-1"]), "-i", o.musicPath);
+  const graph = slideshowFilterGraph({ slides: o.slides, ass: textFile, captionsAss: o.captionsAss ? captionFile : null, speech: Boolean(o.speechPath), music: Boolean(o.musicPath), totalSec: o.totalSec, plain: o.plain, musicVolume: o.musicVolume, musicFadeOut: !o.musicWhole });
   const args = [
     "-y", "-hide_banner", "-loglevel", "error", "-nostats", "-progress", "pipe:1",
     ...inputs, "-filter_complex", graph, "-map", "[vout]", "-map", "[aout]", "-t", o.totalSec.toFixed(3),

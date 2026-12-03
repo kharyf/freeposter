@@ -51,6 +51,8 @@ import { R2Host, r2Configured, testR2 } from "./hosting/r2.ts";
 import { photoSetFrom, photoSetSha } from "./photos.ts";
 import { acceptRedirect, addTikTokFile, checkRedirect, folderPath, makeFolder, redirectDone, tiktokFiles } from "./redirect-page.ts";
 import type { Runner } from "./runner.ts";
+import { hashFile } from "./review/media.ts";
+import { mixSound, photoSlideshow, soundField, soundLibrary, soundPath } from "./sounds.ts";
 import { PLATFORMS, type Platform, type TikTokOptions } from "./types.ts";
 
 const isPlatform = (p: string): p is Platform => (PLATFORMS as readonly string[]).includes(p);
@@ -525,6 +527,12 @@ export function buildServer(store: Store, runner: Runner, publishers: Record<Pla
       }
       if (k === "NOTIFY_WEBHOOK_URL" && value && !/^https?:\/\/\S+$/.test(value)) problems.push("NOTIFY_WEBHOOK_URL must be an http or https address");
       if (k === "SITE_CONTACT_EMAIL" && value && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) problems.push("the contact email doesn't look like an email address");
+      if (k === "SOUNDS_DIR" && value) {
+        value = value.replace(/^["']|["']$/g, "");
+        let dir = false;
+        try { dir = statSync(value).isDirectory(); } catch {}
+        if (!dir) problems.push(`the sound library folder ${value} doesn't exist on this computer`);
+      }
       if (k === "BASE_URL" && value) {
         value = value.replace(/\/$/, "");
         if (!/^https?:\/\/[^/?#\s]+$/.test(value)) problems.push("BASE_URL must look like https://example.com (no path)");
@@ -668,6 +676,7 @@ export function buildServer(store: Store, runner: Runner, publishers: Record<Pla
   app.post("/api/posts", async (req, reply) => {
     const fields: Record<string, string> = {};
     let saved: { path: string; sha256: string } | undefined;
+    let mixed: string | undefined;
     let filename = "";
     try {
       for await (const part of req.parts()) {
@@ -682,17 +691,32 @@ export function buildServer(store: Store, runner: Runner, publishers: Record<Pla
       // A post of an approved edit names the edit instead of uploading the video again.
       const edit = !saved && fields.editId ? store.edit(Number(fields.editId)) : undefined;
       if (!saved && fields.editId && !edit) throw new Error("unknown edit");
-      const source = saved ?? (edit && { path: edit.sourcePath, sha256: edit.sha256 });
+      let source = saved ?? (edit && { path: edit.sourcePath, sha256: edit.sha256 });
       if (!source) throw new Error("attach a video file");
+
+      // A sound from the library is mixed in now: into the approved edit when there is one, else the upload. The
+      // post then carries the mixed file as its own video, with no edit to fall back on.
+      const sound = soundField(fields.sound);
+      let withSound = false;
+      if (sound) {
+        const soundFile = soundPath(sound);
+        if (edit && !(edit.state === "ready" && edit.approvedAt && edit.outputPath && existsSync(edit.outputPath))) {
+          throw new Error("approve the edit before posting it with a sound");
+        }
+        mixed = join(dataDir, "uploads", `${randomToken(12)}-sound.mp4`);
+        await mixSound(edit ? edit.outputPath! : source.path, soundFile, mixed);
+        source = { path: mixed, sha256: await hashFile(mixed) };
+        withSound = true;
+      }
 
       const draft: Draft = {
         caption: fields.caption ?? "",
         title: fields.title ?? "",
         sourcePath: source.path,
         sha256: source.sha256,
-        editId: edit?.id ?? null,
+        editId: withSound ? null : edit?.id ?? null,
         // A video-less slideshow has nothing to fall back on but its edit.
-        requireEdit: edit ? isManifestSource(edit.sourcePath) : false,
+        requireEdit: edit && !withSound ? isManifestSource(edit.sourcePath) : false,
         cover: coverOf(edit),
         accountIds: JSON.parse(fields.accounts || "[]").map(Number),
         tiktok: fields.tiktok ? JSON.parse(fields.tiktok) : null,
@@ -702,10 +726,13 @@ export function buildServer(store: Store, runner: Runner, publishers: Record<Pla
       };
       await checkDraft(store, publishers, draft, fields.allowDuplicate === "true");
       const postId = store.createPost(draft, draft.accountIds);
+      // The upload the sound was mixed into isn't posted itself.
+      if (withSound && saved) try { unlinkSync(saved.path); } catch {}
       runner.tick();
       return { postId };
     } catch (err) {
       if (saved) try { unlinkSync(saved.path); } catch {}
+      if (mixed) try { unlinkSync(mixed); } catch {}
       if (err instanceof DuplicateError) return reply.code(409).send({ error: err.message, duplicate: true });
       return reply.code(400).send({ error: (err as Error).message });
     }
@@ -716,6 +743,7 @@ export function buildServer(store: Store, runner: Runner, publishers: Record<Pla
   // A photo post from the window: image resources of one account set, in order, to TikTok, Instagram, Facebook and X.
   app.post<{ Body: Record<string, unknown> }>("/api/photo-posts", async (req, reply) => {
     const b = req.body ?? {};
+    let mixed: string | undefined;
     try {
       const ids = b.resourceIds;
       if (!Array.isArray(ids) || !ids.every((n) => Number.isInteger(n))) throw new Error("resourceIds must be a list of resource ids");
@@ -726,6 +754,25 @@ export function buildServer(store: Store, runner: Runner, publishers: Record<Pla
       if (typeof setId === "string") throw new Error(setId);
       const photos = photoSetFrom(resources, setId, ids as number[], b.coverIndex === undefined ? 0 : Number(b.coverIndex));
       if (typeof photos === "string") throw new Error(photos);
+      // With a sound, the photos become a slideshow video with that soundtrack, posted as a video (platforms take no
+      // audio with a photo carousel).
+      const sound = soundField(b.sound);
+      if (sound) {
+        const soundFile = soundPath(sound);
+        if (typeof b.caption !== "string" || !b.caption.trim()) throw new Error("write a caption for a photo post");
+        mixed = join(dataDir, "uploads", `${randomToken(12)}-slideshow.mp4`);
+        await photoSlideshow(photos.items.map((i) => i.path), soundFile, mixed);
+        const draft: Draft = {
+          caption: b.caption, title: (b.title as string | undefined) ?? "", sourcePath: mixed, sha256: await hashFile(mixed),
+          accountIds: accountIds as number[], tiktok: b.tiktok && typeof b.tiktok === "object" ? (b.tiktok as TikTokOptions) : null,
+          scheduledAt: parseSchedule(b.scheduledAt), captionTopic: null,
+        };
+        await checkDraft(store, publishers, draft, b.allowDuplicate === true);
+        const postId = store.createPost({ ...draft, origin: "window" }, draft.accountIds);
+        mixed = undefined; // the post owns it now
+        runner.tick();
+        return { postId };
+      }
       const draft: Draft = {
         caption: (b.caption as string | undefined) ?? "",
         title: (b.title as string | undefined) ?? "",
@@ -742,9 +789,20 @@ export function buildServer(store: Store, runner: Runner, publishers: Record<Pla
       runner.tick();
       return { postId };
     } catch (err) {
+      if (mixed) try { unlinkSync(mixed); } catch {}
       if (err instanceof DuplicateError) return reply.code(409).send({ error: err.message, duplicate: true });
       return reply.code(400).send({ error: (err as Error).message });
     }
+  });
+
+  // The sound library (the folder chosen in Setup): what New Post's and the campaigns' Sound pickers offer.
+  app.get("/api/sounds", async () => ({ dir: config.soundsDir, sounds: soundLibrary().map((s) => ({ name: s.name })) }));
+  app.get<{ Params: { "*": string } }>("/api/sounds/file/*", async (req, reply) => {
+    const s = soundLibrary().find((x) => x.name === req.params["*"]);
+    if (!s) return reply.code(404).send({ error: "no such sound" });
+    const ext = s.path.slice(s.path.lastIndexOf(".") + 1).toLowerCase();
+    const types: Record<string, string> = { mp3: "audio/mpeg", wav: "audio/wav", m4a: "audio/mp4", aac: "audio/aac", ogg: "audio/ogg", flac: "audio/flac" };
+    return sendFile(req, reply, s.path, types[ext] ?? "application/octet-stream");
   });
 
   // The Calendar tab: what goes out between two times (ms), at most about six weeks at once, campaigns' plans included.

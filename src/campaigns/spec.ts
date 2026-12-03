@@ -19,6 +19,8 @@ export interface MakeInstruction {
   model?: string;
   /** the WanGP model (`wangp:<model>`) its shots are made with; absent means the one set in Setup */
   videoModel?: string;
+  /** a sound from the user's sound library, mixed in before the review (a photo post becomes a slideshow video with it) */
+  sound?: string;
   /** a Create row's Lemo film: FreePoster's script writer writes the script the Lemo film is made from */
   scripted?: true;
   /** target length in seconds ("30 second ads"), or null/absent to let the script decide */
@@ -50,6 +52,8 @@ export interface PostInstruction {
   cta?: Pick;
   /** a table row's length, recorded for analytics */
   sec?: number | null;
+  /** a sound from the user's sound library, mixed into the recorded video before the review */
+  sound?: string;
 }
 
 export interface Rule {
@@ -169,10 +173,17 @@ export function parseCompiled(raw: unknown, vocab: Vocabulary): { ok: true; valu
   const days = Object.fromEntries(DAYS.map((d) => [d, [] as (MakeInstruction | PostInstruction)[]])) as CompiledCampaign["days"];
   let namedCta = false;
 
+  /** A sound's name from the sound library (checked against it when the video is made), or absent. */
+  const sound = (v: unknown, where: string): string | undefined => {
+    if (v === undefined) return undefined;
+    if (typeof v !== "string" || !v.trim() || v.length > 300) { problem(`${where} must be a sound's name from the sound library`); return undefined; }
+    return v.trim();
+  };
+
   const instruction = (o: unknown, where: string): MakeInstruction | PostInstruction | null => {
     if (!isObj(o)) { problem(`${where} must be an object`); return null; }
     if (o.kind === "make") {
-      only(o, ["kind", "count", "style", "look", "model", "videoModel", "scripted", "sec", "hook", "angle", "cta", "types", "post", "source", "instructions", "row"], where);
+      only(o, ["kind", "count", "style", "look", "model", "videoModel", "sound", "scripted", "sec", "hook", "angle", "cta", "types", "post", "source", "instructions", "row"], where);
       if (!intIn(o.count, 1, 20)) problem(`${where}.count must be a whole number from 1 to 20`);
       let post: { at: string } | null = null;
       if (o.post !== null) {
@@ -201,6 +212,8 @@ export function parseCompiled(raw: unknown, vocab: Vocabulary): { ok: true; valu
         if (typeof o.videoModel !== "string" || !/^wangp:\S{1,200}$/.test(o.videoModel)) problem(`${where}.videoModel must be a WanGP model id like "wangp:t2v_2_2"`);
         else out.videoModel = o.videoModel;
       }
+      const snd = sound(o.sound, `${where}.sound`);
+      if (snd !== undefined) out.sound = snd;
       if (o.scripted !== undefined) {
         if (o.scripted !== true) problem(`${where}.scripted must be true, or left out`);
         else if (o.look === undefined) problem(`${where}.scripted needs a look`);
@@ -217,7 +230,7 @@ export function parseCompiled(raw: unknown, vocab: Vocabulary): { ok: true; valu
       return out;
     }
     if (o.kind === "post") {
-      only(o, ["kind", "name", "at", "style", "types", "source", "row", "hook", "angle", "cta", "sec"], where);
+      only(o, ["kind", "name", "at", "style", "types", "source", "row", "hook", "angle", "cta", "sec", "sound"], where);
       if (typeof o.name !== "string" || !o.name.trim() || o.name.includes("_")) problem(`${where}.name must be non-empty and contain no underscore`);
       const out: PostInstruction = {
         kind: "post", name: typeof o.name === "string" ? o.name : "",
@@ -232,6 +245,8 @@ export function parseCompiled(raw: unknown, vocab: Vocabulary): { ok: true; valu
       if (o.cta !== undefined) out.cta = pick(o.cta, `${where}.cta`, vocab.ctas, "CTA");
       const sec = targetSec(o.sec, `${where}.sec`);
       if (sec !== undefined) out.sec = sec;
+      const snd = sound(o.sound, `${where}.sound`);
+      if (snd !== undefined) out.sound = snd;
       return out;
     }
     problem(`${where}.kind must be "make" or "post"`);
