@@ -1,6 +1,6 @@
 // Runs confirmed campaigns, with plain code only (the one AI call is the script writer's). Every tick:
 //  - materialize: today's instructions of every runnable campaign become tasks, one per copy (local calendar day;
-//    a day the app was closed is never back-filled; a Create row's Lemo film is made ahead, on the next two days, once its
+//    a day the app was closed is never back-filled; a Lemo film (Agent or Create row) is made ahead, on the next two days, once its
 //    slot is within CLAUDE_LEAD_HOURS, so Claude has that long to film it). Only a time still ahead is made today: one already come (this
 //    minute or earlier, as when a line is added late) is next week's. Each task keeps a snapshot of the instruction it came from and
 //    the hook / angle / CTA it was given, so editing the campaign never changes a task already made, except that a
@@ -42,7 +42,7 @@ import { photoSlideshow, soundPath } from "../sounds.ts";
 import type { ReviewRequest, ReviewService, Subject } from "../review/service.ts";
 import { planRetirements, type Retirement } from "./remake.ts";
 import { ROW_INSTRUCTION_BASE, rowIdHex, type Row } from "./rows.ts";
-import { BRIEF_LEAD_HOURS, CLAUDE_LEAD_HOURS, MAX_BRIEF_OFFERS, REVIEW_BUFFER_MINUTES, buildBrief, giveUpBrief, type Brief, type Delivery, type Lease, type Progress } from "./briefs.ts";
+import { CLAUDE_LEAD_HOURS, MAX_BRIEF_OFFERS, REVIEW_BUFFER_MINUTES, buildBrief, giveUpBrief, type Brief, type Delivery, type Lease, type Progress } from "./briefs.ts";
 import { AGENT_NAME, agentFor } from "./launcher.ts";
 import { lookByKey, type Look } from "./looks.ts";
 import { buildGeneratedProduction, writeScript, type Script } from "./script.ts";
@@ -283,13 +283,13 @@ export class CampaignWorker {
     const key = dayKey(date.getTime());
     const dayIndex = date.getDay();
     const best = new Map<LibraryKind, number[]>();
-    // A Create row's Lemo film is made ahead too: the next two local days, for slots within CLAUDE_LEAD_HOURS.
+    // A Lemo film (Agent row or Create row) is made ahead too: the next two local days, for slots within CLAUDE_LEAD_HOURS.
     const ahead = [1, 2].map((n) => {
       const k = addDays(key, n);
       const [y, m, d] = parseDay(k);
       return { key: k, dayIndex: new Date(y, m - 1, d, 12).getDay() };
     });
-    const early = (ins: MakeInstruction | PostInstruction) => ins.kind === "make" && !!ins.look && ins.scripted === true;
+    const early = (ins: MakeInstruction | PostInstruction) => ins.kind === "make" && !!ins.look;
     let made = 0;
     for (const c of this.campaigns.campaigns()) {
       if (!this.campaigns.isRunnable(c) || !c.compiled) continue;
@@ -705,7 +705,7 @@ export class CampaignWorker {
   // ---- agent films ----
 
   /**
-   * An Agent row's brief goes out BRIEF_LEAD_HOURS before its slot (a film to keep, at once); a Create row's Lemo
+   * An Agent row's brief goes out CLAUDE_LEAD_HOURS before its slot (a film to keep, at once); a Create row's Lemo
    * film's (scripted) goes out as soon as its script is written, however close its slot, as a WanGP video starts at
    * once (its task itself is made up to CLAUDE_LEAD_HOURS ahead). Never while its campaign is stopped. Its look must still be in the catalogue then; once the brief is out,
    * it keeps that look.
@@ -714,7 +714,7 @@ export class CampaignWorker {
     const now = this.now();
     const postAt = c.postTime === null ? null : localAt(t.date, c.postTime);
     const scripted = (c.instruction as MakeInstruction).scripted === true;
-    if (!scripted && postAt !== null && now < postAt - BRIEF_LEAD_HOURS * HOUR) return;
+    if (!scripted && postAt !== null && now < postAt - CLAUDE_LEAD_HOURS * HOUR) return;
     // An Agent row's deadline has already passed (the app was off, or the campaign stopped, through it): no brief is offered.
     const deadline = postAt === null || scripted ? null : postAt - REVIEW_BUFFER_MINUTES * 60_000;
     if (deadline !== null && now >= deadline) return this.missBrief(t, deadline);

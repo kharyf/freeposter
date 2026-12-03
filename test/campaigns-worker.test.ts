@@ -894,12 +894,8 @@ function agentSetup(extra: Partial<Row> = {}, edit?: string) {
   return { ...s, id, task: t, deliver, events };
 }
 
-test("an agent row waits until six hours before its slot, then posts a brief", async () => {
+test("an agent row posts its brief as soon as its slot is within 48 hours", async () => {
   const s = agentSetup();
-  await s.tick();
-  assert.equal(s.cs.task(s.task.id)!.state, "queued", "08:00 is too early for an 18:00 slot");
-  assert.equal(s.events("brief.requested").length, 0);
-  s.clock.now = at(2026, 11, 17, 12);
   await s.tick();
   const t = s.cs.task(s.task.id)!;
   assert.equal(t.state, "awaiting_agent", t.error ?? "");
@@ -1640,6 +1636,26 @@ test("a slot missed at its own time, or one that made a video, isn't made again"
   s.cs.setRows(id, [tableRow(s, { id: 1, time: "11:00" }), tableRow(s, { id: 2, time: "13:00" })]);
   assert.equal(s.worker.materialize(), 0);
   assert.deepEqual(s.cs.tasksOn(id, "2026-11-17").map((t) => t.id), [a.id, b.id]);
+});
+
+test("an Agent row's task is made 48 hours ahead, not before, and briefed at once", async () => {
+  const s = setup(); syncLooks(s.store, "lemo-opuscar", [LOOK]);
+  s.clock.now = at(2026, 11, 17, 10); // Tue 10:00
+  const id = tableCampaign(s, [
+    tableRow(s, { id: 1, origin: "agent", style: LOOK.key, days: ["thu"], time: "09:00" }), // 47 h
+    tableRow(s, { id: 2, origin: "agent", style: LOOK.key, days: ["thu"], time: "11:00" }), // 49 h
+  ]);
+  s.worker.materialize();
+  const made = s.cs.tasksOn(id, "2026-11-19");
+  assert.deepEqual(made.map((t) => t.instructionIndex), [ROW_INSTRUCTION_BASE + 1]);
+  await s.tick();
+  const t = s.cs.task(made[0].id)!;
+  assert.equal(t.state, "awaiting_agent", t.error ?? "");
+  assert.equal((t.choices as any).brief.postAt, at(2026, 11, 19, 9));
+  assert.equal((t.choices as any).brief.deadline, at(2026, 11, 19, 8, 30));
+  s.clock.now = at(2026, 11, 17, 11, 1);
+  s.worker.materialize();
+  assert.deepEqual(s.cs.tasksOn(id, "2026-11-19").map((t) => t.instructionIndex).sort(), [ROW_INSTRUCTION_BASE + 1, ROW_INSTRUCTION_BASE + 2]);
 });
 
 test("a Create + Lemo row's task is made 48 hours ahead, not before", () => {
