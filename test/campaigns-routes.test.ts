@@ -85,6 +85,14 @@ test("campaigns: create, list, and the settings routes", async () => {
 
   assert.equal((await send("PUT", `/api/campaigns/${id}/autorun`, { on: true })).statusCode, 200);
   assert.equal(cs.campaign(id)!.autorun, true);
+  assert.equal(c.autorunInstructions, "", "no Autorun instructions until the user types some");
+  res = await send("PUT", `/api/campaigns/${id}/autorun-instructions`, { text: "  Keep videos short.  " });
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.json().autorunInstructions, "Keep videos short.");
+  assert.equal(cs.campaign(id)!.autorunInstructions, "Keep videos short.");
+  assert.equal((await send("PUT", `/api/campaigns/${id}/autorun-instructions`, { text: "x".repeat(4001) })).statusCode, 400);
+  assert.equal((await send("PUT", `/api/campaigns/${id}/autorun-instructions`, { text: 5 })).statusCode, 400);
+  assert.equal((await send("PUT", "/api/campaigns/999/autorun-instructions", { text: "" })).statusCode, 404);
   assert.equal((await send("PUT", `/api/campaigns/${id}/account-set`, { accountSetId: 1 })).statusCode, 200);
   assert.equal(cs.campaign(id)!.accountSetId, 1);
   // the old settings and text routes are gone

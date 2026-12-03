@@ -6,4 +6,6 @@ export const iso = (ms: number | null | undefined) => (ms === null || ms === und
 /** The snake_case summary agents get. */
 export const campaignBrief = (cs: CampaignStore, c: Campaign) => ({
   id: c.id, name: c.name, enabled: c.enabled, autorun: c.autorun, runnable: cs.isRunnable(c),
+  /** the user's own instructions for the agent running Autorun on this campaign ("" for none) */
+  autorun_instructions: c.autorunInstructions,
 });

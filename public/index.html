@@ -602,6 +602,11 @@
   .cp-controls { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; margin-bottom: 12px; }
   .cp-autorun { border: 2px solid var(--accent); border-radius: 8px; padding: 4px 10px; background: color-mix(in srgb, var(--accent) 8%, transparent); font-weight: 600; }
   .cp-autorun.on { background: color-mix(in srgb, var(--accent) 18%, transparent); }
+  .cp-autorun { flex: 1 1 100%; display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; }
+  .cp-autorun .cp-switch { font-weight: 600; }
+  .cp-autorun .cp-ar-label { margin: 2px 0 0; font-size: 12px; font-weight: 600; }
+  .cp-autorun textarea { width: 100%; box-sizing: border-box; font-weight: 400; resize: vertical; min-height: 60px; margin: 0; }
+  .cp-autorun .cp-ar-hint { font-size: 12px; font-weight: 400; }
   .cp-settings { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 0 12px; margin-bottom: 4px; }
   .cp-card .section-head .cp-commit { margin-left: auto; font-weight: 600; padding: 8px 14px; }
   .cp-card .section-head .cp-commit:not(:disabled) { background: var(--accent); border-color: var(--accent); color: #fff; }
@@ -3999,6 +4004,7 @@ const cpLibForget = (...ids) => { for (const id of ids) delete cpLibDrafts[id]; 
 const cpFormIds = (p) => ["name", "text", "kw", "url"].map((f) => `${p}${f}`);
 let cpSeq = 0; // answers to older loads are dropped
 let cpArFor = null; // the campaign the Autorun dialog is asking about
+const cpArDrafts = {}; // campaign id -> Autorun instructions typed but not saved yet (a redraw puts them back)
 const cpRows = {}; // campaign id -> its table as edited here, until Save Changes has the server save exactly that
 const cpLowest = {}; // campaign id -> the lowest stand-in row id handed out so far (never reused, even once its row is deleted)
 const cpBase = {}; // campaign id -> the saved table those edits started from (to tell when Autorun changed it since)
@@ -4461,7 +4467,13 @@ function cpCardHtml(c) {
     <div class="section-head"><h2 class="cp-name">${esc(c.name)}</h2>${cpChip(c)}${save}${run}</div>
     ${under}${blocked}
     <div class="cp-controls">
-      <label class="cp-switch cp-autorun ${c.autorun ? "on" : ""}" title="Lets the connected AI agent change this campaign"><input type="checkbox" id="cpAr${c.id}" data-cp-autorun="${c.id}" ${c.autorun ? "checked" : ""}> ⚠ Autorun</label>
+      <div class="cp-autorun ${c.autorun ? "on" : ""}">
+        <label class="cp-switch" title="Lets the connected AI agent change this campaign"><input type="checkbox" id="cpAr${c.id}" data-cp-autorun="${c.id}" ${c.autorun ? "checked" : ""}> ⚠ Autorun</label>
+        <label for="cpArText${c.id}" class="cp-ar-label">Instructions for the agent</label>
+        <textarea id="cpArText${c.id}" data-cp-ar-text="${c.id}" rows="3" maxlength="4000"
+          placeholder="e.g. Keep every video under 30 seconds. Try a new hook each week. Never post on Sundays.">${esc(cpArDrafts[c.id] ?? c.autorunInstructions ?? "")}</textarea>
+        <div class="cp-ar-hint muted">Saved when you leave the field. The agent reads these before changing this campaign; they can't widen what Autorun may do.</div>
+      </div>
     </div>
     <div class="cp-settings">
       <div><label for="cpSet${c.id}">Account set</label><select id="cpSet${c.id}" data-cp-set="${c.id}">${setOpts.join("")}</select></div>
@@ -4639,6 +4651,7 @@ $("cpLibrary").addEventListener("keydown", (e) => {
 // Typing is kept in the window's copy at once (a redraw puts it back); it's saved when the field is left (change).
 $("cpList").addEventListener("input", (e) => {
   const t = e.target;
+  if (t.dataset.cpArText) { cpArDrafts[Number(t.dataset.cpArText)] = t.value; return; }
   if (!t.dataset.cpRow || t.dataset.cpField !== "text") return;
   const { cid, row } = cpRowFor(t);
   if (row) { row.text = t.value; cpSyncCommit(cid); }
@@ -4742,6 +4755,14 @@ $("cpList").addEventListener("change", async (e) => {
     if (t.checked) { t.checked = false; return cpOpenAutorun(cpCampaign(id)); } // turned on only from the dialog
     const r = await cpBusy(t, () => cpCall("PUT", `/api/campaigns/${id}/autorun`, { on: false }));
     return cpApply(id, r, r.ok ? "Autorun is off: only you change this campaign." : null);
+  }
+  if (t.dataset.cpArText) {
+    const id = Number(t.dataset.cpArText);
+    const text = t.value;
+    const r = await cpCall("PUT", `/api/campaigns/${id}/autorun-instructions`, { text });
+    // A draft typed on while this was saving stays the window's copy.
+    if (r.ok && cpArDrafts[id] === text) delete cpArDrafts[id];
+    return cpApply(id, r, r.ok ? "Autorun instructions saved." : null);
   }
   if (t.dataset.cpSet !== undefined && t.matches("select")) {
     const id = Number(t.dataset.cpSet);

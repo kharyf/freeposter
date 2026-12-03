@@ -306,7 +306,10 @@ test("Autorun tools: changes need Autorun and a reason, and are made in the MCP 
   const list = (await call("list_campaigns")).structuredContent;
   assert.equal(list.campaigns[0].id, id);
   assert.equal(list.campaigns[0].autorun, true);
+  assert.equal(list.campaigns[0].autorun_instructions, "");
+  cs.setAutorunInstructions(id, "Never post on Sundays.");
   const got = (await call("get_campaign", { campaign_id: id })).structuredContent;
+  assert.equal(got.autorun_instructions, "Never post on Sundays.", "the agent reads the user's Autorun instructions");
   assert.equal(got.rows[0].quantity, 2);
   assert.equal(got.compiled.days.tue[0].count, 2);
   assert.equal(got.changes.length, 2);

@@ -120,6 +120,8 @@ export interface Campaign {
   confirmedAt: number | null;
   enabled: boolean;
   autorun: boolean;
+  /** the user's own instructions for the agent running Autorun on this campaign ("" for none) */
+  autorunInstructions: string;
   accountSetId: number | null;
   defaultPostTimes: string[];
   dailyPostCap: number;
@@ -175,7 +177,7 @@ const toType = (r: any): VideoType => ({ id: r.id, name: r.name, color: r.color,
 const toCampaign = (r: any): Campaign => ({
   id: r.id, name: r.name, rows: r.rows ? (JSON.parse(r.rows) as Record<string, unknown>[]).map(migrateRow) as unknown as Row[] : [], text: r.text, textSha: r.text_sha, compiled: r.compiled ? JSON.parse(r.compiled) : null,
   compiledSha: r.compiled_sha, confirmedAt: r.confirmed_at, enabled: Boolean(r.enabled), autorun: Boolean(r.autorun),
-  accountSetId: r.account_set_id, defaultPostTimes: JSON.parse(r.default_post_times), dailyPostCap: r.daily_post_cap,
+  autorunInstructions: r.autorun_instructions ?? "", accountSetId: r.account_set_id, defaultPostTimes: JSON.parse(r.default_post_times), dailyPostCap: r.daily_post_cap,
   createdAt: r.created_at, updatedAt: r.updated_at,
 });
 const toTask = (r: any): CampaignTask => ({
@@ -328,6 +330,7 @@ export class CampaignStore {
         throw err;
       }
     }
+    if (!campaignColumns.some((c) => c.name === "autorun_instructions")) store.db.exec("ALTER TABLE campaigns ADD COLUMN autorun_instructions TEXT NOT NULL DEFAULT ''");
     this.migrateLooks();
     this.migrateRowIds();
   }
@@ -537,6 +540,10 @@ export class CampaignStore {
 
   setAutorun(id: number, on: boolean) {
     this.db.prepare("UPDATE campaigns SET autorun = ?, updated_at = ? WHERE id = ?").run(on ? 1 : 0, Date.now(), id);
+  }
+
+  setAutorunInstructions(id: number, text: string) {
+    this.db.prepare("UPDATE campaigns SET autorun_instructions = ?, updated_at = ? WHERE id = ?").run(text, Date.now(), id);
   }
 
   setAccountSet(id: number, accountSetId: number | null) {

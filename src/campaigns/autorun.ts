@@ -30,11 +30,16 @@ export interface AgentChange {
 }
 
 export const REASON_MAX = 500;
+/** The longest the user's instructions for the Autorun agent may be. */
+export const AUTORUN_INSTRUCTIONS_MAX = 4000;
 const ENTRIES_MAX = 20;
 
 /** Fields an agent might send that it may never change, with why. */
 const FORBIDDEN: Record<string, string> = {
   autorun: "an agent can't turn Autorun on or off; only the user can",
+  autorunInstructions: "an agent can't change the user's Autorun instructions",
+  autorun_instructions: "an agent can't change the user's Autorun instructions",
+  instructions: "an agent can't change the user's Autorun instructions",
   killed: "an agent can't touch the kill switch (stop_campaigns stops everything; only the user resumes)",
   kill: "an agent can't touch the kill switch (stop_campaigns stops everything; only the user resumes)",
   autoPost: "an agent can't change whether a type may post without approval",
