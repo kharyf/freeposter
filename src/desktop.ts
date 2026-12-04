@@ -1,10 +1,11 @@
 // The desktop app: FreePoster's server running inside Electron, shown in its own window.
-import { app, BrowserWindow, dialog, Menu, nativeImage, shell, Tray } from "electron";
+import { app, BrowserWindow, crashReporter, dialog, Menu, nativeImage, shell, Tray } from "electron";
 import { appendFileSync } from "node:fs";
 import { join } from "node:path";
 import { format } from "node:util";
 import { startApp, type RunningApp } from "./app.ts";
 import { appLabel, codeDir, config, dataDir, packaged } from "./config.ts";
+import { watchPage } from "./page-watch.ts";
 
 // The installed app has no console, so its output goes to a log file next to the data.
 if (packaged) {
@@ -24,6 +25,8 @@ app.setAppUserModelId(packaged ? "com.freeposter.app" : "com.freeposter.app.dev"
 // Keep Chromium's files out of the settings folder. The single-instance lock follows this folder, so the
 // installed app and a source checkout (different data folders) run at the same time.
 app.setPath("userData", join(dataDir, "window"));
+// Crash dumps stay on this computer (window/Crashpad), so a blank window can be traced to its cause.
+crashReporter.start({ uploadToServer: false });
 
 let window: BrowserWindow | undefined;
 let tray: Tray | undefined;
@@ -75,6 +78,8 @@ function createWindow(query = "") {
     webPreferences: { contextIsolation: true, sandbox: true },
   });
   window.once("ready-to-show", () => window!.show());
+  // A dead or hung page would otherwise leave the window blank for good (there is no menu to reload from).
+  watchPage(window.webContents, (message) => console.error(message));
   // The page names the window; a source checkout says so, so it's never mistaken for the installed app.
   if (!packaged) window.on("page-title-updated", (event, title) => {
     event.preventDefault();
