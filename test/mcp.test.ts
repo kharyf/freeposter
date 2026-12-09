@@ -498,6 +498,18 @@ test("claim_brief returns the script and model, and tells the agent to film the 
   assert.doesNotMatch(got.next, /Write the treatment, then render/);
 });
 
+test("claim_brief advertises X's caption character limit only when the campaign posts to X", async () => {
+  const { call, worker, store } = mcpFixture({ campaigns: true });
+  const withoutX = briefTask(worker!.campaigns);
+  const noHint = (await call("claim_brief", { task_id: withoutX.taskId })).structuredContent;
+  assert.doesNotMatch(noHint.next, /280 characters/);
+
+  store.upsertAccount(account("x", { name: "@bumplzgame" }));
+  const withX = briefTask(worker!.campaigns);
+  const hint = (await call("claim_brief", { task_id: withX.taskId })).structuredContent;
+  assert.match(hint.next, /280 characters/);
+});
+
 test("submit_brief refuses an unknown task_id with a helpful error", async () => {
   const { call } = mcpFixture({ campaigns: true });
   const r = await call("submit_brief", { task_id: 999, claim_token: "", video_path: "C:/nope.mp4", library_version: "1" });

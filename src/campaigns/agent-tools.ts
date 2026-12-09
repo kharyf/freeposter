@@ -5,7 +5,7 @@
 import type { Store } from "../db.ts";
 import { queueEvent } from "../notify.ts";
 import type { ToolDef } from "../produce/mcp-tools.ts";
-import { claimBrief, giveUpBrief, openBriefs, renewBrief, reportProgress, submitBrief, type Brief } from "./briefs.ts";
+import { briefCaptionHint, claimBrief, giveUpBrief, openBriefs, renewBrief, reportProgress, submitBrief, type Brief } from "./briefs.ts";
 import { syncLooks } from "./looks.ts";
 import { CampaignStore } from "./store.ts";
 import { iso } from "./view.ts";
@@ -129,10 +129,13 @@ export function agentTools(opts: {
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       async run(args) {
         only(args, ["task_id", "claim_token"], "claim_brief");
-        const r = leased(claimBrief(cs(), taskId(args), opts.agent(), Date.now(), token(args) || undefined));
+        const id = taskId(args);
+        const r = leased(claimBrief(cs(), id, opts.agent(), Date.now(), token(args) || undefined));
+        const accountSetId = (cs().task(id)?.choices as unknown as TaskChoices | undefined)?.accountSetId;
+        const captionHint = briefCaptionHint(store, accountSetId);
         return {
           brief: view(r.brief), lease_until: iso(r.leaseUntil), claim_token: r.token,
-          next: `Make this film with the lemo-opuscar skill, using the brief's look (${r.brief.look}), language and instructions as the answers to its questions: don't ask the user anything. ${r.brief.script ? "Film this script as written, in the brief's style: don't write a new one." : "Write the treatment, then render."} Call renew_brief with your claim_token at least every 30 minutes (the lease ends at lease_until), passing percent and step as you go so the user sees how far the film is. When the file is ready call submit_brief with your claim_token, its absolute video_path and the library_version you used. Write the post's caption and title yourself and pass them to submit_brief: ${r.brief.cta.url ? `the caption must include the CTA link ${r.brief.cta.url}, and no other link` : "the brief's CTA has no link, so put no link in them"}. If you can't make it, call give_up_brief with your claim_token and the reason. If needs_image_gen is true and you have no image generator, call give_up_brief at once.`,
+          next: `Make this film with the lemo-opuscar skill, using the brief's look (${r.brief.look}), language and instructions as the answers to its questions: don't ask the user anything. ${r.brief.script ? "Film this script as written, in the brief's style: don't write a new one." : "Write the treatment, then render."} Call renew_brief with your claim_token at least every 30 minutes (the lease ends at lease_until), passing percent and step as you go so the user sees how far the film is. When the file is ready call submit_brief with your claim_token, its absolute video_path and the library_version you used. Write the post's caption and title yourself and pass them to submit_brief: ${r.brief.cta.url ? `the caption must include the CTA link ${r.brief.cta.url}, and no other link` : "the brief's CTA has no link, so put no link in them"}.${captionHint ? ` ${captionHint}` : ""} If you can't make it, call give_up_brief with your claim_token and the reason. If needs_image_gen is true and you have no image generator, call give_up_brief at once.`,
         };
       },
     },

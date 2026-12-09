@@ -3,8 +3,11 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
 import { isAbsolute } from "node:path";
+import { defaultSetId, defaultTikTok, setAccounts } from "../accounts.ts";
+import { config } from "../config.ts";
 import type { Store } from "../db.ts";
 import { probe } from "../media.ts";
+import { publishers } from "../platforms/index.ts";
 import { hashFile } from "../review/media.ts";
 import type { Look } from "./looks.ts";
 import { foreignLinks, hasLink, type Script } from "./script.ts";
@@ -220,8 +223,43 @@ export function captionProblems(brief: Brief, caption: string | undefined, title
   return problems;
 }
 
+/**
+ * Platform caption/title checks for the accounts this task posts to (the same rules checkDraft runs before review,
+ * e.g. X's character limit, Instagram's hashtag/length limits, YouTube's title rules). Skipped when both caption and
+ * title are blank (no CTA URL), since the review pipeline generates them.
+ */
+export function accountCaptionProblems(
+  store: Store,
+  accountSetId: number | null | undefined,
+  caption: string | undefined,
+  title: string | undefined,
+): string[] {
+  const cap = caption ?? "";
+  const tit = title ?? "";
+  if (!cap.trim() && !tit.trim()) return [];
+  const accounts = setAccounts(store, accountSetId ?? defaultSetId(store));
+  const tiktok = accounts.some((a) => a.platform === "tiktok") ? defaultTikTok(store) : null;
+  const post = { id: 0, sourcePath: "", sha256: "", caption: cap, title: tit, tiktok, createdAt: 0 };
+  const problems: string[] = [];
+  for (const a of accounts) {
+    const p = publishers[a.platform];
+    const reason = p.validate(post, a);
+    if (reason) problems.push(`${p.label} (${a.name}): ${reason}`);
+  }
+  return problems;
+}
+
+/** Strictest platform caption hint for claim_brief's next line when the task's account set posts to X. */
+export function briefCaptionHint(store: Store, accountSetId: number | null | undefined): string | null {
+  const accounts = setAccounts(store, accountSetId ?? defaultSetId(store));
+  if (accounts.some((a) => a.platform === "x")) {
+    return `Keep the caption within ${config.xMaxChars} characters (X counts each link as 23).`;
+  }
+  return null;
+}
+
 export async function submitBrief(
-  _store: Store, cs: CampaignStore, taskId: number, token: string,
+  store: Store, cs: CampaignStore, taskId: number, token: string,
   input: { videoPath: string; manifest: Delivery["manifest"]; caption?: string; title?: string }, now: number,
 ): Promise<{ ok: true; repeat: boolean } | { ok: false; error: string }> {
   const t = cs.task(taskId);
@@ -234,7 +272,10 @@ export async function submitBrief(
   const done = choicesOf(t).delivery;
   if (done) return done.hash === hash ? { ok: true, repeat: true } : fail(`task ${taskId} already has a delivery`);
 
-  const words = captionProblems(choicesOf(t).brief!, input.caption, input.title);
+  const words = [
+    ...captionProblems(choicesOf(t).brief!, input.caption, input.title),
+    ...accountCaptionProblems(store, choicesOf(t).accountSetId, input.caption, input.title),
+  ];
   if (words.length) return fail(words.join("; "));
 
   const early = checkSubmit(cs, t, taskId, token, hash, now);

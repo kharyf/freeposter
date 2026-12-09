@@ -5,7 +5,7 @@ import { REVIEW_BUFFER_MINUTES, LEASE_MINUTES, buildBrief, claimBrief, giveUpBri
 import type { Look } from "../src/campaigns/looks.ts";
 import { CampaignStore } from "../src/campaigns/store.ts";
 import type { TaskChoices } from "../src/campaigns/worker.ts";
-import { makeVideo, newStore, tmp } from "./helpers.ts";
+import { makeVideo, newStore, tmp, account } from "./helpers.ts";
 
 const MIN = 60_000;
 const T0 = Date.UTC(2026, 10, 19, 8, 0);
@@ -300,4 +300,62 @@ test("a holder submitting after its lease expired but before the deadline is ref
   const token = claim(cs, id, "A", T0);
   const r = await submitBrief(store, cs, id, token, { videoPath: portrait30, manifest }, T0 + 121 * MIN);
   assert.ok(!r.ok && /lease/.test(r.error));
+});
+
+test("submit refuses captions that break the campaign accounts' limits and keeps the lease so the agent can retry", async () => {
+  const { cs, store, id } = setup({ ctaUrl: "https://bumplz.com" });
+  store.upsertAccount(account("x", { name: "@bumplzgame" }));
+  store.upsertAccount(account("youtube", { name: "Bumplz" }));
+  store.upsertAccount(account("instagram", { name: "@bumplz.game" }));
+  store.upsertAccount(account("tiktok", { name: "@bumplz" }));
+  const token = claim(cs, id, "A", T0);
+  const lease = ch(cs, id).lease;
+
+  // Over X's 280-char limit (URL counts as 23 chars): 258 + 23 = 281.
+  const tooLong = `${"a".repeat(257)} https://bumplz.com`;
+  const r1 = await submitBrief(store, cs, id, token, { videoPath: portrait30, manifest, caption: tooLong, title: "Title" }, T0 + MIN);
+  assert.ok(!r1.ok && /X \(@bumplzgame\): X allows 280 characters.*281/.test(r1.error), JSON.stringify(r1));
+  assert.deepEqual(ch(cs, id).lease, lease, "lease stays live so the agent can shorten and resubmit");
+  assert.equal(ch(cs, id).delivery, undefined);
+
+  // YouTube rejects < or > in title.
+  const r2 = await submitBrief(store, cs, id, token, { videoPath: portrait30, manifest, caption: "Play https://bumplz.com", title: "Bad <title>" }, T0 + MIN);
+  assert.ok(!r2.ok && /YouTube Shorts \(Bumplz\):.*< or >/.test(r2.error), JSON.stringify(r2));
+
+  // Instagram rejects > 30 hashtags (within X's 280-char limit: 31 x "#a " = 93 chars + link).
+  const manyTags = `${Array.from({ length: 31 }, (_, i) => `#t${i}`).join(" ")} https://bumplz.com`;
+  const r3 = await submitBrief(store, cs, id, token, { videoPath: portrait30, manifest, caption: manyTags, title: "Title" }, T0 + MIN);
+  assert.ok(!r3.ok && /Instagram Reels \(@bumplz\.game\):.*30 hashtags/.test(r3.error), JSON.stringify(r3));
+
+  // Shortened valid caption + title succeeds with the same claim token (and TikTok doesn't block).
+  const ok = await submitBrief(store, cs, id, token, { videoPath: portrait30, manifest, caption: "Play Bumplz free: https://bumplz.com", title: "Bumplz" }, T0 + 2 * MIN);
+  assert.deepEqual(ok, { ok: true, repeat: false });
+});
+
+test("submit checks only the task's account set and allows blank caption/title when there is no CTA URL", async () => {
+  const store = newStore();
+  const cs = new CampaignStore(store);
+  const xId = store.upsertAccount(account("x", { name: "@other" }));
+  const ytId = store.upsertAccount(account("youtube", { name: "OnlyYT" }));
+  store.setPref("accounts.sets", [
+    { id: 1, name: "With X", accountIds: [xId] },
+    { id: 2, name: "YT Only", accountIds: [ytId] },
+  ]);
+  const campaignId = cs.create({ name: "YT", text: "x", accountSetId: 2, defaultPostTimes: [] });
+  const choices = {
+    instruction: { kind: "make", count: 1, style: null, look: look.key, sec: null, hook: { kind: "random" }, angle: { kind: "random" }, cta: { kind: "random" }, types: [], post: null, source: "" },
+    campaignName: "YT", day: "Thu", style: null, types: [], postTime: null, accountSetId: 2,
+  } as unknown as TaskChoices;
+  const brief = buildBrief(store, choices, look, T0 + 10 * 3_600_000, T0);
+  const id1 = cs.addTask({ campaignId, date: "2026-11-19", dayIndex: 4, instructionIndex: 1, kind: "make", choices: { ...choices, brief }, state: "awaiting_agent" })!;
+  const t1 = claim(cs, id1, "A", T0);
+  // 350 chars is fine for YouTube-only set even though set 1 has X.
+  const okLong = await submitBrief(store, cs, id1, t1, { videoPath: portrait30, manifest, caption: "a".repeat(350), title: "Long OK" }, T0 + MIN);
+  assert.deepEqual(okLong, { ok: true, repeat: false });
+
+  // Blank caption and title are allowed when no CTA URL is required (review generates them).
+  const id2 = cs.addTask({ campaignId, date: "2026-11-19", dayIndex: 4, instructionIndex: 2, kind: "make", choices: { ...choices, brief }, state: "awaiting_agent" })!;
+  const t2 = claim(cs, id2, "A", T0);
+  const okBlank = await submitBrief(store, cs, id2, t2, { videoPath: portrait10, manifest }, T0 + MIN);
+  assert.deepEqual(okBlank, { ok: true, repeat: false });
 });
