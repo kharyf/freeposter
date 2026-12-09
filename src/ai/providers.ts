@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { askClaude, findClaude } from "../claude.ts";
 import { findAnswer, promptText } from "./answer.ts";
 import { findProgram, lastWords, planEnv, runProgram, type ProgramRun } from "./cli.ts";
+import { GOOGLE_DROP_ENV } from "./google.ts";
 
 export const AI_JOBS = ["caption", "frames", "lyrics", "graphics", "campaign", "script", "label"] as const;
 export type AiJob = (typeof AI_JOBS)[number];
@@ -67,7 +68,7 @@ export interface ProviderDef {
   setup: string;
   /** the program's full path ("" when not found); `override` is a path the user entered */
   find?(override?: string): string;
-  /** `model` is only used by providers that offer a choice (Claude); the others ignore it. */
+  /** `model` is used by providers that offer a choice (Claude, Google AI); the others ignore it. */
   ask?<T>(q: Question, ctx: { path: string; run?: ProgramRun; model?: string }): Promise<Answer<T>>;
 }
 
@@ -183,9 +184,9 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
     setup: "Install the Antigravity CLI (in PowerShell: irm https://antigravity.google/cli/install.ps1 | iex), then run agy once in a terminal and sign in with your Google account (the free Individuals plan works). It can also make campaign films with Lemo-Opuscar.",
     // The installer's folder too, since FreePoster may have started before it was added to PATH.
     find: (override) => override || findProgram(["agy"], localAppData ? [join(localAppData, "agy", "bin")] : []),
-    ask<T>(q: Question, ctx: { path: string; run?: ProgramRun }) {
-      return runFor<T>("Antigravity", ctx, ["-p", promptText(q), "--output-format", "json", "--json-schema", JSON.stringify(q.schema)], "", q.schema,
-        { dropEnv: ["GEMINI_API_KEY", "GOOGLE_API_KEY"] });
+    ask<T>(q: Question, ctx: { path: string; run?: ProgramRun; model?: string }) {
+      const args = ["-p", promptText(q), "--output-format", "json", "--json-schema", JSON.stringify(q.schema), ...(ctx.model ? ["--model", ctx.model] : [])];
+      return runFor<T>("Antigravity", ctx, args, "", q.schema, { dropEnv: GOOGLE_DROP_ENV });
     },
   },
   copilot: {

@@ -3,6 +3,7 @@ import { checkBudget } from "./budget.ts";
 import { askClaude, CLAUDE_MODELS } from "../claude.ts";
 import type { Store } from "../db.ts";
 import type { ProgramRun } from "./cli.ts";
+import * as google from "./google.ts";
 import * as lmstudio from "./lmstudio.ts";
 import * as openrouter from "./openrouter.ts";
 import { AI_JOBS, answersQuestions, JOB_LABELS, PROVIDER_IDS, PROVIDERS, type AiJob, type Answer, type ProviderId, type Question } from "./providers.ts";
@@ -54,6 +55,8 @@ export interface AiOptions {
 
 /** How long LM Studio's model list is trusted before it's asked again (models get downloaded and deleted). */
 const LM_LIST_MS = 60_000;
+/** How long Antigravity CLI's model list is trusted before `agy models` is asked again. */
+const GOOGLE_LIST_MS = 5 * 60_000;
 
 export class AiService {
   store: Store;
@@ -62,6 +65,9 @@ export class AiService {
   /** LM Studio's chat models as last listed, and when; `error` is why the last listing failed */
   private lm: { at: number; models: lmstudio.LmModel[]; error?: string } = { at: 0, models: [] };
   private lmLoading?: Promise<void>;
+  /** Google AI (Antigravity CLI) models as last listed, and when; `error` is why the last listing failed */
+  private google: { at: number; models: google.GoogleModel[]; error?: string } = { at: 0, models: [] };
+  private googleLoading?: Promise<void>;
 
   constructor(store: Store, opts: AiOptions = {}) {
     this.store = store;
@@ -73,8 +79,9 @@ export class AiService {
     // Apply a saved custom endpoint (like FreeLLMAPI) so the first model fetch already goes through it.
     const savedEndpoint = store.pref<string>(ENDPOINT_PREF);
     if (savedEndpoint) openrouter.setApiBase(savedEndpoint);
-    // LM Studio's models are listed in the background, so the Campaigns tab has them the first time it asks.
+    // Dynamic model lists load in the background, so the Campaigns tab has them the first time it asks.
     if (this.saved().lmstudio) void this.refreshLm();
+    if (this.saved().google) void this.refreshGoogle();
   }
 
   private wangp() {
@@ -112,6 +119,40 @@ export class AiService {
     const list = await this.lmModels();
     if (!list.length) throw new Error(this.lm.error ?? "LM Studio has no chat model downloaded");
     return list[0].id;
+  }
+
+  /** Lists Google AI's models again through Antigravity CLI (one listing at a time); a failure keeps the last list and says why. */
+  private refreshGoogle(): Promise<void> {
+    const path = this.find("google", this.saved().google?.path);
+    if (!path) {
+      this.google = { ...this.google, at: Date.now(), error: `${PROVIDERS.google.program} isn't installed` };
+      return Promise.resolve();
+    }
+    this.googleLoading ??= google.listGoogleModels(path, this.opts.run)
+      .then((models) => { this.google = { at: Date.now(), models }; })
+      .catch((err) => { this.google = { ...this.google, at: Date.now(), error: (err as Error).message }; })
+      .finally(() => { this.googleLoading = undefined; });
+    return this.googleLoading;
+  }
+
+  /** Google AI's models, listing them again first when the list is old. */
+  private async googleModels(): Promise<google.GoogleModel[]> {
+    if (Date.now() - this.google.at > GOOGLE_LIST_MS) await this.refreshGoogle();
+    return this.google.models;
+  }
+
+  /** Google AI's models as last listed, without waiting (lists them again in the background when the list is old). */
+  private googleList(): google.GoogleModel[] {
+    if (Date.now() - this.google.at > GOOGLE_LIST_MS) void this.refreshGoogle();
+    return this.google.models;
+  }
+
+  /** Waits for connected dynamic providers' model lists on first load so routes see the full list. */
+  async ensureModels(): Promise<void> {
+    const wait: Promise<unknown>[] = [];
+    if (this.connected().includes("google") && this.google.at === 0) wait.push(this.googleModels());
+    if (this.connected().includes("lmstudio") && this.lm.at === 0) wait.push(this.lmModels());
+    if (wait.length) await Promise.all(wait);
   }
 
   /** The video models the WanGP install has (none when it isn't found). */
@@ -199,6 +240,7 @@ export class AiService {
   /** Every model a provider offers, whether or not the user has it in use, with full `provider:model` ids. */
   private modelsOf(provider: ProviderId): { id: string; name: string }[] {
     return provider === "claude" ? CLAUDE_MODELS.map((m) => ({ id: `claude:${m.id}`, name: m.name }))
+      : provider === "google" ? [{ id: "google:default", name: `${PROVIDERS.google.label} default` }, ...this.googleList().map((m) => ({ id: `google:${m.id}`, name: m.name }))]
       : provider === "openrouter" ? (modelList ?? []).map((m) => ({ id: `openrouter:${m.id}`, name: m.name }))
       : provider === "lmstudio" ? this.lmList().map((m) => ({ id: `lmstudio:${m.id}`, name: m.id }))
       : provider === "wangp" ? this.wangpList().map((id) => ({ id: `wangp:${id}`, name: id }))
@@ -329,6 +371,7 @@ export class AiService {
       throw new Error(`${def.program} didn't answer: ${(err as Error).message}. ${def.setup}`);
     }
     this.save(id, opts.plan ?? null, opts.path?.trim() || undefined);
+    if (id === "google") await this.refreshGoogle();
   }
 
   /** Saves a provider as connected (keeping when it was first connected, and its plan when none is given). */
@@ -345,6 +388,7 @@ export class AiService {
         if (!this.find(id)) throw new Error(`WanGP wasn't found on this computer. ${PROVIDERS.wangp.setup}`);
         if (!this.wangpList().length) throw new Error("WanGP has no video models");
       } else await this.askOne(id, PROBE);
+      if (id === "google") this.google.at = 0;
       this.store.recordAiUse({ provider: id, job: "test", ok: true });
     } catch (err) {
       this.store.recordAiUse({ provider: id, job: "test", ok: false, error: (err as Error).message.slice(0, 500) });
@@ -368,6 +412,7 @@ export class AiService {
       this.store.deletePref(KEY_PREF);
       this.balanceCache = undefined;
     }
+    if (id === "google") this.google = { at: 0, models: [] };
   }
 
   setPlan(id: ProviderId, plan: string | null) {
@@ -376,6 +421,7 @@ export class AiService {
     if (plan && !PROVIDERS[id].plans.some((p) => p.id === plan)) throw new Error(`${PROVIDERS[id].label} has no plan ${plan}`);
     saved[id]!.plan = plan;
     this.store.setPref(PROVIDERS_PREF, saved);
+    if (id === "google") this.google.at = 0;
   }
 
   async setModel(model: string) {
@@ -403,6 +449,7 @@ export class AiService {
     // OpenRouter's models come over the wire: load them before its section and the In Use lists are built.
     const openrouter = connected.includes("openrouter") ? await this.openRouterView() : null;
     if (connected.includes("lmstudio")) await this.lmModels();
+    if (connected.includes("google")) await this.googleModels();
     const off = this.offModels();
     const last = this.store.aiLastUses();
     const lastOf = (id: string, ok: number) => last.find((u) => u.provider === id && u.ok === ok);
@@ -427,8 +474,10 @@ export class AiService {
         images: id === "openrouter" || id === "lmstudio" ? this.canDo(id, "frames") : def.images,
         /** answers FreePoster's questions (WanGP doesn't: it makes the video) */
         writes: answersQuestions(id),
-        /** why LM Studio's model list couldn't be read, while there's no list to show */
-        listError: id === "lmstudio" && connected.includes(id) && !this.lm.models.length ? this.lm.error ?? null : null,
+        /** why a dynamic model list couldn't be read, while there's no list to show */
+        listError: id === "lmstudio" && connected.includes(id) && !this.lm.models.length ? this.lm.error ?? null
+          : id === "google" && connected.includes(id) && !this.google.models.length ? this.google.error ?? null
+          : null,
         experimental: Boolean(def.experimental),
         setupUrl: def.setupUrl,
         setup: def.setup,

@@ -125,13 +125,18 @@ test("ChatGPT (Codex): exec, read-only, strict schema file, frames as images, pr
   assert.equal(env!.OPENAI_API_KEY, undefined, "an API key would bill the API instead of the ChatGPT plan");
 });
 
-test("Google AI (Antigravity): print mode with its JSON envelope and schema", async () => {
+test("Google AI (Antigravity): print mode with its JSON envelope, schema, and optional --model", async () => {
   const fake = fakeProgram(JSON.stringify({ response: "done", structured_output: { title: "from agy" }, status: "success" }));
   assert.deepEqual((await PROVIDERS.google.ask!(q, { path: "agy", run: fake.run })).answer, { title: "from agy" });
   const { args } = fake.calls[0];
   assert.equal(args[0], "-p");
   assert.equal(args[args.indexOf("--output-format") + 1], "json");
   assert.deepEqual(JSON.parse(args[args.indexOf("--json-schema") + 1]), schema);
+  assert.equal(args.includes("--model"), false);
+
+  await PROVIDERS.google.ask!(q, { path: "agy", run: fake.run, model: "gemini-4-neon-high" });
+  const withModel = fake.calls[1].args;
+  assert.equal(withModel[withModel.indexOf("--model") + 1], "gemini-4-neon-high");
 });
 
 test("Copilot: silent print mode, frames attached", async () => {
@@ -474,4 +479,89 @@ test("the AI Providers routes: list, connect, plan, order, disconnect, and OpenR
   assert.equal(res.json().providers.find((p: any) => p.id === "openrouter").connected, false);
   assert.equal(store.secretPref("ai.openrouter.key"), undefined, "the key is forgotten");
   await app.close();
+});
+
+// ---- Google AI (Antigravity CLI) models ----
+
+const AGY_PRO_MODELS = [
+  "gemini-4-neon-high\tGemini 4 Neon (High)",
+  "gemini-4-neon-xhigh\tGemini 4 Neon (XHigh)",
+  "gemini-4-carbon-medium\tGemini 4 Carbon (Medium)",
+  "gemini-pro-orchestrator-neon\tOrchestrator (Neon)",
+  "claude-opus-5-5-high\tClaude Opus 5.5 (High)",
+  "claude-sonnet-5-5-high\tClaude Sonnet 5.5 (High)",
+  "gemini-4-neon-high\tDuplicate Ignored",
+  "",
+  "not-a-tab-line",
+].join("\n");
+
+test("Google AI lists all models from `agy models` (with API keys stripped), lets you toggle them, and passes --model", async () => {
+  process.env.GEMINI_API_KEY = "gem-key";
+  process.env.GOOGLE_API_KEY = "goog-key";
+  const calls: { cmd: string; args: string[]; env?: NodeJS.ProcessEnv }[] = [];
+  let modelStdout = AGY_PRO_MODELS;
+  let modelCode = 0;
+  const run: ProgramRun = async (cmd, args, _stdin, opts) => {
+    calls.push({ cmd, args, env: opts?.env });
+    if (args[0] === "models") return { code: modelCode, stdout: modelStdout, stderr: modelCode ? "not signed in" : "" };
+    const isProbe = args.join(" ").includes('Answer with {"answer": "ok"}');
+    return { code: 0, stdout: JSON.stringify(isProbe ? { answer: "ok" } : { title: "from neon" }), stderr: "" };
+  };
+  const ai = new AiService(newStore(), { run, find: (id) => (id === "google" ? "agy" : "") });
+  try {
+    await ai.connect("google", { plan: "pro" });
+    const listCall = calls.find((c) => c.args[0] === "models")!;
+    assert.ok(listCall, "connect lists Antigravity's models");
+    assert.equal(listCall.env?.GEMINI_API_KEY, undefined);
+    assert.equal(listCall.env?.GOOGLE_API_KEY, undefined);
+
+    const choices = ai.modelChoices().find((g) => g.provider === "google")!.models;
+    assert.deepEqual(choices, [
+      { id: "google:default", name: "Google AI (Gemini) default" },
+      { id: "google:gemini-4-neon-high", name: "Gemini 4 Neon (High)" },
+      { id: "google:gemini-4-neon-xhigh", name: "Gemini 4 Neon (XHigh)" },
+      { id: "google:gemini-4-carbon-medium", name: "Gemini 4 Carbon (Medium)" },
+      { id: "google:gemini-pro-orchestrator-neon", name: "Orchestrator (Neon)" },
+      { id: "google:claude-opus-5-5-high", name: "Claude Opus 5.5 (High)" },
+      { id: "google:claude-sonnet-5-5-high", name: "Claude Sonnet 5.5 (High)" },
+    ]);
+
+    // Turning off one Google model removes only that one from choices and marks it off in view().
+    ai.setModelEnabled("google:gemini-4-carbon-medium", false);
+    assert.equal(ai.modelChoices().find((g) => g.provider === "google")!.models.some((m) => m.id === "google:gemini-4-carbon-medium"), false);
+    const view = await ai.view();
+    const gp = view.providers.find((p) => p.id === "google")!;
+    assert.equal(gp.listError, null);
+    assert.equal(gp.models.length, 7);
+    assert.equal(gp.models.find((m) => m.id === "google:gemini-4-carbon-medium")!.enabled, false);
+
+    // Asking a specific Google model passes --model; google:default omits --model.
+    calls.length = 0;
+    assert.deepEqual(await ai.ask("script", q, { model: "google:gemini-4-neon-high" }), { title: "from neon" });
+    assert.equal(calls[0].args[calls[0].args.indexOf("--model") + 1], "gemini-4-neon-high");
+    await ai.ask("script", q, { model: "google:default" });
+    assert.equal(calls[1].args.includes("--model"), false);
+
+    // Changing plan refreshes the model list on the next view().
+    modelStdout = "gemini-4-neon-high\tGemini 4 Neon (High)\ngemini-4-hydrogen-high\tGemini 4 Hydrogen (High)\n";
+    ai.setPlan("google", "ultra");
+    const updated = (await ai.view()).providers.find((p) => p.id === "google")!;
+    assert.deepEqual(updated.models.map((m) => m.id), [
+      "google:default",
+      "google:gemini-4-neon-high",
+      "google:gemini-4-hydrogen-high",
+    ]);
+
+    // When `agy models` fails on a fresh service, google:default stays usable and listError says why.
+    ai.disconnect("google");
+    modelCode = 1;
+    modelStdout = "";
+    await ai.connect("google", { plan: "pro" });
+    const failed = (await ai.view()).providers.find((p) => p.id === "google")!;
+    assert.deepEqual(failed.models.map((m) => m.id), ["google:default"]);
+    assert.match(failed.listError ?? "", /not signed in/);
+  } finally {
+    delete process.env.GEMINI_API_KEY;
+    delete process.env.GOOGLE_API_KEY;
+  }
 });

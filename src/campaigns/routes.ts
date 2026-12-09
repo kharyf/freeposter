@@ -103,6 +103,9 @@ function campaignRoutes(app: FastifyInstance, store: Store, worker?: CampaignWor
     if (Date.now() - lemoSyncedAt() > 5 * 60_000) {
       try { syncLemoLibrary(store); } catch (err) { console.error(`lemo: sync: ${(err as Error).message}`); }
     }
+    await worker?.ai?.ensureModels();
+    const models = worker?.ai?.modelChoices() ?? [];
+    const googleDefault = models.find((g) => g.provider === "google")?.models[0]?.id ?? "google:default";
     return {
       killed: cs.killed(),
       campaigns: cs.campaigns().map((c) => (today ? { ...view(c), today: cs.tasksOn(c.id, today) } : view(c))),
@@ -110,13 +113,13 @@ function campaignRoutes(app: FastifyInstance, store: Store, worker?: CampaignWor
       /** whether the Lemo-Opuscar library was found on this computer at the last look */
       lemoInstalled: lemoIsInstalled(),
       /** the models a Create or Agent row can choose, by connected provider (none without AI) */
-      models: worker?.ai?.modelChoices() ?? [],
+      models,
       /** the WanGP models a Create row's video can be made with, and the one Setup uses for a row that picks none */
       videoModels: worker?.ai?.videoChoices() ?? { models: [], fallback: "" },
       /** the model a row switches to when it needs Claude */
       defaultClaude: DEFAULT_CLAUDE_MODEL_ID,
       /** the model a row switches to when it needs a film agent: Claude's default, else Gemini's while only Google AI is connected */
-      defaultFilm: !claudeConnected(store) && googleConnected(store) ? "google:default" : DEFAULT_CLAUDE_MODEL_ID,
+      defaultFilm: !claudeConnected(store) && googleConnected(store) ? googleDefault : DEFAULT_CLAUDE_MODEL_ID,
       /** the film FreePoster's own Claude is making now: its task, campaign, table row, and how far it says it is */
       making: makingView(),
       /** the tasks FreePoster is making itself now: their task, campaign, table row and state */
@@ -145,6 +148,7 @@ function campaignRoutes(app: FastifyInstance, store: Store, worker?: CampaignWor
   app.put("/api/campaigns/:id/rows", async (req, reply) => {
     const c = campaignOf(req.params, reply);
     if (!c) return;
+    await worker?.ai?.ensureModels();
     const r = parseRows(bodyOf(req).rows, campaignVocabulary(store, cs, modelIds(worker?.ai), disabledModelIds(worker?.ai), videoModelIds(worker?.ai)), new Set(c.rows.map((x) => x.id)));
     if (!r.ok) return bad(reply, "the table couldn't be saved", r.problems);
     cs.setRows(c.id, r.value);
