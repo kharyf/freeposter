@@ -65,6 +65,15 @@ function analyticsRoutes(app: FastifyInstance, store: Store, now: () => number) 
     const videos = labels.map((l) => {
       const s = byPost.get(l.postId);
       const mine = jobsOf.get(l.postId) ?? [];
+      const platforms = mine.map((j) => {
+        const snaps = a.snapshots(j.id);
+        // the newest reading that has a number (snapshots come oldest first)
+        const last = [...snaps].reverse().find((x) => x.reading.views !== null)?.reading;
+        return {
+          accountId: j.accountId, platform: j.platform, hasData: snaps.length > 0,
+          views: last?.views ?? null, viewsKind: last?.viewsKind ?? null, hasRetention: snaps.some((x) => x.reading.retention?.length),
+        };
+      });
       return {
         postId: l.postId,
         title: store.post(l.postId)?.title ?? "",
@@ -75,7 +84,10 @@ function analyticsRoutes(app: FastifyInstance, store: Store, now: () => number) 
         types: l.types.map((id) => ({ id, name: typeName.get(String(id)) ?? null })),
         labelledBy: l.labelledBy,
         scores: { overall: s?.overall ?? {}, perPlatform: s?.perPlatform ?? {}, provisional: s?.provisional ?? {} },
-        platforms: mine.map((j) => ({ accountId: j.accountId, platform: j.platform, hasData: a.snapshots(j.id).length > 0 })),
+        platforms,
+        // impressions (X without a video view count) aren't views, so they don't count toward the ranking
+        views: platforms.reduce((n, p) => n + (p.viewsKind === "views" ? p.views ?? 0 : 0), 0),
+        hasRetention: platforms.some((p) => p.hasRetention),
         publishedAt: Math.min(...mine.map((j) => j.publishedAt ?? 0)),
       };
     }).sort((x, y) => y.publishedAt - x.publishedAt || y.postId - x.postId);

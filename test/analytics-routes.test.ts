@@ -87,6 +87,37 @@ test("GET /api/analytics filters and validates", async () => {
   }
 });
 
+test("GET /api/analytics totals each video's latest views across platforms, not counting impressions", async () => {
+  const { app, posts, analytics, store, ig } = setup();
+  const igJob = store.jobsForPost(posts[2]).find((j) => j.accountId === ig.id)!;
+  const at = Date.now();
+  analytics.addSnapshot({ jobId: igJob.id, platform: "instagram", externalId: "e", takenAt: at, ageSec: 3600, reading: { views: 40, viewsKind: "views", raw: {}, retention: null } });
+  analytics.addSnapshot({ jobId: igJob.id, platform: "instagram", externalId: "e", takenAt: at + 1, ageSec: 86_400, reading: { views: 70, viewsKind: "views", raw: {}, retention: null } });
+  const igJob3 = store.jobsForPost(posts[3]).find((j) => j.accountId === ig.id)!;
+  analytics.addSnapshot({ jobId: igJob3.id, platform: "instagram", externalId: "e", takenAt: at, ageSec: 3600, reading: { views: 9999, viewsKind: "impressions", raw: {}, retention: null } });
+
+  const body = (await app.inject("/api/analytics")).json();
+  const byId = new Map(body.videos.map((v: any) => [v.postId, v]));
+  const v2: any = byId.get(posts[2]);
+  assert.equal(v2.views, 1500 + 70, "TikTok's latest (500 × 3) plus Instagram's latest");
+  assert.deepEqual(v2.platforms.map((p: any) => [p.platform, p.views, p.viewsKind]).sort(), [["instagram", 70, "views"], ["tiktok", 1500, "views"]]);
+  const v3: any = byId.get(posts[3]);
+  assert.equal(v3.views, 2000, "impressions aren't views");
+  assert.equal(v3.platforms.find((p: any) => p.platform === "instagram").viewsKind, "impressions");
+  assert.equal(v2.hasRetention, true);
+  const bare = (await app.inject(`/api/analytics?account=${ig.id}`)).json().videos.find((v: any) => v.postId === posts[0]);
+  assert.equal(bare.views, 100 * 5, "an account filter keeps the video, its total still covers every platform");
+});
+
+test("GET /api/analytics marks videos with no numbers as 0 views and no retention", async () => {
+  const { app, posts, store } = setup();
+  for (const j of store.jobsForPost(posts[0])) store.db.prepare("DELETE FROM metric_snapshots WHERE job_id = ?").run(j.id);
+  const v = (await app.inject("/api/analytics")).json().videos.find((x: any) => x.postId === posts[0]);
+  assert.equal(v.views, 0);
+  assert.equal(v.hasRetention, false);
+  assert.ok(v.platforms.every((p: any) => p.views === null && p.viewsKind === null));
+});
+
 test("GET /api/analytics/videos/:postId gives labels, snapshots, retention and scores", async () => {
   const { app, posts } = setup();
   const res = await app.inject(`/api/analytics/videos/${posts[1]}`);
