@@ -71,6 +71,49 @@ test("facebook falls back to total_video_plays for views", async () => {
   }
 });
 
+test("facebook reads the reel retention curve in a second request, as fractions in interval order", async () => {
+  const m = mockFetch((url) =>
+    new URL(url).searchParams.get("metric")!.includes("post_video_retention_graph") ? json(fixture("facebook-reel-retention")) : json(fixture("facebook-insights")),
+  );
+  try {
+    const r = await facebook.metrics!(fb);
+    assert.equal(r.views, 2300);
+    assert.deepEqual(r.retention, [1, 0.9, 0.8, 0.3]);
+    assert.equal(r.raw.post_video_avg_time_watched, 4800);
+    assert.equal(m.calls.length, 2);
+    const u = new URL(m.calls[1].url);
+    assert.match(u.pathname, /\/vid1\/video_insights$/);
+    assert.equal(u.searchParams.get("metric"), "post_video_retention_graph,post_video_avg_time_watched");
+  } finally {
+    m.restore();
+  }
+});
+
+test("facebook keeps an array curve already on a 0–1 scale", async () => {
+  const curve = { data: [{ name: "post_video_retention_graph", values: [{ value: [1, 0.6, 0.25] }] }] };
+  const m = mockFetch((url) => (new URL(url).searchParams.get("metric")!.includes("post_video_retention_graph") ? json(curve) : json(fixture("facebook-insights"))));
+  try {
+    assert.deepEqual((await facebook.metrics!(fb)).retention, [1, 0.6, 0.25]);
+  } finally {
+    m.restore();
+  }
+});
+
+test("facebook still reads views when the retention request fails", async () => {
+  const m = mockFetch((url) =>
+    new URL(url).searchParams.get("metric")!.includes("post_video_retention_graph")
+      ? json({ error: { message: "(#100) Invalid metric", type: "OAuthException", code: 100 } }, 400)
+      : json(fixture("facebook-insights")),
+  );
+  try {
+    const r = await facebook.metrics!(fb);
+    assert.equal(r.views, 2300);
+    assert.equal(r.retention, null);
+  } finally {
+    m.restore();
+  }
+});
+
 for (const [name, p, ctx] of [["instagram", instagram, ig], ["facebook", facebook, fb]] as const) {
   test(`${name} graph code 10 or 200 → NeedsPermission`, async () => {
     for (const f of ["meta-permission-10", "meta-permission-200"]) {

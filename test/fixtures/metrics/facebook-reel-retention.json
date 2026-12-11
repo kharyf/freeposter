@@ -1,0 +1,6 @@
+{
+  "data": [
+    { "name": "post_video_retention_graph", "period": "lifetime", "values": [{ "value": { "10": 30, "0": 100, "2": 80, "1": 90 } }], "id": "vid1/video_insights/post_video_retention_graph/lifetime" },
+    { "name": "post_video_avg_time_watched", "period": "lifetime", "values": [{ "value": 4800 }], "id": "vid1/video_insights/post_video_avg_time_watched/lifetime" }
+  ]
+}

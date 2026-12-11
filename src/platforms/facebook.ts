@@ -14,6 +14,8 @@ const INSIGHT_METRICS = [
   "total_video_views", "total_video_plays", "total_video_avg_time_watched", "total_video_impressions_unique",
   "total_video_reactions_by_type_total", "total_video_stories_by_action_type",
 ].join(",");
+// Reels only, so asked for separately: a metric Graph won't give (or has retired) must not cost the views above.
+const RETENTION_METRICS = "post_video_retention_graph,post_video_avg_time_watched";
 
 export const facebook: Publisher = {
   platform: "facebook",
@@ -141,9 +143,32 @@ export const facebook: Publisher = {
         if (typeof by.comment === "number") raw.comments = by.comment;
       }
     }
-    return { views: raw.total_video_views ?? raw.total_video_plays ?? null, viewsKind: "views", raw, retention: null };
+    let retention: number[] | null = null;
+    try {
+      for (const d of await graphInsights(`${graph()}/${videoId}/video_insights?metric=${RETENTION_METRICS}`, ctx.account.accessToken, "Facebook")) {
+        if (d.name === "post_video_retention_graph") retention = retentionCurve(d.value);
+        else if (typeof d.value === "number") raw[d.name] = d.value;
+      }
+    } catch {
+      // The curve is extra: the reading above stands without it.
+    }
+    return { views: raw.total_video_views ?? raw.total_video_plays ?? null, viewsKind: "views", raw, retention };
   },
 };
+
+/**
+ * Graph's retention graph (40 equal intervals; Meta doesn't document the value's shape) as fractions of the start:
+ * an array, or an object keyed by interval index; a 0–100 scale is brought to 0–1.
+ */
+export function retentionCurve(value: unknown): number[] | null {
+  const entries = Array.isArray(value) ? value.map((v, i) => [i, v] as const)
+    : value && typeof value === "object" ? Object.entries(value as Record<string, unknown>).map(([k, v]) => [Number(k), v] as const)
+    : [];
+  const points = entries.filter(([k, v]) => Number.isFinite(k) && typeof v === "number" && Number.isFinite(v)).sort((a, b) => a[0] - b[0]).map(([, v]) => v as number);
+  if (!points.length) return null;
+  const scale = Math.max(...points) > 2 ? 100 : 1;
+  return points.map((v) => v / scale);
+}
 
 const sum = (v: unknown) => Object.values((v ?? {}) as Record<string, unknown>).reduce<number>((a, n) => a + (typeof n === "number" ? n : 0), 0);
 

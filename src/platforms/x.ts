@@ -169,10 +169,15 @@ export const x: Publisher = {
     const mediaKeys: string[] = t.attachments?.media_keys ?? [];
     const media = (r.includes?.media ?? []).find((m: any) => mediaKeys.includes(m.media_key) && typeof m.public_metrics?.view_count === "number");
     take(media?.public_metrics);
+    take(media?.non_public_metrics);
     take(t.non_public_metrics);
     take(t.public_metrics);
-    if (typeof media?.public_metrics?.view_count === "number") return { views: media.public_metrics.view_count, viewsKind: "views", raw, retention: null };
-    return { views: raw.impression_count ?? null, viewsKind: "impressions", raw, retention: null };
+    // The video's playback quartiles (owner-only, 30 days) as a five-point curve from the people who started it.
+    const pb = media?.non_public_metrics ?? {};
+    const quartiles = [pb.playback_0_count, pb.playback_25_count, pb.playback_50_count, pb.playback_75_count, pb.playback_100_count];
+    const retention = quartiles.every((n) => typeof n === "number") && quartiles[0] > 0 ? quartiles.map((n) => n / quartiles[0]) : null;
+    if (typeof media?.public_metrics?.view_count === "number") return { views: media.public_metrics.view_count, viewsKind: "views", raw, retention };
+    return { views: raw.impression_count ?? null, viewsKind: "impressions", raw, retention };
   },
 };
 
@@ -186,7 +191,7 @@ function usageCap(err: unknown): boolean {
 
 async function getTweet(account: Account, id: string, withPrivate: boolean) {
   const fields = withPrivate ? "public_metrics,non_public_metrics" : "public_metrics";
-  const q = `tweet.fields=${fields}&expansions=attachments.media_keys&media.fields=public_metrics`;
+  const q = `tweet.fields=${fields}&expansions=attachments.media_keys&media.fields=${fields}`;
   try {
     return await requestJson(`${API}/tweets/${encodeURIComponent(id)}?${q}`, { headers: { authorization: `Bearer ${account.accessToken}` } });
   } catch (err) {

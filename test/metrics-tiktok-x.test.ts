@@ -90,8 +90,22 @@ test("x uses the video view count when the media carries one", async () => {
     assert.equal(`${u.origin}${u.pathname}`, `https://api.x.com/2/tweets/${TWEET}`);
     assert.equal(u.searchParams.get("tweet.fields"), "public_metrics,non_public_metrics");
     assert.equal(u.searchParams.get("expansions"), "attachments.media_keys");
-    assert.equal(u.searchParams.get("media.fields"), "public_metrics");
+    assert.equal(u.searchParams.get("media.fields"), "public_metrics,non_public_metrics");
+    assert.equal(r.retention, null, "no playback counts, no curve");
     assert.equal(m.calls[0].headers.authorization, "Bearer access-1");
+  } finally {
+    m.restore();
+  }
+});
+
+test("x turns the video's playback quartiles into a five-point retention curve", async () => {
+  const m = mockFetch(() => json(fixture("x-tweet-video-playback")));
+  try {
+    const r = await x.metrics!(xc());
+    assert.equal(r.views, 6500);
+    assert.deepEqual(r.retention, [1, 0.6, 0.4, 0.25, 0.15]);
+    assert.equal(r.raw.playback_0_count, 2000);
+    assert.equal(r.raw.playback_100_count, 300);
   } finally {
     m.restore();
   }
@@ -115,6 +129,7 @@ test("x drops non_public_metrics once the post is over 30 days old", async () =>
   try {
     const r = await x.metrics!(xc(NOW - 31 * 86_400_000));
     assert.equal(new URL(m.calls[0].url).searchParams.get("tweet.fields"), "public_metrics");
+    assert.equal(new URL(m.calls[0].url).searchParams.get("media.fields"), "public_metrics");
     assert.equal(r.views, 9000);
   } finally {
     m.restore();
@@ -129,6 +144,7 @@ test("x retries once without non_public_metrics when they are not authorized", a
     const r = await x.metrics!(xc());
     assert.equal(m.calls.length, 2);
     assert.equal(new URL(m.calls[1].url).searchParams.get("tweet.fields"), "public_metrics");
+    assert.equal(new URL(m.calls[1].url).searchParams.get("media.fields"), "public_metrics");
     assert.equal(r.views, 9000);
     assert.equal(r.viewsKind, "impressions");
   } finally {
