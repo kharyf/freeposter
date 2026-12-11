@@ -558,6 +558,23 @@
   .an-val svg .dot { fill: var(--accent); stroke: var(--panel); stroke-width: 2; }
   .an-val.thin svg .rg { fill: color-mix(in srgb, var(--muted) 30%, transparent); }
   .an-val.thin svg .dot { fill: var(--muted); }
+  .an-rank { list-style: none; margin: 0; padding: 0; }
+  .an-rank li { display: grid; grid-template-columns: 2em minmax(0, 1.4fr) minmax(60px, 2fr) 5.5em minmax(0, auto); align-items: center; gap: 10px; padding: 7px 6px; border-top: 1px solid var(--line); border-radius: 4px; cursor: pointer; font-size: 13px; }
+  .an-rank li:first-child { border-top: 0; }
+  .an-rank li:hover, .an-rank li.on { background: color-mix(in srgb, var(--accent) 6%, transparent); }
+  .an-rank li:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .an-rank .rk { color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; }
+  .an-rank .ttl { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .an-rank .bar { height: 10px; border-radius: 5px; overflow: hidden; background: color-mix(in srgb, var(--line) 60%, transparent); }
+  .an-rank .bar i { display: block; height: 100%; border-radius: 5px; background: var(--accent); }
+  .an-rank .tot { text-align: right; font-size: 15px; font-variant-numeric: tabular-nums; }
+  .an-rank li:first-child .tot { font-size: 18px; }
+  .an-rank .per { display: flex; gap: 10px; overflow: hidden; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .an-rank .per span { display: inline-flex; align-items: center; gap: 3px; }
+  .an-rank .per .picon { width: 13px; height: 13px; }
+  @container (max-width: 700px) { .an-rank li { grid-template-columns: 2em minmax(0, 1fr) 5em; } .an-rank .bar, .an-rank .per { display: none; } }
+  .an-more { margin-top: 8px; }
+  .an-note { font-size: 12px; margin: 8px 0 0; }
   /* ---- Campaigns tab ---- */
   .cp-top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 16px; }
   button.cp-stop { background: var(--bad); border-color: var(--bad); color: #fff; font-weight: 600; padding: 8px 14px; }
@@ -912,6 +929,8 @@
     <span id="anAi" class="muted an-ai"></span>
   </div>
   <div id="anPermission"></div>
+  <section id="anTop" hidden></section>
+  <section id="anRet" hidden></section>
   <div id="anBody"><div class="muted">Loading…</div></div>
   <section id="anDetail" class="an-detail" hidden></section>
 </div>
@@ -3569,6 +3588,13 @@ let anRefs = { entries: [], types: [], campaigns: [] };
 let anOpen = null; // the post whose detail is showing
 let anSeq = 0; // answers to older requests are dropped
 let anCharts = null; // the open detail's chart series, to redraw on resize
+let anRetPost = null; // the video the retention chart shows
+let anRetPicked = false; // anRetPost was opened by the user (kept while it's listed), not the default
+let anRetSeq = 0; // retention answers to older requests are dropped
+let anRetChart = null; // the retention chart's series, to redraw on resize
+let anShowAll = false; // the ranking lists every video, not just the top ones
+const AN_RANK_TOP = 10;
+const AN_RET_SOURCES = "Curves come from YouTube, Facebook reels and X (X in quarters: 0, 25, 50, 75 and 100%). Instagram and TikTok don't share one through their APIs.";
 
 // status may still be loading (the tab can open first): read it with ?.
 const anLabel = (p) => status.platforms?.find((x) => x.platform === p)?.label ?? p;
@@ -3677,6 +3703,9 @@ function renderAnalytics() {
     until ${an.needsPermission.length === 1 ? "it signs" : "they sign"} in again: <a href="#" class="link" data-setup="connect">Setup → Connect accounts</a>.</div>` : "";
 
   if (!an.videos.length) {
+    $("anTop").hidden = true;
+    $("anRet").hidden = true;
+    anRetChart = null;
     const filtered = $("anAccount").value || $("anSource").value || $("anCampaign").value;
     $("anBody").innerHTML = `<section><h2>No videos to score yet</h2>
       <p class="muted" style="margin:0">${filtered ? "No published video matches these filters in this period. " : "Nothing has been published in this period yet. "}Scores appear once a video
@@ -3714,15 +3743,99 @@ function renderAnalytics() {
       <div class="an-key muted"><span style="display:inline">Scores are percentiles among the account's last 30 videos at that age (0–100); <strong class="prov">p</strong> = provisional</span>
         <span><span class="an-dot has"></span> has numbers</span><span><span class="an-dot"></span> none yet</span><span><span class="an-dot warn"></span> needs permission</span></div>
     </section>`;
+  renderAnTop();
+  loadAnRetention(anRetTarget());
+}
+
+/** Most views first; newest first among equals. */
+const anRanked = () => [...an.videos].sort((a, b) => b.views - a.views || b.publishedAt - a.publishedAt || b.postId - a.postId);
+
+/** The ranking: each video's latest views from every platform it's on, added up (impressions aren't views). */
+function renderAnTop() {
+  const ranked = anRanked();
+  const most = Math.max(1, ranked[0]?.views ?? 0);
+  const rows = (anShowAll ? ranked : ranked.slice(0, AN_RANK_TOP)).map((v, i) => {
+    const name = v.title || "(untitled)";
+    const per = v.platforms.filter((p) => p.viewsKind === "views" && p.views !== null)
+      .map((p) => `<span title="${esc(`${anLabel(p.platform)}: ${anFull(p.views)}`)}">${icon(p.platform)}${anNum(p.views)}</span>`).join("");
+    return `<li data-an-rank="${v.postId}" data-focus="an-rank-${v.postId}" tabindex="0" class="${v.postId === anRetPost ? "on" : ""}" aria-label="${esc(`${i + 1}. ${name}: ${anFull(v.views)} views`)}">
+      <span class="rk">${i + 1}</span><span class="ttl" title="${esc(name)}">${esc(name)}</span>
+      <span class="bar" aria-hidden="true"><i style="width:${((v.views / most) * 100).toFixed(1)}%"></i></span>
+      <strong class="tot" title="${esc(`${anFull(v.views)} views`)}">${anNum(v.views)}</strong><span class="per">${per}</span></li>`;
+  }).join("");
+  $("anTop").hidden = false;
+  $("anTop").innerHTML = `<div class="section-head"><h2>Top videos by views</h2><span class="muted">latest count from each platform, added up · click one to see where people stop watching</span></div>
+    <ol class="an-rank">${rows}</ol>
+    ${ranked.length > AN_RANK_TOP ? `<button type="button" class="an-more" data-an-more data-focus="an-more">${anShowAll ? `Show the top ${AN_RANK_TOP}` : `Show all ${ranked.length}`}</button>` : ""}`;
+}
+
+/** The video the retention chart shows: the one the user opened while it's still listed, else the most-viewed one with a curve. */
+function anRetTarget() {
+  if (anRetPicked && an.videos.some((v) => v.postId === anRetPost)) return anRetPost;
+  anRetPicked = false;
+  return anRanked().find((v) => v.hasRetention)?.postId ?? null;
+}
+
+async function loadAnRetention(postId) {
+  const seq = ++anRetSeq;
+  anRetPost = postId;
+  if (postId === null) { renderAnRet(null); return; }
+  try {
+    const res = await fetch(`/api/analytics/videos/${postId}`);
+    const d = await res.json().catch(() => ({}));
+    if (seq !== anRetSeq) return;
+    if (!res.ok) { anFail(d.error ?? "Couldn't load that video's retention"); return; }
+    renderAnRet(d);
+  } catch {
+    if (seq === anRetSeq) anFail("Couldn't reach FreePoster to load the retention curve. Is it still running?");
+  }
+}
+
+/** Where a curve falls furthest over a tenth of the video (one step, when it has few points). x runs 0–1. */
+function anBiggestDrop(points) {
+  const step = Math.max(1, Math.round((points.length - 1) / 10));
+  let best = null;
+  for (let i = 0; i + step < points.length; i++) {
+    const fall = points[i].y - points[i + step].y;
+    if (fall > 0 && (!best || fall > best.fall)) best = { x0: points[i].x, x1: points[i + step].x, fall };
+  }
+  return best;
+}
+const anPct = (v) => `${Math.round(v * 100)}%`;
+
+/** The big retention chart for one video (d: a /api/analytics/videos answer), or a note when there's no curve. */
+function renderAnRet(d) {
+  const box = $("anRet");
+  box.hidden = false;
+  for (const li of $("anTop").querySelectorAll("[data-an-rank]")) li.classList.toggle("on", Number(li.dataset.anRank) === anRetPost);
+  const head = (sub) => `<div class="section-head"><h2>Where people stop watching</h2><span class="muted">${sub}</span></div>`;
+  const rs = d ? d.platforms.filter((p) => p.retention?.length).map((p) => ({
+    ...anSeries(d).find((s) => s.jobId === p.jobId),
+    points: p.retention.map((r, i) => ({ x: p.retention.length > 1 ? i / (p.retention.length - 1) : 0, y: r })),
+  })) : [];
+  if (!rs.length) {
+    anRetChart = null;
+    box.innerHTML = `${head(d ? esc(d.title || "(untitled)") : "")}<p class="muted" style="margin:0">${d ? "This video has no retention curve yet." : "None of these videos has a retention curve yet."} ${AN_RET_SOURCES}</p>`;
+    return;
+  }
+  const drops = rs.map((s) => ({ s, drop: anBiggestDrop(s.points) }));
+  box.innerHTML = `${head(`${esc(d.title || "(untitled)")} · share of viewers still watching`)}
+    <div class="an-legend">${drops.map(({ s, drop }) => `<span><i style="background:${s.color}"></i>${icon(s.platform)} ${esc(s.name)}${drop
+      ? ` <span class="muted">· steepest drop at ${Math.round(drop.x0 * 100)}–${anPct(drop.x1)} (−${Math.round(drop.fall * 100)} pts)</span>` : ""}</span>`).join("")}</div>
+    <div class="an-chart" id="anRetention"></div>
+    <p class="muted an-note">The shaded band is each curve's steepest drop. ${AN_RET_SOURCES}</p>`;
+  anRetChart = { rs, bands: drops.filter((x) => x.drop).map(({ s, drop }) => ({ x0: drop.x0, x1: drop.x1, color: s.color })) };
+  anDrawCharts();
 }
 
 /**
  * A line chart in inline SVG with a crosshair that snaps to the nearest x and a tooltip listing every series there.
- * series: [{ name, color, dash, points: [{ x, y }] }]; x/y: { log, domain: [lo, hi], ticks: [[value, label]] }.
+ * series: [{ name, color, dash, points: [{ x, y }] }]; x/y: { log, domain: [lo, hi], ticks: [[value, label]] };
+ * bands: [{ x0, x1, color }] shaded behind the lines.
  */
-function anLineChart(host, { series, x, y, fmtX, fmtY }) {
+function anLineChart(host, { series, x, y, fmtX, fmtY, height = 220, bands = [] }) {
   // drawn at the width it has, so its text stays at the page's size
-  const W = Math.max(320, Math.round(host.clientWidth || 640)), H = 220, L = 46, R = 14, T = 10, B = 24;
+  const W = Math.max(320, Math.round(host.clientWidth || 640)), H = height, L = 46, R = 14, T = 10, B = 24;
   const f = (axis) => (axis.log ? Math.log10 : (v) => v);
   const sx = (v) => L + ((f(x)(v) - f(x)(x.domain[0])) / (f(x)(x.domain[1]) - f(x)(x.domain[0]))) * (W - L - R);
   const sy = (v) => H - B - ((f(y)(v) - f(y)(y.domain[0])) / (f(y)(y.domain[1]) - f(y)(y.domain[0]))) * (H - T - B);
@@ -3730,6 +3843,7 @@ function anLineChart(host, { series, x, y, fmtX, fmtY }) {
   const svg = [`<svg viewBox="0 0 ${W} ${H}" tabindex="0" role="img" aria-label="${esc(series.map((s) => s.name).join(", "))}">`];
   for (const [v, t] of y.ticks) svg.push(`<line class="grid" x1="${L}" x2="${W - R}" y1="${sy(v)}" y2="${sy(v)}"/><text class="axis" x="${L - 6}" y="${sy(v) + 4}" text-anchor="end">${esc(t)}</text>`);
   for (const [v, t] of x.ticks) svg.push(`<text class="axis" x="${sx(v)}" y="${H - 6}" text-anchor="middle">${esc(t)}</text>`);
+  for (const b of bands) svg.push(`<rect x="${sx(b.x0)}" y="${T}" width="${Math.max(2, sx(b.x1) - sx(b.x0))}" height="${H - T - B}" fill="${b.color}" opacity=".12" pointer-events="none"/>`);
   svg.push(`<line class="cross" y1="${T}" y2="${H - B}" visibility="hidden"/>`);
   for (const s of series) {
     const pts = s.points.map((p) => `${sx(p.x).toFixed(1)},${sy(yv(p.y)).toFixed(1)}`);
@@ -3794,6 +3908,9 @@ function anLogTicks(lo, hi) {
 
 async function loadAnDetail(postId) {
   anOpen = postId;
+  anRetPost = postId; // the opened video's curve goes in the retention chart too
+  anRetPicked = true;
+  const retSeq = ++anRetSeq;
   for (const tr of $("anBody").querySelectorAll("[data-an-post]")) tr.classList.toggle("on", Number(tr.dataset.anPost) === postId);
   try {
     const res = await fetch(`/api/analytics/videos/${postId}`);
@@ -3801,6 +3918,7 @@ async function loadAnDetail(postId) {
     if (anOpen !== postId) return;
     if (!res.ok) { anFail(d.error ?? "Couldn't load that video"); return; }
     renderAnDetail(d);
+    if (retSeq === anRetSeq) renderAnRet(d);
   } catch {
     if (anOpen === postId) anFail("Couldn't reach FreePoster to load that video. Is it still running?");
   }
@@ -3821,23 +3939,27 @@ function anPick(kind, title, l) {
     <input type="text" id="anL_${kind}Text" maxlength="2000" value="${esc(text ?? "")}" placeholder="The ${kind === "cta" ? "CTA" : kind}'s words" aria-label="${title} text" ${sel === "text" ? "" : "hidden"}></div>`;
 }
 
-function renderAnDetail(d) {
-  const box = $("anDetail");
-  box.hidden = false;
+/** One chart series per platform job of a video: its name, colour (dashed for a second account) and views by age. */
+function anSeries(d) {
   const acct = (id) => status.accounts.find((a) => a.id === id)?.name;
   const seen = new Map();
-  const series = d.platforms.map((p) => {
+  return d.platforms.map((p) => {
     const n = (seen.get(p.platform) ?? 0) + 1;
     seen.set(p.platform, n);
     const kind = p.snapshots.find((s) => s.views !== null)?.viewsKind ?? "views";
     return { ...p, kind, dash: n > 1, color: `var(--s-${p.platform})`, name: `${anLabel(p.platform)}${acct(p.accountId) ? ` · ${acct(p.accountId)}` : ""}${kind === "impressions" ? " (impressions)" : ""}`,
       points: p.snapshots.filter((s) => s.views !== null).map((s) => ({ x: s.ageSec, y: s.views })).sort((a, b) => a.x - b.x) };
   });
+}
+
+function renderAnDetail(d) {
+  const box = $("anDetail");
+  box.hidden = false;
+  const series = anSeries(d);
   const drawn = series.filter((s) => s.points.length);
   const scores = ["24h", "72h", "7d"].map((a) => `${a} <strong>${anScore(d.scores, a)}</strong>`).join(" · ");
   const per = Object.entries(d.scores.perPlatform).map(([p, a]) => `<span class="row" style="display:inline-flex;gap:4px">${icon(p)} ${["24h", "72h", "7d"].map((x) => (a[x] === undefined ? "–" : Math.round(a[x]))).join(" / ")}</span>`).join("");
   const legend = (list) => `<div class="an-legend">${list.map((s) => `<span><i style="background:${s.color}"></i>${icon(s.platform)} ${esc(s.name)}</span>`).join("")}</div>`;
-  const retained = d.platforms.filter((p) => p.retention?.length);
   const rawKeys = (p) => [...new Set(p.snapshots.flatMap((s) => Object.keys(s.raw ?? {})))].sort();
   const raw = d.platforms.map((p) => {
     const keys = rawKeys(p);
@@ -3857,7 +3979,6 @@ function renderAnDetail(d) {
     <div class="scores"><span>Overall: ${scores}</span>${per}</div>
     <h3>Views by age</h3>
     ${drawn.length ? `${legend(drawn)}<div class="an-chart" id="anViews"></div>` : `<div class="muted">No numbers yet: the first are read an hour after posting.</div>`}
-    ${retained.length ? `<h3>Audience retention</h3>${legend(retained.map((p) => series.find((s) => s.jobId === p.jobId)))}<div class="an-chart" id="anRetention"></div>` : ""}
     <h3>Numbers</h3><div class="an-raw">${raw || `<div class="muted">Not posted anywhere.</div>`}</div>
     <h3>Labels</h3>
     <div class="an-labels">
@@ -3873,14 +3994,25 @@ function renderAnDetail(d) {
       : `<span class="muted">No types in the library yet.</span>`}</div></div>
     <div class="an-save"><button type="button" id="anSave">Save labels</button><span id="anSaveNote" class="muted">${l ? `Labelled by ${esc(l.labelledBy)}` : "Not labelled yet"}</span></div>`;
 
-  anCharts = { drawn, retained, series };
+  anCharts = { drawn };
   anDrawCharts();
 }
 
 /** Draws the open detail's charts at the width they have now (again when the window is resized). */
 function anDrawCharts() {
-  if (!anCharts || $("anDetail").hidden || $("analytics").hidden) return;
-  const { drawn, retained, series } = anCharts;
+  if ($("analytics").hidden) return;
+  if (anRetChart && !$("anRet").hidden && $("anRetention")) {
+    const { rs, bands } = anRetChart;
+    const top = Math.max(1, ...rs.flatMap((s) => s.points.map((p) => p.y)));
+    anLineChart($("anRetention"), {
+      series: rs, bands, height: 300,
+      x: { log: false, domain: [0, 1], ticks: [0, 0.25, 0.5, 0.75, 1].map((v) => [v, `${v * 100}%`]) },
+      y: { log: false, domain: [0, top], ticks: [0, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 2].filter((v) => v <= top).map((v) => [v, `${v * 100}%`]) },
+      fmtX: (v) => `${Math.round(v * 100)}% into the video`, fmtY: (v) => `${Math.round(v * 100)}% still watching`,
+    });
+  }
+  if (!anCharts || $("anDetail").hidden) return;
+  const { drawn } = anCharts;
   if (drawn.length) {
     const ages = drawn.flatMap((s) => s.points.map((p) => p.x)), views = drawn.flatMap((s) => s.points.map((p) => Math.max(1, p.y)));
     const xd = [Math.min(3600, ...ages), Math.max(604800, ...ages)];
@@ -3890,16 +4022,6 @@ function anDrawCharts() {
       x: { log: true, domain: xd, ticks: AN_AGES.filter(([, s]) => s >= xd[0] && s <= xd[1]).map(([t, s]) => [s, t]) },
       y: { log: true, domain: yd, ticks: anLogTicks(yd[0], yd[1]) },
       fmtX: (v) => `${anAge(v)} after posting`, fmtY: (v) => anFull(v),
-    });
-  }
-  if (retained.length) {
-    const rs = retained.map((p) => ({ ...series.find((s) => s.jobId === p.jobId), points: p.retention.map((r, i) => ({ x: p.retention.length > 1 ? i / (p.retention.length - 1) : 0, y: r })) }));
-    const top = Math.max(1, ...rs.flatMap((s) => s.points.map((p) => p.y)));
-    anLineChart($("anRetention"), {
-      series: rs,
-      x: { log: false, domain: [0, 1], ticks: [0, 0.25, 0.5, 0.75, 1].map((v) => [v, `${v * 100}%`]) },
-      y: { log: false, domain: [0, top], ticks: [0, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 2].filter((v) => v <= top).map((v) => [v, `${v * 100}%`]) },
-      fmtX: (v) => `${Math.round(v * 100)}% into the video`, fmtY: (v) => `${Math.round(v * 100)}% watching`,
     });
   }
 }
@@ -3938,6 +4060,15 @@ $("anBody").addEventListener("click", (e) => {
 $("anBody").addEventListener("keydown", (e) => {
   const tr = e.target.closest("[data-an-post]");
   if (tr && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); tr.click(); }
+});
+$("anTop").addEventListener("click", (e) => {
+  if (e.target.closest("[data-an-more]")) { anShowAll = !anShowAll; keepFocus(renderAnTop); return; }
+  const li = e.target.closest("[data-an-rank]");
+  if (li) loadAnDetail(Number(li.dataset.anRank)).then(() => $("anRet").scrollIntoView({ behavior: "smooth", block: "nearest" }));
+});
+$("anTop").addEventListener("keydown", (e) => {
+  const li = e.target.closest("[data-an-rank]");
+  if (li && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); li.click(); }
 });
 $("anDetail").addEventListener("click", (e) => {
   if (e.target.closest("[data-an-close]")) { anOpen = null; $("anDetail").hidden = true; for (const tr of $("anBody").querySelectorAll("tr.on")) tr.classList.remove("on"); }
