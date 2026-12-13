@@ -258,6 +258,7 @@
 .review .decide button.danger { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 45%, var(--line)); }
 .review .decide button.danger[aria-pressed="true"] { border-color: var(--bad); box-shadow: inset 0 0 0 1px var(--bad); }
 .review .why { margin-top: 10px; display: grid; gap: 6px; border: 1px solid var(--line); border-radius: 8px; padding: 12px; }
+.review .why[hidden] { display: none; }
 .review .why[data-action="reject"] { border-color: color-mix(in srgb, var(--bad) 45%, var(--line)); }
 .review .why .why-title { font-weight: 600; }
 .review .why label { margin: 4px 0 0; }
