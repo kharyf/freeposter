@@ -93,6 +93,8 @@ export const SETTINGS = {
   R2_SECRET_ACCESS_KEY: { secret: true },
   R2_BUCKET: { secret: false },
   R2_PUBLIC_URL: { secret: false },
+  // PhonePoster: the folder of the sibling app that posts through a USB-connected phone (campaigns with Use PhonePoster on).
+  PHONEPOSTER_DIR: { secret: false },
 } as const;
 export type SettingKey = keyof typeof SETTINGS;
 
@@ -161,6 +163,8 @@ function build() {
       bucket: setting("R2_BUCKET"),
       publicUrl: normalizeR2Public(setting("R2_PUBLIC_URL")),
     },
+    /** PhonePoster's folder; default: the PhonePoster checkout beside this one */
+    phonePosterDir: setting("PHONEPOSTER_DIR", resolve(codeDir, "..", "PhonePoster")),
     /** the sound library folder chosen in Setup; blank = no sounds to pick from */
     soundsDir: setting("SOUNDS_DIR"),
     xMaxChars: Number(setting("X_MAX_CHARS", "280")),

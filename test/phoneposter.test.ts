@@ -1,0 +1,89 @@
+import "./isolated-home.ts";
+import assert from "node:assert/strict";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { test } from "node:test";
+import { phonePosterArgs, postViaPhonePoster, visibilityOf, type PhonePosterExec, type PhonePosterRequest } from "../src/phoneposter.ts";
+import { tmp } from "./helpers.ts";
+
+/** A PhonePoster folder with its CLI in place (never run: the exec is faked). */
+function ppDir(): string {
+  const dir = tmp();
+  mkdirSync(join(dir, "src"), { recursive: true });
+  writeFileSync(join(dir, "src", "cli.ts"), "");
+  return dir;
+}
+
+const req = (over: Partial<PhonePosterRequest> = {}): PhonePosterRequest => ({
+  videoPath: "C:/renders/v.mp4", platform: "tiktok", account: "@me", caption: "hi", visibility: "public", allowComments: true, ref: "freeposter-job-9", ...over,
+});
+
+const answering = (stdout: string, more: Partial<Awaited<ReturnType<PhonePosterExec>>> = {}) => {
+  const calls: { cmd: string; args: string[] }[] = [];
+  const exec: PhonePosterExec = async (cmd, args) => {
+    calls.push({ cmd, args });
+    return { code: 0, stdout, stderr: "", timedOut: false, ...more };
+  };
+  return { exec, calls };
+};
+
+const POSTED = JSON.stringify({ outcome: "posted", jobId: "1a2b", url: "https://vm.tiktok.com/x/", urlError: null, error: null, retryable: false, blockingJobId: null, runDir: "runs/1a2b/1" });
+
+test("the caption reaches PhonePoster unchanged, through node with no shell", async () => {
+  const caption = 'He said "hi" & 50%\nnext 🔥 ^%PATH%';
+  const { exec, calls } = answering(POSTED);
+  await postViaPhonePoster(req({ caption }), exec, ppDir());
+  assert.equal(calls[0].cmd, process.execPath);
+  const args = calls[0].args;
+  assert.equal(args[args.indexOf("--caption") + 1], caption);
+});
+
+test("the arguments carry the video, platform, account, visibility, ref, --no-comments and --json", () => {
+  const args = phonePosterArgs(req({ allowComments: false, visibility: "private", platform: "instagram" }), "C:/pp");
+  assert.equal(args[0], join("C:/pp", "src", "cli.ts"));
+  assert.deepEqual(args.slice(1, 3), ["post", "C:/renders/v.mp4"]);
+  const value = (flag: string) => args[args.indexOf(flag) + 1];
+  assert.equal(value("--platform"), "instagram");
+  assert.equal(value("--account"), "@me");
+  assert.equal(value("--visibility"), "private");
+  assert.equal(value("--ref"), "freeposter-job-9");
+  assert.ok(args.includes("--no-comments"));
+  assert.ok(args.includes("--json"));
+  assert.ok(!phonePosterArgs(req(), "C:/pp").includes("--no-comments"));
+});
+
+test("visibilityOf maps TikTok's privacy levels", () => {
+  assert.equal(visibilityOf("PUBLIC_TO_EVERYONE"), "public");
+  assert.equal(visibilityOf("MUTUAL_FOLLOW_FRIENDS"), "friends");
+  assert.equal(visibilityOf("FOLLOWER_OF_CREATOR"), "friends");
+  assert.equal(visibilityOf("SELF_ONLY"), "private");
+  assert.equal(visibilityOf(undefined), "public");
+});
+
+test("PhonePoster's JSON result is returned as it is", async () => {
+  const { exec } = answering(POSTED + "\n");
+  assert.deepEqual(await postViaPhonePoster(req(), exec, ppDir()), JSON.parse(POSTED));
+});
+
+test("no JSON on stdout means unknown: Post may have been tapped", async () => {
+  const { exec } = answering("boom", { code: 1, stderr: "Error: kaput" });
+  const r = await postViaPhonePoster(req(), exec, ppDir());
+  assert.equal(r.outcome, "unknown");
+  assert.match(r.error!, /phoneposter status/);
+  assert.match(r.error!, /kaput/);
+});
+
+test("a timeout means unknown", async () => {
+  const { exec } = answering("", { code: null, timedOut: true });
+  const r = await postViaPhonePoster(req(), exec, ppDir());
+  assert.equal(r.outcome, "unknown");
+  assert.match(r.error!, /minutes/);
+});
+
+test("a missing PhonePoster folder is rejected without running anything", async () => {
+  const { exec, calls } = answering(POSTED);
+  const r = await postViaPhonePoster(req(), exec, join(tmp(), "nowhere"));
+  assert.equal(r.outcome, "rejected");
+  assert.match(r.error!, /PHONEPOSTER_DIR/);
+  assert.equal(calls.length, 0);
+});
