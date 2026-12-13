@@ -241,6 +241,19 @@ test("only providers that can look at images are asked about a silent video's fr
   assert.equal(frames.order.find((p) => p.id === "google")!.canDo, false);
 });
 
+test("Pure Gameplay's footage job is asked only of providers that can look at images", async () => {
+  const { ai, asked } = service({ claude: {}, google: { title: "from google" }, copilot: { title: "from copilot" } });
+  await ai.connect("google");
+  await ai.connect("copilot");
+  ai.setRanking("footage", ["google", "copilot", "claude"]);
+  asked.length = 0;
+  assert.deepEqual(await ai.ask("footage", { ...q, images: [Buffer.from("x")] }), { title: "from copilot" });
+  assert.deepEqual(asked, ["copilot"]);
+  const footage = (await ai.view()).jobs.find((j) => j.id === "footage")!;
+  assert.equal(footage.label, "Describing gameplay footage for Pure Gameplay");
+  assert.equal(footage.order.find((p) => p.id === "google")!.canDo, false);
+});
+
 test("the Fancy style's graphics job is in the job list, and needs no images", async () => {
   const { ai } = service({ claude: {}, google: {} });
   await ai.connect("google");

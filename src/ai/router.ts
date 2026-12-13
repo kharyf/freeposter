@@ -6,7 +6,7 @@ import type { ProgramRun } from "./cli.ts";
 import * as google from "./google.ts";
 import * as lmstudio from "./lmstudio.ts";
 import * as openrouter from "./openrouter.ts";
-import { AI_JOBS, answersQuestions, JOB_LABELS, PROVIDER_IDS, PROVIDERS, type AiJob, type Answer, type ProviderId, type Question } from "./providers.ts";
+import { AI_JOBS, answersQuestions, IMAGE_JOBS, JOB_LABELS, PROVIDER_IDS, PROVIDERS, type AiJob, type Answer, type ProviderId, type Question } from "./providers.ts";
 import { wangpDir, wangpModel, wangpModels } from "../produce/tools.ts";
 
 interface Saved { plan: string | null; path?: string; connectedAt: number }
@@ -209,7 +209,7 @@ export class AiService {
   /** Whether a provider can do the job: WanGP does none (it makes video), and only some can look at the still frames. */
   canDo(id: ProviderId, job: AiJob): boolean {
     if (!answersQuestions(id)) return false;
-    if (job !== "frames") return true;
+    if (!IMAGE_JOBS.includes(job)) return true;
     if (id === "openrouter") return this.modelInfo()?.images ?? true;
     if (id === "lmstudio") return this.lm.models[0]?.vision ?? false;
     return PROVIDERS[id].images;
