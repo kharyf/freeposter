@@ -2101,3 +2101,15 @@ test("a post line's placed kept video goes back to kept when its row changes, an
   const fresh = s.cs.tasksOn(id, "2026-11-17").find((x) => x.id !== line.id)!;
   assert.equal((s.cs.task(fresh.id)!.choices as any).sourceTaskId, made.id, s.cs.task(fresh.id)!.error ?? "");
 });
+
+test("a None pick leaves that choice empty and isn't a problem", () => {
+  const s = setup();
+  const none = { pick: "none" } as const;
+  const id = s.campaign({ tue: [s.make(1, { at: "default" }, { hook: none, angle: none, cta: none })] });
+  s.worker.materialize();
+  const [t] = s.cs.tasksOn(id, "2026-11-17");
+  assert.equal(t.state, "queued", t.error ?? "");
+  assert.equal(t.choices.hook ?? null, null);
+  assert.equal(t.choices.angle ?? null, null);
+  assert.equal(t.choices.cta ?? null, null);
+});

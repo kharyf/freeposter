@@ -314,3 +314,13 @@ test("an Autorun change can add a row with id null and can't invent an id", asyn
   const [log] = s.cs.changes(s.id);
   assert.equal((log.after as any).rows[1].id, rows[1].id, "the log holds the id it was given");
 });
+
+test("Autorun can't switch a CTA to None the campaign doesn't use, but can set hook and angle to None", async () => {
+  const s = setup();
+  const noneCta = await s.change({ rows: [s.row({ cta: { pick: "none" } })] });
+  assert.equal(noneCta.ok, false);
+  assert.match(s.problems(noneCta), /CTA/);
+  const noneHook = await s.change({ rows: [s.row({ hook: { pick: "none" }, angle: { pick: "none" } })] });
+  assert.equal(noneHook.ok, true, noneHook.ok ? "" : s.problems(noneHook));
+  assert.deepEqual(s.cs.campaign(s.id)!.rows![0].hook, { pick: "none" });
+});

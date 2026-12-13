@@ -126,3 +126,12 @@ test("make accepts model and scripted", () => {
 test("make refuses scripted without a look", () => {
   assert.ok(bad(doc({}, [make({ scripted: true })])).some((p) => p.includes("days.tue[0].scripted")));
 });
+
+test("a make instruction may pick None for its hook, angle and CTA", () => {
+  const none = { pick: "none" };
+  const r = parseCompiled(doc({}, [make({ hook: none, angle: none, cta: none })]), vocab);
+  assert.ok(r.ok, r.ok ? "" : r.problems.join("; "));
+  const ins = r.ok ? r.value.days.tue[0] : undefined;
+  assert.ok(ins?.kind === "make");
+  assert.deepEqual([ins.hook, ins.angle, ins.cta], [none, none, none]);
+});

@@ -4430,7 +4430,7 @@ function cpPickSelect(c, r, kind) {
   const p = r[kind];
   const cur = p.pick === "named" ? `n:${p.id}` : p.pick;
   const own = cpLib.entries.filter((e) => e.kind === kind && (e.ownerCampaignId == null || e.ownerCampaignId === c.id));
-  const opts = [["random", "Random"], ["best", "Best performing"], ...own.map((e) => [`n:${e.id}`, e.name])];
+  const opts = [["random", "Random"], ["best", "Best performing"], ["none", "None"], ...own.map((e) => [`n:${e.id}`, e.name])];
   if (p.pick === "named" && !own.some((e) => e.id === p.id)) opts.push([cur, `#${p.id} (not in the library)`]);
   const id = `cpR${c.id}_${r.id}_${kind}`;
   return `<select class="cp-lib" id="${id}" data-cp-row="${c.id}:${r.id}" data-cp-field="${kind}" aria-label="${CP_KIND_WORD[kind]}">${opts.map(([v, label]) =>

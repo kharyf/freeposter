@@ -6,7 +6,7 @@ import type { LibraryEntry } from "./store.ts";
 export type Day = "sun" | "mon" | "tue" | "wed" | "thu" | "fri" | "sat";
 export const DAYS: Day[] = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 
-export type Pick = { pick: "named"; id: number } | { pick: "random" } | { pick: "best" } | { pick: "same_as_rule" };
+export type Pick = { pick: "named"; id: number } | { pick: "random" } | { pick: "best" } | { pick: "none" } | { pick: "same_as_rule" };
 
 export interface MakeInstruction {
   kind: "make";
@@ -163,12 +163,12 @@ export function parseCompiled(raw: unknown, vocab: Vocabulary): { ok: true; valu
       if (typeof v.id !== "number" || !library.some((e) => e.id === v.id)) problem(`${where}: no ${kindName} in the library with id ${String(v.id)}`);
       return { pick: "named", id: v.id as number };
     }
-    if (p === "random" || p === "best") { only(v, ["pick"], where); return { pick: p }; }
+    if (p === "random" || p === "best" || p === "none") { only(v, ["pick"], where); return { pick: p }; }
     if (p === "same_as_rule") {
       problem(`${where}: same_as_rule is only valid in instructions made by a rule`);
       return { pick: "same_as_rule" };
     }
-    problem(`${where}.pick must be one of named, random, best`);
+    problem(`${where}.pick must be one of named, random, best, none`);
     return { pick: "random" };
   };
 

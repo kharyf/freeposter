@@ -260,3 +260,18 @@ test("issue: a film row's secondary model must be Claude or Gemini, and one not 
   const v = { ...vocab, models: ["claude:claude-opus-5-5"] };
   assert.deepEqual(issues(create({ model: "claude:claude-opus-5-5", secondaryModel: "chatgpt:default" }), v), ["chatgpt:default isn't available; pick another secondary model"]);
 });
+
+test("accepts {pick:\"none\"} for hook, angle and cta", () => {
+  const none = { pick: "none" };
+  const [r] = rows([create({ hook: none, angle: none, cta: none })]);
+  assert.deepEqual([r.hook, r.angle, r.cta], [none, none, none]);
+  const [ins] = compileRows([r], vocab).days.tue;
+  assert.ok(ins.kind === "make");
+  assert.deepEqual([ins.hook, ins.angle, ins.cta], [none, none, none]);
+});
+
+test("none with extra keys is refused", () => {
+  const r = parseRows([create({ hook: { pick: "none", id: 3 } })], vocab);
+  assert.equal(r.ok, false);
+  assert.ok(!r.ok && r.problems.some((p) => p.includes('hook: only "pick" is allowed with none')), JSON.stringify(r));
+});

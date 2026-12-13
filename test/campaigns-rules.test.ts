@@ -383,3 +383,10 @@ test("a firing whose tasks can't be made isn't spent: it fires on the next refre
   assert.equal(s.evaluate().fired.length, 1);
   assert.equal(s.ruleTasks(id).length, 3);
 });
+
+test("pickValue: none picks nothing and marks nothing used", () => {
+  const pool: LibraryEntry[] = [{ id: 1, kind: "hook", name: "h1", text: "t1", keywords: [], url: null, createdAt: 0 }];
+  const ctx: PickContext = { pool: () => pool, used: { hook: new Set(), angle: new Set(), cta: new Set() }, random: () => 0, best: () => [1] };
+  assert.equal(pickValue("hook", { pick: "none" }, ctx), null);
+  assert.equal(ctx.used.hook.size, 0);
+});

@@ -5,7 +5,8 @@
 import { LOOK_KEY } from "./looks.ts";
 import { DAYS, isModelId, type CompiledCampaign, type Day, type MakeInstruction, type PostInstruction, type Vocabulary } from "./spec.ts";
 
-export type RowPick = { pick: "random" } | { pick: "best" } | { pick: "named"; id: number };
+/** none: that part is deliberately left out (no hook, angle or CTA). */
+export type RowPick = { pick: "random" } | { pick: "best" } | { pick: "none" } | { pick: "named"; id: number };
 
 export interface Row {
   /** stable within its campaign (a task names the row it came from by this id) */
@@ -146,7 +147,7 @@ export function parseRows(raw: unknown, vocab: Vocabulary, known?: Set<number>):
     const pick = (v: unknown, kind: "hook" | "angle" | "cta", library: Vocabulary["hooks"]): RowPick => {
       const word = kind === "cta" ? "CTA" : kind;
       if (!isObj(v)) { problem(`${word} must be like {"pick": "random"}`); return { pick: "random" }; }
-      if (v.pick === "random" || v.pick === "best") {
+      if (v.pick === "random" || v.pick === "best" || v.pick === "none") {
         if (Object.keys(v).length !== 1) problem(`${word}: only "pick" is allowed with ${v.pick}`);
         return { pick: v.pick };
       }
@@ -155,7 +156,7 @@ export function parseRows(raw: unknown, vocab: Vocabulary, known?: Set<number>):
         if (typeof v.id !== "number" || !library.some((e) => e.id === v.id)) problem(`no ${word} in the library with id ${String(v.id)}`);
         return { pick: "named", id: v.id as number };
       }
-      problem(`${word}.pick must be random, best or named`);
+      problem(`${word}.pick must be random, best, none or named`);
       return { pick: "random" };
     };
     const hook = pick(r.hook, "hook", vocab.hooks), angle = pick(r.angle, "angle", vocab.angles), cta = pick(r.cta, "cta", vocab.ctas);

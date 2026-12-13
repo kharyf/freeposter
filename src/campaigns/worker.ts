@@ -178,9 +178,10 @@ export interface PickContext {
  * named: that entry; same_as_rule: the value the rule matched. Random and best skip values a rule stopped using
  * (when every value is stopped, they pick from all of them and say so in ctx.notes); named never does. Random and
  * best never pick an entry another campaign's Autorun added (it's that campaign's). Null when there is nothing to
- * pick.
+ * pick, and always for none (the part is left out on purpose).
  */
 export function pickValue(kind: LibraryKind, pick: ValuePick, ctx: PickContext): LibraryEntry | null {
+  if (pick.pick === "none") return null;
   const all = ctx.pool(kind);
   const foreign = (e: LibraryEntry) => e.ownerCampaignId != null && e.ownerCampaignId !== ctx.campaignId;
   const pool = pick.pick === "random" || pick.pick === "best" ? all.filter((e) => !foreign(e)) : all;
@@ -427,6 +428,7 @@ export class CampaignWorker {
       const notes: string[] = [];
       ctx.notes = notes;
       for (const kind of ["hook", "angle", "cta"] as LibraryKind[]) {
+        if (ins[kind].pick === "none") continue; // left out on purpose: nothing to pick, and not a problem
         const entry = pickValue(kind, ins[kind], ctx);
         if (entry) choices[kind] = entry;
         else problems.push(ins[kind].pick === "named" || ins[kind].pick === "same_as_rule" ? `its ${kind} is no longer in the library` : `the library has no ${kind} to pick`);
