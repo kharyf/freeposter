@@ -668,7 +668,7 @@
   .cp-add-row button { font-size: 18px; line-height: 1; width: 32px; height: 32px; padding: 0; font-weight: 600; }
   .cp-idle { color: var(--warn); font-size: 12px; margin-top: 6px; }
   .cp-idle ul { margin: 2px 0 0; padding-left: 18px; }
-  .cp-settings label { margin-top: 0; }
+  .cp-settings label { margin-top: 0; } .cp-settings .cp-pp { align-self: end; display: flex; align-items: center; gap: 6px; padding-bottom: 8px; }
   .cp-buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; align-items: center; }
   .cp-buttons .go { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
   .cp-card h3 { font-size: 13px; font-weight: 600; margin: 16px 0 6px; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
@@ -4608,6 +4608,7 @@ function cpCardHtml(c) {
     </div>
     <div class="cp-settings">
       <div><label for="cpSet${c.id}">Account set</label><select id="cpSet${c.id}" data-cp-set="${c.id}">${setOpts.join("")}</select></div>
+      <label class="cp-switch cp-pp" title="Post every video of this campaign through PhonePoster (the phone) instead of the platforms' APIs"><input type="checkbox" id="cpPp${c.id}" data-cp-pp="${c.id}" ${c.usePhonePoster ? "checked" : ""}> Use PhonePoster</label>
     </div>
     ${cpTableHtml(c)}
     ${noteHtml}
@@ -4894,6 +4895,12 @@ $("cpList").addEventListener("change", async (e) => {
     // A draft typed on while this was saving stays the window's copy.
     if (r.ok && cpArDrafts[id] === text) delete cpArDrafts[id];
     return cpApply(id, r, r.ok ? "Autorun instructions saved." : null);
+  }
+  if (t.dataset.cpPp !== undefined) {
+    const id = Number(t.dataset.cpPp);
+    const on = t.checked;
+    const r = await cpBusy(t, () => cpCall("PUT", `/api/campaigns/${id}/phoneposter`, { on }));
+    return cpApply(id, r, r.ok ? (on ? "PhonePoster on." : "PhonePoster off.") : null);
   }
   if (t.dataset.cpSet !== undefined && t.matches("select")) {
     const id = Number(t.dataset.cpSet);

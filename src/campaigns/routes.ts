@@ -63,7 +63,7 @@ function campaignRoutes(app: FastifyInstance, store: Store, worker?: CampaignWor
   /** The campaign as the tab shows it. */
   const view = (c: Campaign) => ({
     id: c.id, name: c.name, rows: c.rows, compiled: c.compiled, enabled: c.enabled, autorun: c.autorun, autorunInstructions: c.autorunInstructions,
-    runnable: cs.isRunnable(c), accountSetId: c.accountSetId, excluded: cs.excluded(c.id), held: filesHeldBy(store, c.id),
+    runnable: cs.isRunnable(c), accountSetId: c.accountSetId, usePhonePoster: c.usePhonePoster, excluded: cs.excluded(c.id), held: filesHeldBy(store, c.id),
   });
   /** Resolves `:id` to a campaign, or answers 400/404 itself. */
   const campaignOf = (params: unknown, reply: FastifyReply): Campaign | undefined => {
@@ -189,6 +189,16 @@ function campaignRoutes(app: FastifyInstance, store: Store, worker?: CampaignWor
     const text = bodyOf(req).text;
     if (typeof text !== "string" || text.length > AUTORUN_INSTRUCTIONS_MAX) return bad(reply, `text must be at most ${AUTORUN_INSTRUCTIONS_MAX} characters`);
     cs.setAutorunInstructions(c.id, text.trim());
+    return view(cs.campaign(c.id)!);
+  });
+
+  /** Use PhonePoster: every post of this campaign goes through the phone (PhonePoster) instead of the platforms' APIs. */
+  app.put("/api/campaigns/:id/phoneposter", async (req, reply) => {
+    const c = campaignOf(req.params, reply);
+    if (!c) return;
+    const on = bodyOf(req).on;
+    if (typeof on !== "boolean") return bad(reply, "on must be true or false");
+    cs.setUsePhonePoster(c.id, on);
     return view(cs.campaign(c.id)!);
   });
 

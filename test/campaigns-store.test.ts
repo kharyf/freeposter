@@ -210,3 +210,30 @@ test("migrateRowIds renumbers every campaign's rows once, keeping tasks and the 
   assert.deepEqual(cs.campaign(B)!.rows.map((r) => r.id), [3, 4]);
   assert.equal(store.pref<number>(ROW_ID_PREF), 5);
 });
+
+test("Use PhonePoster: off for a new campaign, switched on and off, and found from a post", () => {
+  const cs = new CampaignStore(newStore());
+  const id = mk(cs);
+  assert.equal(cs.campaign(id)!.usePhonePoster, false);
+  const t = cs.addTask(task(id))!;
+  cs.updateTask(t, { postId: 42 });
+  assert.equal(cs.usesPhonePoster(42), false);
+  cs.setUsePhonePoster(id, true);
+  assert.equal(cs.campaign(id)!.usePhonePoster, true);
+  assert.equal(cs.usesPhonePoster(42), true);
+  assert.equal(cs.usesPhonePoster(43), false, "a post no campaign placed");
+  cs.setUsePhonePoster(id, false);
+  assert.equal(cs.usesPhonePoster(42), false);
+});
+
+test("Use PhonePoster follows the campaign that placed the post, not the one its kept video came from", () => {
+  const cs = new CampaignStore(newStore());
+  const maker = mk(cs);
+  const poster = cs.create({ name: "Poster", text: "", accountSetId: null, defaultPostTimes: ["09:00"] });
+  cs.setUsePhonePoster(maker, true);
+  const kept = cs.addTask(task(maker))!;
+  const line = cs.addTask({ ...task(poster), kind: "post" as const })!;
+  cs.updateTask(line, { postId: 7 });
+  cs.updateTask(kept, { postId: 7 });
+  assert.equal(cs.usesPhonePoster(7), false);
+});
