@@ -42,7 +42,7 @@ import { photoSlideshow, soundPath } from "../sounds.ts";
 import type { ReviewRequest, ReviewService, Subject } from "../review/service.ts";
 import { planRetirements, type Retirement } from "./remake.ts";
 import { ROW_INSTRUCTION_BASE, rowIdHex, type Row } from "./rows.ts";
-import { CLAUDE_LEAD_HOURS, MAX_BRIEF_OFFERS, REVIEW_BUFFER_MINUTES, buildBrief, giveUpBrief, type Brief, type Delivery, type Lease, type Progress } from "./briefs.ts";
+import { CLAUDE_LEAD_HOURS, MAX_BRIEF_OFFERS, REVIEW_BUFFER_MINUTES, buildBrief, giveUpBrief, useSecondary, type Brief, type Delivery, type Lease, type Progress } from "./briefs.ts";
 import { AGENT_NAME, agentFor } from "./launcher.ts";
 import { lookByKey, type Look } from "./looks.ts";
 import { buildGeneratedProduction, writeScript, type Script } from "./script.ts";
@@ -799,8 +799,11 @@ export class CampaignWorker {
     if (!still || still.holder !== judged.holder || still.until !== judged.until || still.token !== judged.token) return;
     const offers = c.offers ?? 0;
     const last = offers >= MAX_BRIEF_OFFERS;
-    const launching = this.launching(c.brief.model);
+    // The model's lease ran out without a film: a secondary model not yet tried takes the brief's next offer.
+    const handedTo = last ? null : useSecondary(this.campaigns, t.id, `let its lease run out without a film`);
+    const launching = this.launching(handedTo ?? c.brief.model);
     const next = last ? "it has no offers left"
+      : handedTo ? `it goes to the secondary model ${handedTo}${launching ? `; FreePoster is starting ${launching} on this computer for it, don't claim it` : `: call claim_brief with task_id ${t.id} to take it on`}`
       : launching ? `FreePoster is starting ${launching} on this computer for it again; don't claim it`
       : `call claim_brief with task_id ${t.id} to take it on`;
     queueEvent(this.store, "brief.expired", `brief.expired:${t.id}:${c.briefRound ?? 1}:${offers}`,
@@ -1315,7 +1318,8 @@ export class CampaignWorker {
   /** The agent holding a brief (by its claim token) gives it up: the task fails with its reason, and the user is told. */
   giveUp(taskId: number, token: string, reason: string): { ok: true } | { ok: false; error: string } {
     const r = giveUpBrief(this.campaigns, taskId, token, reason, this.now());
-    if (r.ok) this.tell(this.campaigns.task(taskId)!, "campaign.failed", `the agent gave up: ${reason}`);
+    // Handed to the secondary model, the task is still open: nothing has failed yet.
+    if (r.ok && !r.handedTo) this.tell(this.campaigns.task(taskId)!, "campaign.failed", `the agent gave up: ${reason}`);
     return r;
   }
 

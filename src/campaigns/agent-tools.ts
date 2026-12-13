@@ -213,7 +213,7 @@ export function agentTools(opts: {
     {
       name: "give_up_brief",
       title: "Give up a brief",
-      description: "Stops work on a brief you hold (given your claim_token), with the reason; the user is told the agent gave up and why. Use it when you can't make the film (for example it needs an image generator you don't have).",
+      description: "Stops work on a brief you hold (given your claim_token), with the reason; the user is told the agent gave up and why (a brief with a secondary model not yet tried goes to that model instead). Use it when you can't make the film (for example it needs an image generator you don't have).",
       inputSchema: {
         type: "object",
         properties: { task_id: { type: "integer" }, claim_token: TOKEN, reason: { type: "string", maxLength: 500 } },
@@ -226,12 +226,12 @@ export function agentTools(opts: {
         const id = taskId(args);
         const reason = text(args, "reason", 500)!;
         const worker = opts.worker();
-        let r: { ok: true } | { ok: false; error: string };
+        let r: { ok: true; handedTo?: string } | { ok: false; error: string };
         if (worker) r = worker.giveUp(id, token(args), reason);
         else {
           // No worker is running: the same task change, and the same event the worker would have logged.
           r = giveUpBrief(cs(), id, token(args), reason, Date.now());
-          if (r.ok) {
+          if (r.ok && !r.handedTo) {
             const t = cs().task(id)!;
             const round = (t.choices as unknown as TaskChoices).briefRound ?? 1;
             const name = cs().campaign(t.campaignId)?.name ?? `campaign ${t.campaignId}`;
@@ -242,6 +242,8 @@ export function agentTools(opts: {
           }
         }
         if (!r.ok) throw fail(r.error);
+        // The brief moved to its secondary model: another run takes it, so this one is done with it either way.
+        if (r.handedTo) return { ok: true, next: `The brief goes to its secondary model (${r.handedTo}). Nothing more to do for this brief.` };
         return { ok: true, next: "The user has been told. Nothing more to do for this brief." };
       },
     },

@@ -11,7 +11,7 @@ import { claudeConnected, googleConnected, providerPath } from "../ai/router.ts"
 import { findClaude } from "../claude.ts";
 import { codeDir, config, dataDir } from "../config.ts";
 import type { Store } from "../db.ts";
-import { LEASE_MINUTES, openBriefs } from "./briefs.ts";
+import { LEASE_MINUTES, openBriefs, useSecondary } from "./briefs.ts";
 import { ROW_INSTRUCTION_BASE, rowIdHex } from "./rows.ts";
 import type { CampaignStore } from "./store.ts";
 import type { Productions, TaskChoices } from "./worker.ts";
@@ -174,6 +174,17 @@ export class AgentLauncher {
     return true;
   }
 
+  /**
+   * A run that failed or ended without a film is its model failing (a user's stop isn't): the brief moves to its
+   * secondary model, if it has one not yet tried. A brief whose model changed during the run (the agent gave up and it
+   * moved then) is started again at once, on the new model, rather than held back for the lease time.
+   */
+  private fallBack(taskId: number, launchedWith: string | null | undefined, outcome: string | undefined) {
+    useSecondary(this.campaigns, taskId, outcome ? `failed (${outcome.replace(/^last run failed: /, "")})` : "ended without a film");
+    const now = (this.campaigns.task(taskId)?.choices as unknown as TaskChoices | undefined)?.brief?.model;
+    if (now !== launchedWith) this.launched.delete(taskId);
+  }
+
   /** Written only when it changes, since this runs every tick. */
   private status(text: string) {
     if (this.store.pref<string>(STATUS_PREF) !== text) this.store.setPref(STATUS_PREF, text);
@@ -260,6 +271,7 @@ export class AgentLauncher {
       // It may hold the app password, so it's only on disk while the agent runs.
       rmSync(mcpConfig, { force: true });
       const released = startedAt !== undefined && this.release(task.id, startedAt);
+      if (startedAt !== undefined && !this.stoppedFor) this.fallBack(task.id, (task.choices as unknown as TaskChoices).brief?.model, outcome);
       if (startedAt !== undefined) console.log(`[campaign task ${task.id}] ${this.ending(task.id, startedAt, outcome, name)}`);
       if (this.stoppedFor) this.status(`stopped: ${this.stoppedFor}`);
       else if (outcome) this.status(outcome);

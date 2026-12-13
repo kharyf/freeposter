@@ -1305,6 +1305,30 @@ test("two expired leases fail the task", async () => {
   assert.ok(s.store.eventByKey(`campaign.failed:${t.id}`));
 });
 
+test("an expired lease on the primary model hands the brief to the secondary, and says so", async () => {
+  const s = agentSetup({ model: "claude:claude-opus-5-5", secondaryModel: "google:default" });
+  s.clock.now = at(2026, 11, 17, 12);
+  await s.tick();
+  assert.equal((s.cs.task(s.task.id)!.choices as any).brief.secondaryModel, "google:default");
+  assert.ok(claimBrief(s.cs, s.task.id, "agent-1", s.clock.now).ok);
+  s.clock.now += 121 * 60_000;
+  await s.tick();
+  const t = s.cs.task(s.task.id)!;
+  assert.equal(t.state, "awaiting_agent", t.error ?? "");
+  assert.equal((t.choices as any).brief.model, "google:default");
+  assert.match(JSON.parse(s.events("brief.expired")[0].body).summary, /it goes to the secondary model google:default/);
+});
+
+test("an agent giving up on the primary model isn't told as a failure while the secondary takes it", async () => {
+  const s = agentSetup({ model: "claude:claude-opus-5-5", secondaryModel: "google:default" });
+  s.clock.now = at(2026, 11, 17, 12);
+  await s.tick();
+  const token = claimed(s.cs, s.task.id, "agent-1", s.clock.now);
+  assert.ok(s.worker.giveUp(s.task.id, token, "stuck").ok);
+  assert.equal(s.cs.task(s.task.id)!.state, "awaiting_agent");
+  assert.equal(s.store.eventByKey(`campaign.failed:${s.task.id}`), undefined);
+});
+
 test("a claim made after the tick's snapshot isn't wiped", async () => {
   const s = agentSetup();
   s.clock.now = at(2026, 11, 17, 12);

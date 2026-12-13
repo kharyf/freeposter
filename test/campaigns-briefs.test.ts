@@ -1,7 +1,7 @@
 import "./isolated-home.ts";
 import assert from "node:assert/strict";
 import { before, test } from "node:test";
-import { REVIEW_BUFFER_MINUTES, LEASE_MINUTES, buildBrief, claimBrief, giveUpBrief, openBriefs, renewBrief, submitBrief, type Brief } from "../src/campaigns/briefs.ts";
+import { REVIEW_BUFFER_MINUTES, LEASE_MINUTES, buildBrief, claimBrief, giveUpBrief, openBriefs, renewBrief, submitBrief, useSecondary, type Brief } from "../src/campaigns/briefs.ts";
 import type { Look } from "../src/campaigns/looks.ts";
 import { CampaignStore } from "../src/campaigns/store.ts";
 import type { TaskChoices } from "../src/campaigns/worker.ts";
@@ -29,13 +29,13 @@ before(() => {
   wide30 = clip("w30.mp4", "640x360", 30);
 });
 
-function setup(opts: { sec?: number | null; postAt?: number | null; ctaUrl?: string } = {}) {
+function setup(opts: { sec?: number | null; postAt?: number | null; ctaUrl?: string; model?: string; secondaryModel?: string } = {}) {
   const store = newStore();
   const cs = new CampaignStore(store);
   const campaignId = cs.create({ name: "Films", text: "x", accountSetId: null, defaultPostTimes: [] });
   const postAt = opts.postAt === undefined ? T0 + 10 * 3_600_000 : opts.postAt;
   const choices = {
-    instruction: { kind: "make", count: 1, style: null, look: look.key, sec: opts.sec === undefined ? 30 : opts.sec, hook: { kind: "random" }, angle: { kind: "random" }, cta: { kind: "random" }, types: [], post: null, source: "" },
+    instruction: { kind: "make", count: 1, style: null, look: look.key, sec: opts.sec === undefined ? 30 : opts.sec, ...(opts.model ? { model: opts.model } : {}), ...(opts.secondaryModel ? { secondaryModel: opts.secondaryModel } : {}), hook: { kind: "random" }, angle: { kind: "random" }, cta: { kind: "random" }, types: [], post: null, source: "" },
     campaignName: "Films", day: "Thu", style: null, types: [], postTime: null, accountSetId: null,
     hook: { id: 1, kind: "hook", name: "h", text: "Stop scrolling", keywords: [], url: null, createdAt: 0 },
     ...(opts.ctaUrl ? { cta: { id: 2, kind: "cta", name: "c", text: "Get the guide", keywords: [], url: opts.ctaUrl, createdAt: 0 } } : {}),
@@ -358,4 +358,36 @@ test("submit checks only the task's account set and allows blank caption/title w
   const t2 = claim(cs, id2, "A", T0);
   const okBlank = await submitBrief(store, cs, id2, t2, { videoPath: portrait10, manifest }, T0 + MIN);
   assert.deepEqual(okBlank, { ok: true, repeat: false });
+});
+
+test("buildBrief carries the row's secondary model, or null", () => {
+  assert.equal(setup().brief.secondaryModel, null);
+  const { brief } = setup({ model: "claude:claude-opus-5-5", secondaryModel: "google:default" });
+  assert.equal(brief.model, "claude:claude-opus-5-5");
+  assert.equal(brief.secondaryModel, "google:default");
+});
+
+test("giving up on the primary model hands the brief to the secondary; giving up on that fails the task", () => {
+  const { cs, id } = setup({ model: "claude:claude-opus-5-5", secondaryModel: "google:default" });
+  const first = claim(cs, id, "claude-code", T0);
+  assert.deepEqual(giveUpBrief(cs, id, first, "the render crashed", T0 + MIN), { ok: true, handedTo: "google:default" });
+  const t = cs.task(id)!;
+  assert.equal(t.state, "awaiting_agent", t.error ?? "");
+  assert.equal(ch(cs, id).brief!.model, "google:default");
+  assert.equal(ch(cs, id).lease, undefined, "open for the secondary to claim");
+  assert.ok(ch(cs, id).notes!.some((n) => /claude:claude-opus-5-5 gave up \(the render crashed\); handed to google:default/.test(n)), JSON.stringify(ch(cs, id).notes));
+  const second = claim(cs, id, "antigravity", T0 + 2 * MIN);
+  assert.deepEqual(giveUpBrief(cs, id, second, "no image generator", T0 + 3 * MIN), { ok: true });
+  assert.equal(cs.task(id)!.state, "failed");
+  assert.equal(cs.task(id)!.error, "the agent gave up: no image generator");
+});
+
+test("useSecondary switches once, and never a brief without a secondary", () => {
+  const plain = setup({ model: "claude:claude-opus-5-5" });
+  assert.equal(useSecondary(plain.cs, plain.id, "it failed"), null);
+  assert.equal(ch(plain.cs, plain.id).brief!.model, "claude:claude-opus-5-5");
+  const { cs, id } = setup({ model: "claude:claude-opus-5-5", secondaryModel: "claude:claude-sonnet-5-5" });
+  assert.equal(useSecondary(cs, id, "exit code 1"), "claude:claude-sonnet-5-5");
+  assert.equal(ch(cs, id).brief!.model, "claude:claude-sonnet-5-5");
+  assert.equal(useSecondary(cs, id, "exit code 1"), null, "already on the secondary");
 });

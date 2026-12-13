@@ -290,6 +290,51 @@ test("a failed run is shown and not relaunched until the lease time has passed",
   await again;
 });
 
+/** Sets the brief's primary and secondary models. */
+const models = (s: ReturnType<typeof setup>, id: number, model: string, secondaryModel: string) => {
+  const t = s.cs.task(id)!;
+  s.cs.updateTask(id, { choices: { ...t.choices, brief: { ...(t.choices as unknown as TaskChoices).brief!, model, secondaryModel } } });
+};
+
+test("a failed run on the primary model hands the brief to the secondary, which is started at once", async () => {
+  const s = setup();
+  const id = s.add(1);
+  models(s, id, "claude:claude-opus-5-5", "claude:claude-sonnet-5-5");
+  const running = s.launcher.tick();
+  await new Promise((r) => setImmediate(r));
+  s.finish({ code: 1, stdout: "", stderr: "overloaded" });
+  await running;
+  assert.equal((s.cs.task(id)!.choices as unknown as TaskChoices).brief!.model, "claude:claude-sonnet-5-5");
+  const again = s.launcher.tick();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(s.calls.length, 2, "not held back for the lease time");
+  assert.equal(s.calls[1].args[s.calls[1].args.indexOf("--model") + 1], "claude-sonnet-5-5");
+  s.finish({ code: 1, stdout: "", stderr: "overloaded" });
+  await again;
+  assert.equal((s.cs.task(id)!.choices as unknown as TaskChoices).brief!.model, "claude:claude-sonnet-5-5", "it stays on the secondary");
+});
+
+test("a run that ends without a film also goes to the secondary; a stopped run doesn't", async () => {
+  const s = setup();
+  const id = s.add(1);
+  models(s, id, "claude:claude-opus-5-5", "claude:claude-sonnet-5-5");
+  const running = s.launcher.tick();
+  await new Promise((r) => setImmediate(r));
+  s.finish({ code: 0, stdout: "", stderr: "" });
+  await running;
+  assert.equal((s.cs.task(id)!.choices as unknown as TaskChoices).brief!.model, "claude:claude-sonnet-5-5");
+
+  const d = setup();
+  const other = d.add(1);
+  models(d, other, "claude:claude-opus-5-5", "claude:claude-sonnet-5-5");
+  const { launcher } = abortable(d);
+  const stopping = launcher.tick();
+  await new Promise((r) => setImmediate(r));
+  launcher.abort("the user stopped the campaign");
+  await stopping;
+  assert.equal((d.cs.task(other)!.choices as unknown as TaskChoices).brief!.model, "claude:claude-opus-5-5", "a user stop isn't the model failing");
+});
+
 test("a busy GPU waits for the next tick", async () => {
   const s = setup();
   s.add(1);

@@ -46,6 +46,11 @@ export interface Brief {
   script: string | null;
   /** The film model (`claude:<model>` or `google:<model>`) the row chose to make it; null for the default (and on an older brief). */
   model: string | null;
+  /**
+   * The film model the brief moves to, once, when its model fails (a run ends without a film, the agent gives up, or
+   * its lease runs out); null for none (and on an older brief).
+   */
+  secondaryModel: string | null;
 }
 
 export interface Delivery {
@@ -95,7 +100,7 @@ export const scriptText = (s: Script) => [...s.lines, "", "Shots:", ...s.shots.m
  * slot already gone isn't given as its post time.
  */
 export function buildBrief(store: Store, c: TaskChoices, look: Look, postAt: number | null, now: number): Brief {
-  const instruction = c.instruction as { sec?: number | null; instructions?: string; model?: string; scripted?: boolean } | undefined;
+  const instruction = c.instruction as { sec?: number | null; instructions?: string; model?: string; secondaryModel?: string; scripted?: boolean } | undefined;
   const scripted = instruction?.scripted === true;
   if (scripted && postAt !== null && postAt <= now) postAt = null;
   return {
@@ -112,6 +117,7 @@ export function buildBrief(store: Store, c: TaskChoices, look: Look, postAt: num
     postAt,
     script: c.script ? scriptText(c.script) : null,
     model: instruction?.model ?? null,
+    secondaryModel: instruction?.secondaryModel ?? null,
   };
 }
 
@@ -312,12 +318,35 @@ export async function submitBrief(
   return { ok: true, repeat: false };
 }
 
-/** The claim's holder stops while its lease is live: the task fails with the agent's reason. */
-export function giveUpBrief(cs: CampaignStore, taskId: number, token: string, reason: string, now: number): { ok: true } | { ok: false; error: string } {
+/**
+ * The brief's model failed: it moves to its secondary model, open for a new claim (any lease is dropped), and the
+ * task's notes say so. Once only: a brief already on its secondary, or without one, is left as it is. Returns the
+ * model it moved to, or null.
+ */
+export function useSecondary(cs: CampaignStore, taskId: number, why: string): string | null {
+  const t = cs.task(taskId);
+  if (!t || t.state !== "awaiting_agent") return null;
+  const c = choicesOf(t);
+  const b = c.brief;
+  if (!b || c.delivery || !b.secondaryModel || b.secondaryModel === b.model) return null;
+  const { lease: _dropped, ...rest } = t.choices as Record<string, unknown>;
+  const note = `${b.model ?? "the default model"} ${why}; handed to ${b.secondaryModel}`;
+  cs.updateTask(taskId, { choices: { ...rest, brief: { ...b, model: b.secondaryModel }, notes: [...(c.notes ?? []), note] } });
+  console.log(`[campaign task ${taskId}] ${note}`);
+  return b.secondaryModel;
+}
+
+/**
+ * The claim's holder stops while its lease is live: a brief with a secondary model not yet tried moves to it;
+ * otherwise the task fails with the agent's reason.
+ */
+export function giveUpBrief(cs: CampaignStore, taskId: number, token: string, reason: string, now: number): { ok: true; handedTo?: string } | { ok: false; error: string } {
   const t = cs.task(taskId);
   if (!t || t.state !== "awaiting_agent" || !choicesOf(t).brief) return fail(`task ${taskId} has no open brief`);
   const held = notHeld(choicesOf(t), taskId, token, now);
   if (held) return fail(held);
+  const handedTo = useSecondary(cs, taskId, `gave up (${reason})`);
+  if (handedTo) return { ok: true, handedTo };
   cs.updateTask(taskId, { state: "failed", error: `the agent gave up: ${reason}` });
   return { ok: true };
 }
