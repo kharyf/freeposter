@@ -255,10 +255,11 @@ test("switching an Agent row with a Lemo style and the default model to Create p
 
 test("parity: the server's and the browser's rowIssues agree", () => {
   // lemoInstalled false: the browser words an empty catalogue as the server does (it refines it only when installed).
-  const c = ctx({ lemoInstalled: false });
+  const c = ctx({ lemoInstalled: false, photoStyles: [{ id: "ps_bubble", name: "BubbleWrap" }] });
   const vocab = (over: Partial<Vocabulary> = {}): Vocabulary => ({
     styles: c.styles.map((s: any) => ({ id: s.id, token: s.id })), types: [], hooks: [], angles: [], ctas: [],
-    looks: c.lemo.map((l: any) => ({ key: l.key })), models: c.models.flatMap((p: any) => p.models.map((m: any) => m.id)), ...over,
+    looks: c.lemo.map((l: any) => ({ key: l.key })), models: c.models.flatMap((p: any) => p.models.map((m: any) => m.id)),
+    photoStyles: [{ id: "ps_bubble", name: "BubbleWrap" }], ...over,
   });
   const cases: [string, any, any?][] = [
     ["runnable Create", row()],
@@ -281,10 +282,12 @@ test("parity: the server's and the browser's rowIssues agree", () => {
     ["a film secondary that isn't Claude or Gemini", row({ origin: "agent", style: "lemo:ukiyo-e", model: OPUS, secondaryModel: "openrouter:anthropic/claude-x" })],
     ["a secondary model that isn't available", row({ model: OPUS, secondaryModel: "claude:gone" })],
     ["a runnable secondary", row({ model: OPUS, secondaryModel: "openrouter:anthropic/claude-x" })],
+    ["a runnable Photo Style row", row({ model: OPUS, style: "calm", photoStyle: "ps_bubble", sec: 7 })],
+    ["a deleted Photo Style", row({ model: OPUS, style: "calm", photoStyle: "ps_gone", sec: 7 })],
   ];
   const seen = new Set<string>();
   for (const [name, r, over] of cases) {
-    const bc = over ? ctx({ lemoInstalled: false, ...over }) : c;
+    const bc = over ? ctx({ lemoInstalled: false, photoStyles: c.photoStyles, ...over }) : c;
     const v = vocab(over?.lemo ? { looks: over.lemo } : {});
     const server = serverRowIssues(r as Row, v);
     assert.deepEqual(j(R.rowIssues(r, bc)), server, name);
@@ -293,7 +296,7 @@ test("parity: the server's and the browser's rowIssues agree", () => {
   for (const text of ["Lemo styles need a Claude or Gemini model", "an Agent row needs a Lemo style", "an Agent row needs a Claude or Gemini model",
     "Drive videos can't use a Lemo style", "claude:gone isn't available; pick another model", "no editing style",
     "lemo:nope is no longer in Lemo-Opuscar", "Lemo-Opuscar isn't installed on this computer", "the secondary model must be a Claude or Gemini model",
-    "claude:gone isn't available; pick another secondary model"]) assert.ok(seen.has(text), `a case gives "${text}"`);
+    "claude:gone isn't available; pick another secondary model", "its Photo Style was deleted; pick another"]) assert.ok(seen.has(text), `a case gives "${text}"`);
 });
 
 test("sameRows: the window's table matches the saved one by content, whatever its key order", () => {
@@ -429,4 +432,50 @@ test("applyChange: an empty secondary is null; picking the secondary as primary 
 test("newRow copies the last row's secondary model", () => {
   assert.equal(j(R.newRow([], row({ secondaryModel: OPUS }), "calm")).secondaryModel, OPUS);
   assert.equal(j(R.newRow([], undefined, "calm")).secondaryModel, null);
+});
+
+const slideCtx = (over: any = {}) => ctx({ styles: [{ id: "bold", name: "Bold" }, { id: "slideshow", name: "Slideshow", photos: true }], photoStyles: [{ id: "ps_bubble", name: "BubbleWrap" }], ...over });
+
+test("a Photo Style row is not a photo-count row: its length is seconds", () => {
+  const c = slideCtx();
+  assert.equal(R.isPhotoRow(row({ style: "slideshow" }), c), true);
+  assert.equal(R.isPhotoRow(row({ style: "slideshow", photoStyle: "ps_bubble" }), c), false);
+});
+
+test("photoStyleOptions: tagged images first, then each Photo Style; a gone one stays, flagged; none on a non-Slideshow row", () => {
+  const c = slideCtx();
+  assert.deepEqual(j(R.photoStyleOptions(row({ style: "slideshow", photoStyle: null }), c)), [
+    { value: "", label: "Tagged images", selected: true }, { value: "ps_bubble", label: "BubbleWrap", selected: false }]);
+  assert.deepEqual(j(R.photoStyleOptions(row({ style: "slideshow", photoStyle: "ps_gone" }), c)).at(-1), { value: "ps_gone", label: "ps_gone (deleted)", selected: true });
+  assert.deepEqual(j(R.photoStyleOptions(row({ style: "bold" }), c)), []);
+});
+
+test("the Photo Style column shows only when a row is a Create Slideshow row", () => {
+  const c = slideCtx();
+  assert.equal(R.showPhotoStyleColumn([row({ style: "bold" })], c), false);
+  assert.equal(R.showPhotoStyleColumn([row({ style: "bold" }), row({ style: "slideshow" })], c), true);
+  assert.equal(R.showPhotoStyleColumn([row({ origin: "drive", style: "slideshow" })], c), false);
+});
+
+test("picking a Photo Style makes the length seconds; clearing it makes it photos again; an empty value means null", () => {
+  const c = slideCtx();
+  const on = R.applyChange(row({ style: "slideshow", sec: 3, photoStyle: null }), "photoStyle", "ps_bubble", c);
+  assert.equal(on.row.photoStyle, "ps_bubble");
+  assert.equal(on.row.sec, 30);
+  assert.equal(on.flash, "sec");
+  const off = R.applyChange(on.row, "photoStyle", "", c);
+  assert.equal(off.row.photoStyle, null);
+  assert.equal(off.row.sec, 1);
+});
+
+test("switching a Photo Style row to a non-Slideshow style drops its Photo Style", () => {
+  const c = slideCtx();
+  const out = R.applyChange(row({ style: "slideshow", photoStyle: "ps_bubble", sec: 7 }), "style", "bold", c);
+  assert.equal(out.row.photoStyle, null);
+  assert.equal(out.row.sec, 7, "seconds stay seconds");
+});
+
+test("a new row keeps the last row's Photo Style", () => {
+  assert.equal(R.newRow([], row({ style: "slideshow", photoStyle: "ps_bubble" }), "bold").photoStyle, "ps_bubble");
+  assert.equal(R.newRow([], null, "bold").photoStyle, null);
 });

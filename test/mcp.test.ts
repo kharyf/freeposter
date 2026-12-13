@@ -314,6 +314,7 @@ test("Autorun tools: changes need Autorun and a reason, and are made in the MCP 
   assert.equal(got.compiled.days.tue[0].count, 2);
   assert.equal(got.changes.length, 2);
   assert.equal(got.changes[0].reason, "fewer, better posts");
+  assert.deepEqual(got.photo_styles, [], "the Photo Styles a Slideshow row may name (none saved here)");
   const lib = (await call("list_library", { kind: "hook" })).structuredContent;
   assert.deepEqual(lib.entries.map((e: any) => e.name), ["Stop Scrolling", "Nobody Tells"]);
   assert.deepEqual(lib.entries.map((e: any) => e.owner_campaign_id), [null, id], "an agent's hook belongs to its campaign");

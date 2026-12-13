@@ -5,7 +5,7 @@ import type { Row } from "../src/campaigns/rows.ts";
 
 const r = (over: Partial<Row> = {}): Row => ({
   id: 1, quantity: 1, hook: { pick: "random" }, angle: { pick: "random" }, cta: { pick: "random" }, style: "basic",
-  model: null, secondaryModel: null, videoModel: null, sound: null, type: null, time: "09:00", days: ["tue"], sec: 9, origin: "create", text: "", ...over,
+  model: null, secondaryModel: null, videoModel: null, sound: null, photoStyle: null, type: null, time: "09:00", days: ["tue"], sec: 9, origin: "create", text: "", ...over,
 });
 
 test("a time-only change retires nothing", () => assert.deepEqual(planRetirements([r({ time: "09:00" })], [r({ time: "11:00" })]), []));
@@ -29,3 +29,5 @@ test("days added, quantity raised and a new row retire nothing", () => {
 test("output follows the order of before", () => {
   assert.deepEqual(planRetirements([r({ id: 5 }), r({ id: 2 })], [r({ id: 2, text: "x" })]).map((x) => x.rowId), [5, 2]);
 });
+test("changing photoStyle remakes videos not yet out", () =>
+  assert.deepEqual(planRetirements([r({ photoStyle: null })], [r({ photoStyle: "ps_bubble" })]), [{ rowId: 1, days: "all", fromCopy: 0, remake: true }]));

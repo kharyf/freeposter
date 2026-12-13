@@ -10,6 +10,7 @@ import { AnalyticsStore } from "../analytics/store.ts";
 import type { Store } from "../db.ts";
 import { allStyles, defaultStyleId, styleToken, isPhotoStyle } from "../edit/styles.ts";
 import { queueEvent } from "../notify.ts";
+import { listPhotoStyles } from "../photo-styles/store.ts";
 import { allLooks } from "./looks.ts";
 import { compileRows, parseRows, type Row } from "./rows.ts";
 import { DAYS, type CompiledCampaign, type Vocabulary } from "./spec.ts";
@@ -79,6 +80,7 @@ export function campaignVocabulary(store: Store, cs: CampaignStore, models?: str
     angles: cs.entries("angle"),
     ctas: cs.entries("cta"),
     looks: allLooks(store).map((l) => ({ key: l.key })),
+    photoStyles: listPhotoStyles(store).map((p) => ({ id: p.id, name: p.name })),
     ...(models ? { models } : {}),
     ...(disabledModels ? { disabledModels } : {}),
     ...(videoModels ? { videoModels } : {}),

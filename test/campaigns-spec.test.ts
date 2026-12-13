@@ -135,3 +135,11 @@ test("a make instruction may pick None for its hook, angle and CTA", () => {
   assert.ok(ins?.kind === "make");
   assert.deepEqual([ins.hook, ins.angle, ins.cta], [none, none, none]);
 });
+
+test("a make instruction may carry a photoStyle", () => {
+  const r = parseCompiled(doc({}, [make({ photoStyle: "ps_bubble" })]), vocab);
+  assert.ok(r.ok, r.ok ? "" : r.problems.join("; "));
+  const ins = r.ok ? r.value.days.tue[0] : undefined;
+  assert.ok(ins?.kind === "make" && ins.photoStyle === "ps_bubble");
+  assert.equal(bad(doc({}, [make({ photoStyle: 3 })])).some((p) => p.includes("photoStyle")), true);
+});

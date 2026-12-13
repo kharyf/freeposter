@@ -50,7 +50,7 @@ function setup(opts: { ai?: (store: ReturnType<typeof newStore>) => AiService } 
   });
   const row = (extra: Partial<Row> = {}): Row => ({
     id: 1, quantity: 1, hook: { pick: "named", id: hook }, angle: { pick: "random" }, cta: { pick: "named", id: cta }, style: "basic",
-    type: null, time: "09:00", days: ["tue"], sec: 30, origin: "create", model: null, secondaryModel: null, videoModel: null, sound: null, text: "", ...extra,
+    type: null, time: "09:00", days: ["tue"], sec: 30, origin: "create", model: null, secondaryModel: null, videoModel: null, sound: null, photoStyle: null, text: "", ...extra,
   });
   const send = (method: string, url: string, payload?: unknown) => app.inject({ method: method as "GET", url, headers: OWN, ...(payload === undefined ? {} : { payload: payload as object }) });
   return { store, cs, app, calls, hook, cta, campaignId, compiled, row, send };
@@ -461,3 +461,12 @@ async function withMaking(store: ReturnType<typeof newStore>, making: { taskId: 
     await app.close();
   }
 }
+
+test("campaign route lists the Photo Styles a Slideshow row can name", async () => {
+  const { send, store } = setup();
+  const { addPhotoStyle } = await import("../src/photo-styles/store.ts");
+  const ps = addPhotoStyle(store, { name: "BubbleWrap", prompt: "Wrap it", slides: [{ source: { kind: "edited" }, layers: [] }] });
+  const res = await send("GET", "/api/campaigns");
+  assert.equal(res.statusCode, 200, res.body);
+  assert.deepEqual(res.json().photoStyles, [{ id: ps.id, name: "BubbleWrap" }]);
+});

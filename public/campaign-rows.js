@@ -178,16 +178,37 @@
     return [{ label: "", options: opts }];
   }
 
-  /** A Create row with a Slideshow style: it posts a photo carousel, and its length is how many photos (1 to 35). */
-  function isPhotoRow(r, ctx) {
+  /** A Create row with a Slideshow style (whether it posts tagged images or draws them with a Photo Style). */
+  function isSlideshowRow(r, ctx) {
     return r.origin === "create" && ctx.styles.some(function (s) { return s.id === r.style && s.photos; });
+  }
+
+  /** A Slideshow row posting tagged images: a photo carousel, its length how many photos (1 to 35). A Photo Style row's length is seconds. */
+  function isPhotoRow(r, ctx) {
+    return isSlideshowRow(r, ctx) && (r.photoStyle === null || r.photoStyle === undefined);
+  }
+
+  /** The Photo Style column shows while any row is a Create row with a Slideshow style. */
+  function showPhotoStyleColumn(rows, ctx) {
+    return rows.some(function (r) { return isSlideshowRow(r, ctx); });
+  }
+
+  /** The Photo Style dropdown: tagged images (none), then each saved Photo Style; a deleted one the row still names stays, flagged. */
+  function photoStyleOptions(row, ctx) {
+    if (!isSlideshowRow(row, ctx)) return [];
+    var cur = row.photoStyle === undefined ? null : row.photoStyle;
+    var list = ctx.photoStyles || [];
+    var out = [{ value: "", label: "Tagged images", selected: cur === null }];
+    list.forEach(function (p) { out.push({ value: p.id, label: p.name, selected: p.id === cur }); });
+    if (cur !== null && !list.some(function (p) { return p.id === cur; })) out.push({ value: cur, label: cur + " (deleted)", selected: true });
+    return out;
   }
 
   /** The row after the user changed one field. `flash` ("model" or "style") asks the table to highlight the cell it just switched. */
   function applyChange(row, field, value, ctx) {
     var next = structuredClone(row);
     var flash;
-    if (field === "model" || field === "secondaryModel" || field === "videoModel" || field === "sound") next[field] = value === "" ? null : value;
+    if (field === "model" || field === "secondaryModel" || field === "videoModel" || field === "sound" || field === "photoStyle") next[field] = value === "" ? null : value;
     else next[field] = value;
     if (field === "style" && row.origin === "create" && isLemo(value) && next.model === null) {
       next.model = defaultFilm(ctx);
@@ -213,9 +234,14 @@
       next.secondaryModel = null;
       flash = flash || "secondaryModel";
     }
+    // A Photo Style goes only on a Slideshow row: one that stops being one drops it.
+    if (next.photoStyle !== null && next.photoStyle !== undefined && !isSlideshowRow(next, ctx)) {
+      next.photoStyle = null;
+      flash = flash || "photoStyle";
+    }
     // Seconds and photos aren't the same length: switching between a video and a Slideshow row starts the length afresh
     // (1 photo, or 30 seconds) rather than reading 30 seconds as 30 photos.
-    if ((field === "style" || field === "origin") && next.sec !== null && next.sec !== undefined && isPhotoRow(next, ctx) !== isPhotoRow(row, ctx)) {
+    if ((field === "style" || field === "origin" || field === "photoStyle") && next.sec !== null && next.sec !== undefined && isPhotoRow(next, ctx) !== isPhotoRow(row, ctx)) {
       next.sec = isPhotoRow(next, ctx) ? 1 : 30;
       flash = flash || "sec";
     }
@@ -258,6 +284,8 @@
     if (usesVideoModel(r) && r.videoModel !== null && r.videoModel !== undefined && ctx.videoModels) {
       if (!ctx.videoModels.models.some(function (m) { return m.id === r.videoModel; })) out.push(r.videoModel + " isn't available; pick another video model");
     }
+    var ps = r.photoStyle === undefined ? null : r.photoStyle;
+    if (ps !== null && ctx.photoStyles && !ctx.photoStyles.some(function (p) { return p.id === ps; })) out.push("its Photo Style was deleted; pick another");
     return out;
   }
 
@@ -296,7 +324,8 @@
       model: last && last.model !== undefined ? last.model : null,
       secondaryModel: last && last.secondaryModel !== undefined ? last.secondaryModel : null,
       videoModel: last && last.videoModel !== undefined ? last.videoModel : null,
-      sound: last && last.sound !== undefined ? last.sound : null, text: "",
+      sound: last && last.sound !== undefined ? last.sound : null,
+      photoStyle: last && last.photoStyle !== undefined ? last.photoStyle : null, text: "",
     };
   }
 
@@ -319,7 +348,7 @@
   root.FreePosterRows = {
     reviveGone: reviveGone,
     newRow: newRow,    hexId: hexId, saveProblems: saveProblems,
-    isLemo: isLemo, isPhotoRow: isPhotoRow, isClaudeModel: isClaudeModel, isFilmModel: isFilmModel, claudeConnected: claudeConnected, filmAgentConnected: filmAgentConnected, originOptions: originOptions, showModelColumn: showModelColumn,
+    isLemo: isLemo, isPhotoRow: isPhotoRow, isSlideshowRow: isSlideshowRow, showPhotoStyleColumn: showPhotoStyleColumn, photoStyleOptions: photoStyleOptions, isClaudeModel: isClaudeModel, isFilmModel: isFilmModel, claudeConnected: claudeConnected, filmAgentConnected: filmAgentConnected, originOptions: originOptions, showModelColumn: showModelColumn,
     usesVideoModel: usesVideoModel, showVideoModelColumn: showVideoModelColumn, videoModelOptions: videoModelOptions, soundOptions: soundOptions,
     styleGroups: styleGroups, modelOptions: modelOptions, secondaryModelOptions: secondaryModelOptions, applyChange: applyChange, rowIssues: rowIssues, sameRows: sameRows,
   };

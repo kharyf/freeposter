@@ -4406,6 +4406,7 @@ const cpCtx = () => ({
   defaultFilm: cp?.defaultFilm ?? cp?.defaultClaude ?? "",
   defaultStyle: cpDefaultStyle(),
   sounds: soundList,
+  photoStyles: cp?.photoStyles ?? [],
 });
 
 /** Why Save Changes is held back: a row without a time or a day (only while there is something to save). */
@@ -4438,7 +4439,7 @@ function cpPickSelect(c, r, kind) {
     `<option value="${esc(v)}" ${v === cur ? "selected" : ""}>${esc(label)}</option>`).join("")}</select>`;
 }
 
-function cpRowHtml(c, r, withModel, withVideo) {
+function cpRowHtml(c, r, withModel, withVideo, withPhotoStyle) {
   const f = (field) => `id="cpR${c.id}_${r.id}_${field}" data-cp-row="${c.id}:${r.id}" data-cp-field="${field}"`;
   const ctx = cpCtx();
   const agent = r.origin === "agent";
@@ -4458,6 +4459,10 @@ function cpRowHtml(c, r, withModel, withVideo) {
   const videoCell = FreePosterRows.usesVideoModel(r)
     ? `<select ${f("videoModel")} aria-label="Video model">${cpGroupOptions(FreePosterRows.videoModelOptions(r, ctx), r.videoModel ?? "")}</select>`
     : `<span class="muted" title="${drive ? "Drive videos are already made" : "Not made by WanGP"}">–</span>`;
+  // A Slideshow row's Photo Style: each post draws a new subject and runs the style on it, instead of posting tagged images.
+  const photoStyleCell = FreePosterRows.isSlideshowRow(r, ctx)
+    ? `<select ${f("photoStyle")}${flash === "photoStyle" ? ` class="cp-flash"` : ""} aria-label="Photo Style" title="A new subject is drawn for every post and this Photo Style runs on it">${FreePosterRows.photoStyleOptions(r, ctx).map((o) => `<option value="${esc(o.value)}" ${o.selected ? "selected" : ""}>${esc(o.label)}</option>`).join("")}</select>`
+    : `<span class="muted" title="Only a Slideshow row uses a Photo Style">–</span>`;
   // A sound from the library (Setup's folder), mixed in before the review; a Slideshow row with one posts a slideshow video.
   const soundCell = `<select ${f("sound")} aria-label="Sound" title="${esc(photoRow ? "With a sound, the photos post as a slideshow video with it" : "Mixed under the video's own sound before it goes for review")}">${cpGroupOptions(FreePosterRows.soundOptions(r, ctx), r.sound ?? "")}</select>`;
   const typeOpts = [`<option value="" ${r.type === null ? "selected" : ""}>None</option>`]
@@ -4485,15 +4490,16 @@ function cpRowHtml(c, r, withModel, withVideo) {
     <td>${cpPickSelect(c, r, "angle")}</td>
     <td>${cpPickSelect(c, r, "cta")}</td>
     <td>${styleCell}</td>
+    ${withPhotoStyle ? `<td>${photoStyleCell}</td>` : ""}
     <td>${soundCell}</td>
     <td><select ${f("type")} aria-label="Type">${typeOpts.join("")}</select></td>
     <td><span class="cp-time${marked && !tp ? " cp-bad" : ""}" title="${tp ? "" : "A post time is needed"}"><select ${f("hour")} aria-label="Hour">${hours.join("")}</select>:<select ${f("minute")} aria-label="Minute" ${tp ? "" : "disabled"}>${minutes.join("")}</select>
       <select ${f("ampm")} aria-label="AM or PM" ${tp ? "" : "disabled"}><option value="am" ${tp?.pm ? "" : "selected"}>AM</option><option value="pm" ${tp?.pm ? "selected" : ""}>PM</option></select></span></td>
     <td><div class="cp-days${marked && !r.days.length ? " cp-bad" : ""}" role="group" aria-label="Days">${days}</div></td>
     <td><input type="number" ${f("sec")}${flash === "sec" ? ` class="cp-flash"` : ""} min="${photoRow ? CP_PHOTOS[0] : CP_SEC[0]}" max="${photoRow ? CP_PHOTOS[1] : CP_SEC[1]}" step="1" value="${r.sec === null ? "" : esc(r.sec)}" aria-label="${photoRow ? "Number of photos" : "Length in seconds"}"
-      title="${photoRow ? "Photos in the carousel (1 to 35); they're picked from the images tagged in Instructions" : drive ? "Seconds; for a Drive file, recorded for analytics only" : "Seconds"}"></td>
+      title="${photoRow ? "Photos in the carousel (1 to 35); they're picked from the images tagged in Instructions" : r.photoStyle ? "Seconds of the video its drawn subject makes" : drive ? "Seconds; for a Drive file, recorded for analytics only" : "Seconds"}"></td>
     <td><input type="text" class="cp-rtext" ${f("text")} maxlength="2000" value="${esc(r.text)}"
-      aria-label="${drive ? "File name" : "Instructions"}" placeholder="${drive ? "File name, e.g. Gatekeeping" : agent ? "Instructions for the agent (optional)" : photoRow ? "Tag the photos to post, e.g. @storefront @menu" : "Instructions for the script (optional)"}"></td>
+      aria-label="${drive ? "File name" : "Instructions"}" placeholder="${drive ? "File name, e.g. Gatekeeping" : agent ? "Instructions for the agent (optional)" : r.photoStyle ? "What to draw, e.g. A random dessert or flower" : photoRow ? "Tag the photos to post, e.g. @storefront @menu" : "Instructions for the script (optional)"}"></td>
     <td><button type="button" class="cp-del" data-cp-del="${c.id}:${r.id}" data-focus="cp-del-${c.id}-${r.id}" title="Remove video" aria-label="Remove video">×</button></td>
   </tr>`;
 }
@@ -4503,10 +4509,11 @@ function cpTableHtml(c) {
   const idle = rows.map((r, i) => [i, cpRowIssues(r)]).filter(([, x]) => x.length);
   const withModel = FreePosterRows.showModelColumn(rows); // every row Drive: nothing is made, so no model to choose
   const withVideo = FreePosterRows.showVideoModelColumn(rows, cpCtx()); // WanGP connected, or a row still naming one of its models
-  const cols = 14 + (withModel ? 2 : 0) + (withVideo ? 1 : 0);
+  const withPhotoStyle = FreePosterRows.showPhotoStyleColumn(rows, cpCtx()); // a Slideshow row can draw its subjects
+  const cols = 14 + (withModel ? 2 : 0) + (withVideo ? 1 : 0) + (withPhotoStyle ? 1 : 0);
   return `<div class="cp-table-wrap" data-cp-table="${c.id}"><table class="cp-table"><thead><tr>
-      <th>ID</th><th>Origin</th>${withModel ? `<th title="The AI model that makes the video">Primary Model</th><th title="Tried when the primary model fails">Secondary Model</th>` : ""}${withVideo ? `<th title="The WanGP model the video is made with">Video Model</th>` : ""}<th>Quantity</th><th>Hook</th><th>Angle</th><th>CTA</th><th>Editing Style</th><th title="A sound from your sound library (Setup → Production tools)">Sound</th><th>Type</th><th>Time</th><th>Days</th><th>Length (s/#)</th><th>File Name / Instructions</th><th></th>
-    </tr></thead><tbody>${rows.length ? rows.map((r) => cpRowHtml(c, r, withModel, withVideo)).join("") : `<tr><td colspan="${cols}" class="muted">No videos yet: press + to add one.</td></tr>`}</tbody></table></div>
+      <th>ID</th><th>Origin</th>${withModel ? `<th title="The AI model that makes the video">Primary Model</th><th title="Tried when the primary model fails">Secondary Model</th>` : ""}${withVideo ? `<th title="The WanGP model the video is made with">Video Model</th>` : ""}<th>Quantity</th><th>Hook</th><th>Angle</th><th>CTA</th><th>Editing Style</th>${withPhotoStyle ? `<th title="Draws a new subject for every post and runs this Photo Style on it">Photo Style</th>` : ""}<th title="A sound from your sound library (Setup → Production tools)">Sound</th><th>Type</th><th>Time</th><th>Days</th><th>Length (s/#)</th><th>File Name / Instructions</th><th></th>
+    </tr></thead><tbody>${rows.length ? rows.map((r) => cpRowHtml(c, r, withModel, withVideo, withPhotoStyle)).join("") : `<tr><td colspan="${cols}" class="muted">No videos yet: press + to add one.</td></tr>`}</tbody></table></div>
     <div class="cp-add-row"><button type="button" data-cp-addrow="${c.id}" id="cpAdd${c.id}" title="Add Video" aria-label="Add Video">+</button></div>
     ${idle.length ? `<div class="cp-idle">Not running yet:<ul>${idle.map(([i, x]) => `<li>Row ${i + 1}: ${esc(x.join(", "))}</li>`).join("")}</ul></div>` : ""}`;
 }
@@ -4711,7 +4718,7 @@ const cpClamp = (v, [lo, hi]) => Math.min(hi, Math.max(lo, Math.round(v)));
 
 const CP_FLASH_MS = 1200;
 /** The selects whose change can alter other cells (the style and model lists, the model columns): the table redraws at once for them. */
-const CP_REDRAW_FIELDS = new Set(["origin", "style", "model"]);
+const CP_REDRAW_FIELDS = new Set(["origin", "style", "model", "photoStyle"]);
 
 /** One cell changed: the row takes the new value (whole numbers kept in range), and the table's rules
  * (FreePosterRows.applyChange) say what else that changes. `key` ("<campaign>:<row>") names the row for the model highlight.
@@ -4724,7 +4731,7 @@ function cpSetField(row, field, el, key) {
   else if (field === "hook" || field === "angle" || field === "cta") value = v.startsWith("n:") ? { pick: "named", id: Number(v.slice(2)) } : { pick: v };
   else if (field === "style") value = v === "" ? null : v;
   else if (field === "type") value = v === "" ? null : Number(v);
-  else if (field === "origin" || field === "model" || field === "secondaryModel" || field === "videoModel" || field === "sound" || field === "text") value = v;
+  else if (field === "origin" || field === "model" || field === "secondaryModel" || field === "videoModel" || field === "sound" || field === "photoStyle" || field === "text") value = v;
   else if (field === "hour" || field === "minute" || field === "ampm") {
     const box = el.closest(".cp-time");
     const h = box.querySelector('[data-cp-field="hour"]').value;

@@ -7,6 +7,7 @@ import { claudeConnected, googleConnected } from "../ai/router.ts";
 import { DEFAULT_CLAUDE_MODEL_ID } from "../claude.ts";
 import type { Store } from "../db.ts";
 import { trustedRequest } from "../mcp.ts";
+import { listPhotoStyles } from "../photo-styles/store.ts";
 import { AUTORUN_INSTRUCTIONS_MAX, campaignVocabulary, disabledModelIds, modelIds, undoChange, videoModelIds } from "./autorun.ts";
 import { lemoIsInstalled, lemoSyncedAt, syncLemoLibrary } from "./lemo-library.ts";
 import { allLooks } from "./looks.ts";
@@ -126,6 +127,8 @@ function campaignRoutes(app: FastifyInstance, store: Store, worker?: CampaignWor
       producing: producingView(),
       /** the looks an Agent row can pick (hidden ones left out) */
       looks: allLooks(store).map((l) => ({ key: l.key, name: l.name, producer: l.producer, needsImageGen: l.needsImageGen, category: l.category, description: l.description })),
+      /** the saved Photo Styles a Slideshow row can draw its subjects with */
+      photoStyles: listPhotoStyles(store).map((p) => ({ id: p.id, name: p.name })),
     };
   });
 

@@ -275,3 +275,53 @@ test("none with extra keys is refused", () => {
   assert.equal(r.ok, false);
   assert.ok(!r.ok && r.problems.some((p) => p.includes('hook: only "pick" is allowed with none')), JSON.stringify(r));
 });
+
+const photoVocab = { ...vocab, styles: [...vocab.styles, { id: "slideshow", token: "Slideshow", photos: true }], photoStyles: [{ id: "ps_bubble", name: "BubbleWrap" }] } as Vocabulary;
+const slide = (over: Record<string, unknown> = {}) => create({ style: "slideshow", photoStyle: "ps_bubble", sec: 7, text: "A random dessert or flower", ...over });
+
+test("photoStyle is accepted on a Create Slideshow row and compiled into the instruction", () => {
+  const [r] = rows([slide()], photoVocab);
+  assert.equal(r.photoStyle, "ps_bubble");
+  const [ins] = compileRows([r], photoVocab).days.tue;
+  assert.ok(ins.kind === "make");
+  assert.equal(ins.photoStyle, "ps_bubble");
+  assert.equal(ins.sec, 7);
+});
+
+test("photoStyle is refused on a non-Slideshow, Lemo, Drive or Agent row", () => {
+  for (const bad of [create({ photoStyle: "ps_bubble" }), create({ style: "lemo:ukiyo-e", photoStyle: "ps_bubble" }), drive({ style: "slideshow", photoStyle: "ps_bubble" }), agent({ photoStyle: "ps_bubble" })]) {
+    const r = parseRows([bad], photoVocab);
+    assert.equal(r.ok, false, JSON.stringify(bad));
+    assert.ok(!r.ok && r.problems.some((p) => p.includes("photoStyle only goes on a Create row with a Slideshow style")), JSON.stringify(r));
+  }
+});
+
+test("an unknown photoStyle is refused", () => {
+  const r = parseRows([slide({ photoStyle: "ps_x" })], photoVocab);
+  assert.ok(!r.ok && r.problems.some((p) => p.includes("no Photo Style with id ps_x")), JSON.stringify(r));
+});
+
+test("rowIssues reports a row whose Photo Style was deleted, and it leaves the schedule", () => {
+  const [r] = rows([slide()], photoVocab);
+  const gone = { ...photoVocab, photoStyles: [] };
+  assert.deepEqual(rowIssues(r, gone), ["its Photo Style was deleted; pick another"]);
+  assert.deepEqual(compileRows([r], gone).days.tue, []);
+});
+
+test("a Photo Style row's sec is seconds (5-300)", () => {
+  assert.equal(rows([slide({ sec: 7 })], photoVocab)[0].sec, 7);
+  assert.equal(rows([slide({ sec: 120 })], photoVocab)[0].sec, 120);
+  const r = parseRows([slide({ sec: 4 })], photoVocab);
+  assert.ok(!r.ok && r.problems.some((p) => p.includes("seconds from 5 to 300")), JSON.stringify(r));
+});
+
+test("a Slideshow row without a Photo Style still counts photos", () => {
+  const r = parseRows([slide({ photoStyle: null, sec: 36 })], photoVocab);
+  assert.ok(!r.ok && r.problems.some((p) => p.includes("number of photos from 1 to 35")), JSON.stringify(r));
+  assert.equal(rows([slide({ photoStyle: null, sec: 3 })], photoVocab)[0].photoStyle, null);
+});
+
+test("an old row without photoStyle migrates to null", () => {
+  assert.equal(migrateRow({ ...create() }).photoStyle, null);
+  assert.equal(rows([create()])[0].photoStyle, null);
+});

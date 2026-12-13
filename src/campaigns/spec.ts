@@ -23,6 +23,8 @@ export interface MakeInstruction {
   videoModel?: string;
   /** a sound from the user's sound library, mixed in before the review (a photo post becomes a slideshow video with it) */
   sound?: string;
+  /** a Slideshow row's Photo Style (`ps_…`): each post draws a new subject and runs this style on it */
+  photoStyle?: string;
   /** a Create row's Lemo film: FreePoster's script writer writes the script the Lemo film is made from */
   scripted?: true;
   /** target length in seconds ("30 second ads"), or null/absent to let the script decide */
@@ -95,6 +97,8 @@ export interface Vocabulary {
   disabledModels?: string[];
   /** the WanGP video models (`wangp:<model>`) a row can be made with right now; absent means they aren't checked */
   videoModels?: string[];
+  /** the saved Photo Styles a Slideshow row may name; absent means they aren't checked */
+  photoStyles?: { id: string; name: string }[];
 }
 
 const MODEL_ID = /^[a-z]+:\S{1,200}$/;
@@ -185,7 +189,7 @@ export function parseCompiled(raw: unknown, vocab: Vocabulary): { ok: true; valu
   const instruction = (o: unknown, where: string): MakeInstruction | PostInstruction | null => {
     if (!isObj(o)) { problem(`${where} must be an object`); return null; }
     if (o.kind === "make") {
-      only(o, ["kind", "count", "style", "look", "model", "secondaryModel", "videoModel", "sound", "scripted", "sec", "hook", "angle", "cta", "types", "post", "source", "instructions", "row"], where);
+      only(o, ["kind", "count", "style", "look", "model", "secondaryModel", "videoModel", "sound", "photoStyle", "scripted", "sec", "hook", "angle", "cta", "types", "post", "source", "instructions", "row"], where);
       if (!intIn(o.count, 1, 20)) problem(`${where}.count must be a whole number from 1 to 20`);
       let post: { at: string } | null = null;
       if (o.post !== null) {
@@ -220,6 +224,10 @@ export function parseCompiled(raw: unknown, vocab: Vocabulary): { ok: true; valu
       }
       const snd = sound(o.sound, `${where}.sound`);
       if (snd !== undefined) out.sound = snd;
+      if (o.photoStyle !== undefined) {
+        if (typeof o.photoStyle !== "string" || !/^ps_\S{1,64}$/.test(o.photoStyle)) problem(`${where}.photoStyle must be a Photo Style id like "ps_1a2b3c4d"`);
+        else out.photoStyle = o.photoStyle;
+      }
       if (o.scripted !== undefined) {
         if (o.scripted !== true) problem(`${where}.scripted must be true, or left out`);
         else if (o.look === undefined) problem(`${where}.scripted needs a look`);

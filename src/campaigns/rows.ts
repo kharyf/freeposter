@@ -38,6 +38,11 @@ export interface Row {
    * for review; a Slideshow row with one posts its photos as a slideshow video with it. Null: no sound.
    */
   sound: string | null;
+  /**
+   * A Photo Style id (`ps_…`) on a Create row with a Slideshow style: every post draws a new subject (the row's text
+   * says what) with WanGP and runs this style on it, instead of posting tagged images. Null: tagged images.
+   */
+  photoStyle: string | null;
   /** a video type id, or none */
   type: number | null;
   /** 24-hour "HH:MM" it posts at (a saved row always has one) */
@@ -45,7 +50,8 @@ export interface Row {
   days: Day[];
   /**
    * seconds: a Create video's length; a Drive row's, recorded for analytics. A Create row with a Slideshow style posts
-   * photos, and this is how many (PHOTOS_MIN to PHOTOS_MAX). Null until it's filled in.
+   * photos, and this is how many (PHOTOS_MIN to PHOTOS_MAX), unless it has a Photo Style: then it's the video's seconds.
+   * Null until it's filled in.
    */
   sec: number | null;
   origin: "create" | "drive" | "agent";
@@ -71,7 +77,7 @@ export const rowIdHex = (id: number): string => (id <= 0 ? "new" : id.toString(1
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
-const KEYS = ["id", "quantity", "hook", "angle", "cta", "style", "model", "secondaryModel", "videoModel", "sound", "type", "time", "days", "sec", "origin", "text"];
+const KEYS = ["id", "quantity", "hook", "angle", "cta", "style", "model", "secondaryModel", "videoModel", "sound", "photoStyle", "type", "time", "days", "sec", "origin", "text"];
 /** A WanGP video model id, `wangp:<model>`. */
 export const isVideoModelId = (v: unknown): v is string => typeof v === "string" && /^wangp:\S{1,200}$/.test(v);
 /** Whether a row's video is made by WanGP, so its video model is used: a Create row with a FreePoster editing style. */
@@ -98,6 +104,7 @@ export function migrateRow(raw: Record<string, unknown>): Record<string, unknown
   if (out.secondaryModel === undefined) out.secondaryModel = null;
   if (out.videoModel === undefined) out.videoModel = null;
   if (out.sound === undefined || out.sound === "") out.sound = null;
+  if (out.photoStyle === undefined || out.photoStyle === "") out.photoStyle = null;
   return out;
 }
 
@@ -188,8 +195,16 @@ export function parseRows(raw: unknown, vocab: Vocabulary, known?: Set<number>):
     if (!Array.isArray(r.days) || r.days.some((d) => !DAYS.includes(d as Day))) problem(`days must be a list of ${DAYS.join(", ")}`);
     else days = DAYS.filter((d) => (r.days as unknown[]).includes(d)); // Sunday first, each once
     if (Array.isArray(r.days) && !days.length) problems.push(`${name}: needs at least one day`);
-    // A Create row with a Slideshow style posts photos: its length is how many.
-    const photoRow = r.origin === "create" && typeof style === "string" && vocab.styles.some((s) => s.id === style && s.photos);
+    // A Create row with a Slideshow style posts photos: its length is how many, unless a Photo Style draws them.
+    const slideshowRow = r.origin === "create" && typeof style === "string" && vocab.styles.some((s) => s.id === style && s.photos);
+    let photoStyle: string | null = null;
+    if (r.photoStyle !== null) {
+      if (typeof r.photoStyle !== "string") problem("photoStyle must be a Photo Style id, or null");
+      else if (!slideshowRow) problem("photoStyle only goes on a Create row with a Slideshow style");
+      else if (vocab.photoStyles && !vocab.photoStyles.some((p) => p.id === r.photoStyle)) problem(`no Photo Style with id ${r.photoStyle}`);
+      else photoStyle = r.photoStyle;
+    }
+    const photoRow = slideshowRow && r.photoStyle === null;
     if (r.sec !== null && r.sec !== undefined) {
       if (photoRow && !int(r.sec, PHOTOS_MIN, PHOTOS_MAX)) problem(`length must be a whole number of photos from ${PHOTOS_MIN} to ${PHOTOS_MAX} for a Slideshow row, or null`);
       else if (!photoRow && !int(r.sec, SEC_MIN, SEC_MAX)) problem(`length must be a whole number of seconds from ${SEC_MIN} to ${SEC_MAX}, or null`);
@@ -203,7 +218,7 @@ export function parseRows(raw: unknown, vocab: Vocabulary, known?: Set<number>):
     value.push({
       id, quantity: r.quantity as number, hook, angle, cta, style: style === undefined ? String(r.style) : style, model: r.model as string | null,
       secondaryModel: r.secondaryModel as string | null,
-      videoModel: r.videoModel as string | null, sound: typeof r.sound === "string" ? r.sound.trim() : null, type: (r.type as number | null) ?? null, time: (r.time as string | null) ?? null, days, sec: (r.sec as number | null) ?? null, origin: r.origin as Row["origin"], text,
+      videoModel: r.videoModel as string | null, sound: typeof r.sound === "string" ? r.sound.trim() : null, photoStyle, type: (r.type as number | null) ?? null, time: (r.time as string | null) ?? null, days, sec: (r.sec as number | null) ?? null, origin: r.origin as Row["origin"], text,
     });
   });
   return problems.length ? { ok: false, problems } : { ok: true, value, warnings };
@@ -238,6 +253,8 @@ export function rowIssues(r: Row, vocab?: Vocabulary): string[] {
   if (r.origin !== "drive" && r.model !== null && vocab?.models && !vocab.models.includes(r.model)) out.push(`${r.model} isn't available; pick another model`);
   if (r.origin !== "drive" && second !== null && vocab?.models && !vocab.models.includes(second)) out.push(`${second} isn't available; pick another secondary model`);
   if (usesVideoModel(r) && r.videoModel !== null && vocab?.videoModels && !vocab.videoModels.includes(r.videoModel)) out.push(`${r.videoModel} isn't available; pick another video model`);
+  const ps = r.photoStyle ?? null; // a row built before Photo Style rows has none
+  if (ps !== null && vocab?.photoStyles && !vocab.photoStyles.some((p) => p.id === ps)) out.push("its Photo Style was deleted; pick another");
   return out;
 }
 
@@ -257,6 +274,7 @@ export function compileRows(rows: Row[], vocab?: Vocabulary): CompiledCampaign {
         ...(r.secondaryModel ? { secondaryModel: r.secondaryModel } : {}),
         ...(usesVideoModel(r) && r.videoModel !== null ? { videoModel: r.videoModel } : {}),
         ...(r.sound ? { sound: r.sound } : {}),
+        ...(r.photoStyle ? { photoStyle: r.photoStyle } : {}),
         sec: r.sec, hook: { ...r.hook }, angle: { ...r.angle }, cta: { ...r.cta }, types,
         post: r.time === null ? null : { at: r.time }, source, row: r.id, ...(r.text.trim() ? { instructions: r.text.trim() } : {}),
       }
