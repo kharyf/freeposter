@@ -34,15 +34,20 @@ test("the caption reaches PhonePoster unchanged, through node with no shell", as
   const { exec, calls } = answering(POSTED);
   await postViaPhonePoster(req({ caption }), exec, ppDir());
   assert.equal(calls[0].cmd, process.execPath);
-  const args = calls[0].args;
-  assert.equal(args[args.indexOf("--caption") + 1], caption);
+  assert.ok(calls[0].args.includes(`--caption=${caption}`));
+});
+
+test("a caption that starts with a dash is sent as one --caption=… argument", () => {
+  const args = phonePosterArgs(req({ caption: "- tip 1" }), "C:/pp");
+  assert.ok(args.includes("--caption=- tip 1"));
+  assert.ok(!args.includes("--caption"));
 });
 
 test("the arguments carry the video, platform, account, visibility, ref, --no-comments and --json", () => {
   const args = phonePosterArgs(req({ allowComments: false, visibility: "private", platform: "instagram" }), "C:/pp");
   assert.equal(args[0], join("C:/pp", "src", "cli.ts"));
   assert.deepEqual(args.slice(1, 3), ["post", "C:/renders/v.mp4"]);
-  const value = (flag: string) => args[args.indexOf(flag) + 1];
+  const value = (flag: string) => args.find((a) => a.startsWith(`${flag}=`))?.slice(flag.length + 1);
   assert.equal(value("--platform"), "instagram");
   assert.equal(value("--account"), "@me");
   assert.equal(value("--visibility"), "private");
@@ -65,18 +70,19 @@ test("PhonePoster's JSON result is returned as it is", async () => {
   assert.deepEqual(await postViaPhonePoster(req(), exec, ppDir()), JSON.parse(POSTED));
 });
 
-test("no JSON on stdout means unknown: Post may have been tapped", async () => {
+test("no JSON on stdout is a retryable failure: asking again with the same ref is answered from PhonePoster's ledger", async () => {
   const { exec } = answering("boom", { code: 1, stderr: "Error: kaput" });
   const r = await postViaPhonePoster(req(), exec, ppDir());
-  assert.equal(r.outcome, "unknown");
-  assert.match(r.error!, /phoneposter status/);
+  assert.equal(r.outcome, "failed");
+  assert.equal(r.retryable, true);
   assert.match(r.error!, /kaput/);
 });
 
-test("a timeout means unknown", async () => {
+test("a timeout is a retryable failure too", async () => {
   const { exec } = answering("", { code: null, timedOut: true });
   const r = await postViaPhonePoster(req(), exec, ppDir());
-  assert.equal(r.outcome, "unknown");
+  assert.equal(r.outcome, "failed");
+  assert.equal(r.retryable, true);
   assert.match(r.error!, /minutes/);
 });
 

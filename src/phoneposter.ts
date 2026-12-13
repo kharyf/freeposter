@@ -35,12 +35,13 @@ export interface PhonePosterResult {
 /** A post with a reel to upload can take a while on the phone; past this its result is unknown. */
 const TIMEOUT_MS = 20 * 60_000;
 
+/** Each value rides in its option (`--caption=- tip 1`), so one that starts with a dash is never read as an option. */
 export function phonePosterArgs(r: PhonePosterRequest, dir: string): string[] {
   return [
     join(dir, "src", "cli.ts"), "post", r.videoPath,
-    "--platform", r.platform, "--account", r.account, "--caption", r.caption, "--visibility", r.visibility,
+    `--platform=${r.platform}`, `--account=${r.account}`, `--caption=${r.caption}`, `--visibility=${r.visibility}`,
     ...(r.allowComments ? [] : ["--no-comments"]),
-    "--ref", r.ref, "--json",
+    `--ref=${r.ref}`, "--json",
   ];
 }
 
@@ -59,15 +60,17 @@ const result = (outcome: PhonePosterResult["outcome"], error: string): PhonePost
 
 /**
  * Runs PhonePoster for one post. Node runs its CLI with the arguments as an array (no shell, no .cmd), so a
- * caption reaches it exactly. No answer (a crash, a timeout) is "unknown": it may have tapped Post.
+ * caption reaches it exactly. No answer (a crash, or still running after TIMEOUT_MS, when it is left to finish) is a
+ * retryable failure: asking again with the same ref is answered from PhonePoster's own ledger (posted, or unknown if
+ * Post was tapped) or waits for the phone, so it can never post twice.
  */
 export async function postViaPhonePoster(r: PhonePosterRequest, exec: PhonePosterExec = runNode, dir = config.phonePosterDir): Promise<PhonePosterResult> {
   if (!existsSync(join(dir, "src", "cli.ts"))) {
     return result("rejected", `PhonePoster isn't at ${dir}; set PHONEPOSTER_DIR to its folder`);
   }
   const out = await exec(nodeCommand(), phonePosterArgs(r, dir), { cwd: dir, timeoutMs: TIMEOUT_MS });
-  const check = "Check the account on the phone, then run phoneposter status in the PhonePoster folder.";
-  if (out.timedOut) return result("unknown", `PhonePoster didn't finish within ${TIMEOUT_MS / 60_000} minutes, so it may have posted. ${check}`);
+  const again = (error: string): PhonePosterResult => ({ ...result("failed", `${error}; FreePoster will ask it again`), retryable: true });
+  if (out.timedOut) return again(`PhonePoster is still working after ${TIMEOUT_MS / 60_000} minutes`);
   const line = out.stdout.trim().split(/\r?\n/).at(-1) ?? "";
   try {
     const parsed = JSON.parse(line) as PhonePosterResult;
@@ -76,7 +79,7 @@ export async function postViaPhonePoster(r: PhonePosterRequest, exec: PhonePoste
     // falls through: no answer
   }
   const said = (out.stderr.trim() || out.stdout.trim()).split(/\r?\n/).slice(-3).join(" ").slice(0, 500);
-  return result("unknown", `PhonePoster ended (exit ${out.code}) without saying what happened, so it may have posted. ${check}${said ? ` It said: ${said}` : ""}`);
+  return again(`PhonePoster ended (exit ${out.code}) without saying what happened${said ? ` (it said: ${said})` : ""}`);
 }
 
 /** Node itself; inside the desktop app (Electron) the node on PATH. */
@@ -90,7 +93,8 @@ const runNode: PhonePosterExec = (cmd, args, opts) =>
     let timedOut = false;
     child.stdout.setEncoding("utf8").on("data", (d: string) => (stdout += d));
     child.stderr.setEncoding("utf8").on("data", (d: string) => (stderr += d));
-    const timer = setTimeout(() => { timedOut = true; child.kill(); }, opts.timeoutMs);
+    // Never killed: it may be tapping Post. It's left to finish, and its ledger answers the next ask.
+    const timer = setTimeout(() => { timedOut = true; resolve({ code: null, stdout, stderr, timedOut }); }, opts.timeoutMs);
     child.on("error", (e) => { clearTimeout(timer); resolve({ code: null, stdout, stderr: stderr + e.message, timedOut }); });
     child.on("close", (code) => { clearTimeout(timer); resolve({ code, stdout, stderr, timedOut }); });
   });
