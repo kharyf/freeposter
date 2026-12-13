@@ -268,3 +268,39 @@ test("with no angle the brief omits it", async () => {
   await writeScript({ ai }, { ...choice, angle: null });
   assert.doesNotMatch(asked[0].prompt, /Angle:/);
 });
+
+const SUBJECT_ASK = 'Also write "subject": one short visual description of a single thing to photograph, following the owner\'s instructions (kind plus specifics: colour, variety, arrangement, angle). Never a person, a face, a body part or a real name. Make it look clearly different from these recent subjects:';
+
+test("asks for a subject and returns it", async () => {
+  const { ai, asked } = fakeAi([{ ...good(), subject: "white peonies in a glass jar, seen from above" }]);
+  const s = await writeScript({ ai }, choice, undefined, "A random dessert or flower", undefined, { subject: { recent: [] } });
+  assert.equal(s.subject, "white peonies in a glass jar, seen from above");
+  assert.ok(asked[0].prompt.includes(SUBJECT_ASK), asked[0].prompt);
+  assert.match(asked[0].prompt, /\(none yet\)/);
+  const schema = asked[0].schema as { required: string[]; properties: Record<string, unknown> };
+  assert.ok(schema.required.includes("subject") && "subject" in schema.properties);
+});
+
+test("shows the recent subjects", async () => {
+  const { ai, asked } = fakeAi([{ ...good(), subject: "a lemon tart" }]);
+  await writeScript({ ai }, choice, undefined, undefined, undefined, { subject: { recent: ["red roses", "a chocolate eclair"] } });
+  assert.match(asked[0].prompt, /- red roses\n- a chocolate eclair/);
+});
+
+test("rejects a subject naming a person", async () => {
+  const twice = fakeAi([{ ...good(), subject: "a woman holding peonies" }, { ...good(), subject: "white peonies in a glass jar" }]);
+  const s = await writeScript({ ai: twice.ai }, choice, undefined, undefined, undefined, { subject: { recent: [] } });
+  assert.equal(s.subject, "white peonies in a glass jar");
+  assert.match(twice.asked[1].prompt, /the subject must not show a person/);
+  const bad = fakeAi([{ ...good(), subject: "a celebrity made of roses" }, { ...good(), subject: "a girl with a cupcake" }]);
+  await assert.rejects(writeScript({ ai: bad.ai }, choice, undefined, undefined, undefined, { subject: { recent: [] } }), /the script writer failed twice/);
+  assert.ok(checkScript({ ...good(), subject: "  " }, choice, undefined, { subject: true }).includes("the subject is empty"));
+});
+
+test("no subject asked: schema and brief unchanged", async () => {
+  const { ai, asked } = fakeAi([good()]);
+  await writeScript({ ai }, choice);
+  assert.doesNotMatch(asked[0].prompt, /"subject"/);
+  assert.ok(!(asked[0].schema as { required: string[] }).required.includes("subject"));
+  assert.deepEqual(checkScript({ ...good(), subject: "a woman" }, choice), [], "a subject nobody asked for isn't checked");
+});

@@ -6,12 +6,16 @@ import type { ProductionSpec, WanShot } from "../produce/spec.ts";
 import type { LibraryEntry } from "./store.ts";
 import { TLDS } from "./tlds.ts";
 
-export interface Script { lines: string[]; shots: { prompt: string; sec: number }[]; caption: string; title: string; musicPrompt: string }
+/** subject: written only when asked (a Photo Style row): what WanGP draws for this post. */
+export interface Script { lines: string[]; shots: { prompt: string; sec: number }[]; caption: string; title: string; musicPrompt: string; subject?: string }
 /** A null part was left out on purpose (the row picked None): the script is written without it. */
 export interface ScriptChoice { hook: LibraryEntry | null; angle: LibraryEntry | null; cta: LibraryEntry | null }
 
 const NO_HOOK = "No hook: open however suits the video.";
 const NO_CTA = "No call to action: the script and caption ask nothing of the viewer and contain no link.";
+/** Words that mean a person is in the picture: a Photo Style row's subject never shows one. */
+export const PERSON_WORDS = /\b(person|people|man|woman|girl|boy|child|face|selfie|celebrity|actor|actress|singer|model)\b/i;
+const SUBJECT_ASK = `Also write "subject": one short visual description of a single thing to photograph, following the owner's instructions (kind plus specifics: colour, variety, arrangement, angle). Never a person, a face, a body part or a real name. Make it look clearly different from these recent subjects:`;
 
 const MIN_SHOT_SEC = 2;
 const MAX_SHOT_SEC = 10;
@@ -117,7 +121,7 @@ export function foreignLinks(texts: unknown[], own: { hook: string; angle: strin
 /** Whether a caption carries the CTA's link, read as a viewer reads it. */
 export const hasLink = (caption: string, url: string) => linksIn(caption).some((m) => normUrl(m) === normUrl(url));
 
-export function checkScript(s: Script, choice: ScriptChoice, targetSec?: number): string[] {
+export function checkScript(s: Script, choice: ScriptChoice, targetSec?: number, opts: { subject?: boolean } = {}): string[] {
   const { maxLines: MAX_LINES, maxShots: MAX_SHOTS, minTotal: MIN_TOTAL_SEC, maxTotal: MAX_TOTAL_SEC } = scriptLimits(targetSec);
   const problems: string[] = [];
   const lines = Array.isArray(s.lines) ? s.lines : [];
@@ -156,11 +160,15 @@ export function checkScript(s: Script, choice: ScriptChoice, targetSec?: number)
   }
   if (typeof s.title !== "string" || !s.title.trim()) problems.push("the title is empty");
   if (typeof s.musicPrompt !== "string" || !s.musicPrompt.trim()) problems.push("the music prompt is empty");
+  if (opts.subject) {
+    if (typeof s.subject !== "string" || !s.subject.trim()) problems.push("the subject is empty");
+    else if (PERSON_WORDS.test(s.subject)) problems.push("the subject must not show a person");
+  }
   return problems;
 }
 
 /** Written by the row's model (`provider:model`) when it has one, which is then the only one asked; else by the AI settings' choice. */
-export async function writeScript(deps: { ai: AiService }, choice: ScriptChoice, targetSec?: number, instructions?: string, model?: string): Promise<Script> {
+export async function writeScript(deps: { ai: AiService }, choice: ScriptChoice, targetSec?: number, instructions?: string, model?: string, opts: { subject?: { recent: string[] } } = {}): Promise<Script> {
   const { hook, angle, cta } = choice;
   const SYSTEM = system(scriptLimits(targetSec));
   const brief = [
@@ -170,12 +178,17 @@ export async function writeScript(deps: { ai: AiService }, choice: ScriptChoice,
     !cta ? "" : cta.url ? `CTA link: ${cta.url}` : "The CTA has no link; the script and caption contain no link.",
     targetSec ? `Target length: about ${targetSec} seconds (make the shots add up close to that).` : "",
     instructions?.trim() ? `The owner's instructions for this video:\n${instructions.trim()}` : "",
+    opts.subject ? `${SUBJECT_ASK}\n${opts.subject.recent.length ? opts.subject.recent.map((r) => `- ${r}`).join("\n") : "(none yet)"}` : "",
   ].filter(Boolean).join("\n");
+  const schema = opts.subject
+    ? { ...SCHEMA, properties: { ...SCHEMA.properties, subject: { type: "string" } }, required: [...SCHEMA.required, "subject"] }
+    : SCHEMA;
+  const check = { subject: !!opts.subject };
   let prompt = `${brief}\n\nWrite the script.`;
   let problems: string[] = [];
   for (let attempt = 0; attempt < 2; attempt++) {
-    const s = await deps.ai.ask<Script>("script", { system: SYSTEM, prompt, schema: SCHEMA, effort: "medium" }, { model });
-    problems = checkScript(s, choice, targetSec);
+    const s = await deps.ai.ask<Script>("script", { system: SYSTEM, prompt, schema, effort: "medium" }, { model });
+    problems = checkScript(s, choice, targetSec, check);
     if (!problems.length) return s;
     prompt = `${brief}\n\nYour last script had these problems:\n- ${problems.join("\n- ")}\n\nWrite the whole script again and fix every one.`;
   }
