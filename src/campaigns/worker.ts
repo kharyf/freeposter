@@ -137,6 +137,8 @@ const isAgentFilm = (c: TaskChoices) => c.instruction?.kind === "make" && Boolea
 
 /** What the script writer is told for a Slideshow row: only its caption and title are used. */
 const PHOTO_SCRIPT_NOTE = "This is a photo carousel post, not a video: only the caption and title are used. Write them for a set of still photos.";
+/** A Slideshow row with a sound posts its photos as a slideshow video: its caption is for that video, not a carousel. */
+const SLIDESHOW_VIDEO_NOTE = "This is a short video of still images set to music, not a photo carousel: only the caption and title are used. Write them for that video.";
 
 const DAY_LABELS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 /** States a task is still being worked on in. */
@@ -585,7 +587,7 @@ export class CampaignWorker {
       const targetSec = c.instruction.kind === "make" && !photo ? c.instruction.sec ?? undefined : undefined;
       const given = c.instruction.kind === "make" ? c.instruction.instructions : undefined;
       const instructions = photo
-        ? [PHOTO_SCRIPT_NOTE, given?.replace(/(^|[\s(,;])@([a-z0-9][a-z0-9-]{0,31})/gi, "$1$2")].filter(Boolean).join("\n")
+        ? [c.instruction.kind === "make" && c.instruction.sound ? SLIDESHOW_VIDEO_NOTE : PHOTO_SCRIPT_NOTE, given?.replace(/(^|[\s(,;])@([a-z0-9][a-z0-9-]{0,31})/gi, "$1$2")].filter(Boolean).join("\n")
         : given;
       // The row's model, when it chose one, is asked; when it fails, the row's secondary model (if any) is asked
       // instead. Only when that fails too (or there is none) does the task fail, with the reasons.

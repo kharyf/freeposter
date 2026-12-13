@@ -183,11 +183,13 @@ async function drawSetup(o: { draw?: (prompt: string, out: string) => Promise<{ 
   const rendered: { base: string; style: string; outDir: string }[] = [];
   const subjects: string[] = [];
   const recentSeen: string[][] = [];
+  const told: (string | undefined)[] = [];
   let seed = 100;
   let n = 0;
   const worker = new CampaignWorker({
     store: base.store, productions: (base.worker as any).productions, reviews: base.reviews, ai: {} as never, now: () => TUE, random: () => 0.5,
-    writeScript: async (_d, _c, _t, _i, _m, opts) => {
+    writeScript: async (_d, _c, _t, instructions, _m, opts) => {
+      told.push(instructions);
       recentSeen.push(opts?.subject?.recent ?? []);
       const subject = `subject ${++n}`;
       subjects.push(subject);
@@ -209,7 +211,7 @@ async function drawSetup(o: { draw?: (prompt: string, out: string) => Promise<{ 
   });
   if (o.noStyle) deletePhotoStyle(base.store, style.id);
   const tick = async () => { await worker.tick(); await worker.idle(); };
-  return { ...base, worker, tick, style, drawn, rendered, subjects, recentSeen };
+  return { ...base, worker, tick, style, drawn, rendered, subjects, recentSeen, told };
 }
 
 test("a Photo Style row draws a subject, styles it and posts it as a video", async () => {
@@ -296,4 +298,13 @@ test("redo makes a new subject and new images", async () => {
   assert.equal(s.rendered.length, 2);
   assert.notEqual(s.rendered[0].outDir, s.rendered[1].outDir, "the first attempt's files aren't reused");
   assert.equal((again.choices as any).subject, "subject 2");
+});
+
+test("a Slideshow row with a sound posts a video, and its caption is written for one", async () => {
+  const s = await drawSetup();
+  s.campaign({ photoStyle: s.style.id, sec: 7, sound: "pop", instructions: "A random dessert or flower" });
+  await s.tick();
+  assert.doesNotMatch(s.told[0]!, /This is a photo carousel post/);
+  assert.match(s.told[0]!, /short video of still images set to music/);
+  assert.match(s.told[0]!, /A random dessert or flower/);
 });
