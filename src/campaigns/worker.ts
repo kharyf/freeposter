@@ -1,7 +1,7 @@
 // Runs confirmed campaigns, with plain code only (the one AI call is the script writer's). Every tick:
 //  - materialize: today's instructions of every runnable campaign become tasks, one per copy (local calendar day;
-//    a day the app was closed is never back-filled; a Lemo film (Agent or Create row) is made ahead, on the next two days, once its
-//    slot is within CLAUDE_LEAD_HOURS, so Claude has that long to film it). Only a time still ahead is made today: one already come (this
+//    a day the app was closed is never back-filled; a Lemo film (Agent or Create row) or a Photo Style row is made ahead, on the
+//    next two days, once its slot is within CLAUDE_LEAD_HOURS, so Claude or WanGP has that long to make it). Only a time still ahead is made today: one already come (this
 //    minute or earlier, as when a line is added late) is next week's. Each task keeps a snapshot of the instruction it came from and
 //    the hook / angle / CTA it was given, so editing the campaign never changes a task already made, except that a
 //    row's new post time moves its videos not yet out (retime.ts).
@@ -309,13 +309,14 @@ export class CampaignWorker {
     const key = dayKey(date.getTime());
     const dayIndex = date.getDay();
     const best = new Map<LibraryKind, number[]>();
-    // A Lemo film (Agent row or Create row) is made ahead too: the next two local days, for slots within CLAUDE_LEAD_HOURS.
+    // A Lemo film (Agent row or Create row) or a Photo Style row (a WanGP drawing, then the style's render) is made
+    // ahead too: the next two local days, for slots within CLAUDE_LEAD_HOURS.
     const ahead = [1, 2].map((n) => {
       const k = addDays(key, n);
       const [y, m, d] = parseDay(k);
       return { key: k, dayIndex: new Date(y, m - 1, d, 12).getDay() };
     });
-    const early = (ins: MakeInstruction | PostInstruction) => ins.kind === "make" && !!ins.look;
+    const early = (ins: MakeInstruction | PostInstruction) => ins.kind === "make" && (!!ins.look || !!ins.photoStyle);
     let made = 0;
     for (const c of this.campaigns.campaigns()) {
       if (!this.campaigns.isRunnable(c) || !c.compiled) continue;

@@ -1730,6 +1730,22 @@ test("a Create + Lemo row's task is made 48 hours ahead, not before", () => {
   assert.equal(s.worker.materialize(), 0, "made once");
 });
 
+test("a Photo Style row's task is made 48 hours ahead, not before", () => {
+  const s = setup();
+  s.clock.now = at(2026, 11, 17, 10); // Tue 10:00
+  const id = tableCampaign(s, [
+    tableRow(s, { id: 1, style: "slideshow", photoStyle: "ps_bubble", sec: 8, days: ["thu"], time: "09:00" }), // 47 h
+    tableRow(s, { id: 2, style: "slideshow", photoStyle: "ps_bubble", sec: 8, days: ["thu"], time: "11:00" }), // 49 h
+    tableRow(s, { id: 3, style: "slideshow", sec: 3, days: ["thu"], time: "09:00" }), // tagged images: made on the day
+  ]);
+  s.worker.materialize();
+  assert.deepEqual(s.cs.tasksOn(id, "2026-11-19").map((t) => t.instructionIndex), [ROW_INSTRUCTION_BASE + 1]);
+  s.clock.now = at(2026, 11, 17, 11, 1);
+  s.worker.materialize();
+  assert.deepEqual(s.cs.tasksOn(id, "2026-11-19").map((t) => t.instructionIndex).sort(), [ROW_INSTRUCTION_BASE + 1, ROW_INSTRUCTION_BASE + 2]);
+  assert.equal(s.worker.materialize(), 0, "made once");
+});
+
 test("an early Lemo task is scripted and its brief goes out at once", async () => {
   const s = scriptedSetup(undefined, at(2026, 11, 17, 10));
   const id = tableCampaign(s, [tableRow(s, { id: 9, origin: "create", style: LOOK.key, model: "claude:claude-sonnet-5-5", days: ["thu"], time: "09:00", sec: 9 })]);
