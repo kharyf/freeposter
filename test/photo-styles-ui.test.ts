@@ -128,6 +128,11 @@ test("Setup says a blank image-edit model uses qwen_image_edit_plus2_20B when Wa
   assert.ok(line.includes("qwen_image_edit_plus2_20B"), line);
 });
 
+test("Setup has a text-to-image model slot whose blank uses flux_krea when WanGP has it", () => {
+  const line = html.split("\n").find((l) => l.includes('wangpPicker("WANGP_IMAGE_MODEL", "image"')) ?? "";
+  assert.ok(line.includes("flux_krea"), line || "no WANGP_IMAGE_MODEL picker");
+});
+
 test("docs mention Photo Styles", () => {
   assert.ok(readFileSync("README.md", "utf8").includes("Photo Style"));
   assert.ok(/Photo Styles are window-only too/.test(readFileSync("docs/agents.md", "utf8")));

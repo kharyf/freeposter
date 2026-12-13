@@ -59,7 +59,7 @@ test("wangpModels groups image-edit models", () => {
   });
   const groups = wangpModels(dir);
   assert.deepEqual(groups["image-edit"], ["flux_dev_kontext", "qwen_image_edit_plus2_20B"]);
-  assert.equal(Object.values(groups).some((ids) => ids.includes("flux")), false, "a plain image model is in no group");
+  assert.deepEqual(groups.image, ["flux"], "a plain image model draws new subjects (text to image)");
   assert.deepEqual(groups.video, ["lucy_edit", "t2v"], "video editors stay video");
 });
 

@@ -11,7 +11,7 @@ import { makeVideo, tmp } from "./helpers.ts";
 
 /**
  * Stands in for WanGP: records the settings it was given (as JSON lines in `log`), then per `mode`:
- *   ok      the dry run passes and the run writes a 512x904 edit.png into --output-dir
+ *   ok      the dry run passes and the run writes a 512x904 <output_filename>.png into --output-dir
  *   silent  both runs exit 0 and write nothing
  *   refuse  the dry run prints "bad settings" and exits 1
  */
@@ -25,10 +25,11 @@ import { appendFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 const [mode, log, ...args] = process.argv.slice(2);
 const dry = args.includes("--dry-run");
-appendFileSync(log, JSON.stringify({ dry, settings: JSON.parse(readFileSync(args[args.indexOf("--process") + 1], "utf8")) }) + "\\n");
+const settings = JSON.parse(readFileSync(args[args.indexOf("--process") + 1], "utf8"));
+appendFileSync(log, JSON.stringify({ dry, settings }) + "\\n");
 if (mode === "refuse" && dry) { console.log("checking...\\nbad settings"); process.exit(1); }
 if (mode === "ok" && !dry) {
-  execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=512x904", "-frames:v", "1", join(args[args.indexOf("--output-dir") + 1], "edit.png")]);
+  execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=512x904", "-frames:v", "1", join(args[args.indexOf("--output-dir") + 1], (settings.output_filename || "edit") + ".png")]);
 }
 console.log(dry ? "[DRY-RUN] Validation complete. 1/1 task(s) valid." : "done");
 `);
@@ -115,4 +116,55 @@ test("a work folder that can't be removed doesn't replace WanGP's own error", as
   const busy = () => { throw new Error("EBUSY: resource busy or locked"); };
   await assert.rejects(editImage(basePhoto(), "x", join(tmp(), "e.png"), { ...opts(fakeWanGP("silent").command), remove: busy }),
     (e: Error) => e instanceof Fatal && /WanGP finished but wrote no image/.test(e.message));
+});
+
+test("drawImage sends the prompt, image_mode 1, the seed and 720x1280, with no image_refs", async () => {
+  const { drawImage } = await import("../src/photo-styles/wangp-draw.ts");
+  const fake = fakeWanGP("ok");
+  const out = join(tmp(), "draw.png");
+  const { seed } = await drawImage("a slice of pistachio cake on pure white", out, { dir: () => tmp(), model: () => "flux_krea", command: fake.command, signal: new AbortController().signal, seed: 4242 });
+  assert.equal(seed, 4242);
+  const s = fake.runs()[1].settings;
+  assert.equal(s.model_type, "flux_krea");
+  assert.equal(s.prompt, "a slice of pistachio cake on pure white");
+  assert.equal(s.image_mode, 1);
+  assert.equal(s.seed, 4242);
+  assert.equal(s.resolution, "720x1280");
+  assert.equal(s.image_refs, undefined);
+  const p = await probe(out);
+  assert.deepEqual([p.width, p.height], [1080, 1920]);
+});
+
+test("drawImage uses a fresh random seed each call when none is given", async () => {
+  const { drawImage } = await import("../src/photo-styles/wangp-draw.ts");
+  const fake = fakeWanGP("ok");
+  const o = { dir: () => tmp(), model: () => "flux_krea", command: fake.command, signal: new AbortController().signal };
+  const a = await drawImage("roses", join(tmp(), "a.png"), o);
+  const b = await drawImage("roses", join(tmp(), "b.png"), o);
+  assert.notEqual(a.seed, b.seed);
+  const runs = fake.runs().filter((r) => !r.dry);
+  assert.deepEqual(runs.map((r) => r.settings.seed), [a.seed, b.seed]);
+  for (const sd of [a.seed, b.seed]) assert.ok(Number.isInteger(sd) && sd >= 1 && sd < 2 ** 31, String(sd));
+});
+
+test("drawImage with no text-to-image model fails saying so", async () => {
+  const { drawImage } = await import("../src/photo-styles/wangp-draw.ts");
+  await assert.rejects(drawImage("roses", join(tmp(), "x.png"), { dir: () => tmp(), model: () => "", signal: new AbortController().signal }),
+    (e: Error) => e instanceof Fatal && /set a WanGP text-to-image model in Setup/.test(e.message));
+});
+
+test("wangpImageModel falls back to flux_krea only when WanGP has it", async () => {
+  const { wangpImageModel, DEFAULT_IMAGE_MODEL } = await import("../src/produce/tools.ts");
+  const { config } = await import("../src/config.ts");
+  assert.equal(DEFAULT_IMAGE_MODEL, "flux_krea");
+  const wan = tmp();
+  const before = config.produce.wangpDir;
+  try {
+    config.produce.wangpDir = wan;
+    writeFileSync(join(wan, "wgp.py"), "");
+    assert.equal(wangpImageModel(), "");
+    mkdirSync(join(wan, "defaults"), { recursive: true });
+    writeFileSync(join(wan, "defaults", "flux_krea.json"), "{}");
+    assert.equal(wangpImageModel(), "flux_krea");
+  } finally { config.produce.wangpDir = before; }
 });

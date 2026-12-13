@@ -1760,6 +1760,7 @@ function stepHtml(step) {
         ${wangpPicker("WANGP_AUDIO_MODEL", "audio", "WanGP audio model", "Music: makes campaign videos' soundtracks. Needed for generated campaign videos.")}
         ${wangpPicker("WANGP_PRESENTER_MODEL", "presenter", "WanGP talking presenter model", "Optional: a talking face driven by the voiceover.")}
         ${wangpPicker("WANGP_IMAGE_EDIT_MODEL", "image-edit", "WanGP image-edit model", "Edits photos for Photo Styles, e.g. wrapping the subject in bubble wrap. Blank uses qwen_image_edit_plus2_20B when WanGP has it.", "Default (qwen_image_edit_plus2_20B)")}
+        ${wangpPicker("WANGP_IMAGE_MODEL", "image", "WanGP text-to-image model", "Draws a new subject for every post of a campaign row that uses a Photo Style. Blank uses flux_krea when WanGP has it.", "Default (flux_krea)")}
         ${field("BLENDER_PATH", "Blender", "Blank uses the newest Blender installed; or the full path to blender.exe")}
         ${field("WANGP_TIMEOUT_MIN", "WanGP time limit per shot (minutes)", "default 30", "number")}
       </div>

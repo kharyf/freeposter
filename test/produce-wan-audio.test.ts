@@ -161,7 +161,7 @@ test("assemble mixes the music under the voiceover; music alone still gives the 
   assert.ok(Math.abs(under - 18) < 3, `music should sit 18 dB under the voiceover, got ${under.toFixed(1)} dB`);
 });
 
-test("wangpModels sorts a WanGP install's models into video, speech, audio, presenter and image-edit; other image and 3D models are in no group", () => {
+test("wangpModels sorts a WanGP install's models into video, speech, audio, presenter, image-edit and image; 3D models are in no group", () => {
   const dir = wangp({
     t2v: { name: "Wan2.1 Text2video 14B", architecture: "t2v" },
     ltx2_22B: { name: "LTX-2", architecture: "ltx2_22B" },
@@ -183,8 +183,9 @@ test("wangpModels sorts a WanGP install's models into video, speech, audio, pres
     audio: ["ace_step_v1_5"],
     presenter: ["infinitetalk"],
     "image-edit": ["chrono_edit", "flux_dev_kontext", "qwen_image_edit_20B"],
+    image: ["z_image"],
   });
-  assert.deepEqual(wangpModels(tmp()), { video: [], speech: [], audio: [], presenter: [], "image-edit": [] });
+  assert.deepEqual(wangpModels(tmp()), { video: [], speech: [], audio: [], presenter: [], "image-edit": [], image: [] });
 });
 
 test("a leftover speech.wav from an earlier run is never handed back as the new voiceover", async () => {
@@ -204,7 +205,7 @@ test("wangpModels with no WanGP folder lists nothing, even where the current fol
   const here = wangp({ t2v: { name: "Wan", architecture: "t2v" } });
   process.chdir(here);
   try {
-    assert.deepEqual(wangpModels(""), { video: [], speech: [], audio: [], presenter: [], "image-edit": [] });
+    assert.deepEqual(wangpModels(""), { video: [], speech: [], audio: [], presenter: [], "image-edit": [], image: [] });
   } finally {
     process.chdir(cwd);
   }
