@@ -2,6 +2,7 @@
 // compile into the day-by-day schedule the worker runs. A row the table can hold but can't run yet (no days ticked,
 // a Drive row with no file name or time, a Create row with no length, a Lemo style with no Claude or Gemini model to make it) is
 // kept as it is and left out of the schedule.
+import { CAMPAIGN_ONLY_PROBLEM, PURE_GAMEPLAY_ID } from "../edit/settings.ts";
 import { LOOK_KEY } from "./looks.ts";
 import { DAYS, isModelId, type CompiledCampaign, type Day, type MakeInstruction, type PostInstruction, type Vocabulary } from "./spec.ts";
 
@@ -81,7 +82,7 @@ const KEYS = ["id", "quantity", "hook", "angle", "cta", "style", "model", "secon
 /** A WanGP video model id, `wangp:<model>`. */
 export const isVideoModelId = (v: unknown): v is string => typeof v === "string" && /^wangp:\S{1,200}$/.test(v);
 /** Whether a row's video is made by WanGP, so its video model is used: a Create row with a FreePoster editing style. */
-export const usesVideoModel = (r: Pick<Row, "origin" | "style">): boolean => r.origin === "create" && !isLemo(r.style);
+export const usesVideoModel = (r: Pick<Row, "origin" | "style">): boolean => r.origin === "create" && !isLemo(r.style) && r.style !== PURE_GAMEPLAY_ID;
 
 /** A Lemo style (a looks catalogue key), not a FreePoster editing style id (which never contains ":"). */
 export const isLemo = (style: string | null): boolean => style !== null && style.startsWith("lemo:");
@@ -235,7 +236,7 @@ export function rowIssues(r: Row, vocab?: Vocabulary): string[] {
   const lemo = isLemo(r.style);
   if (r.origin === "agent") {
     if (r.style === null) out.push("no editing style");
-    else if (!lemo) out.push("an Agent row needs a Lemo style");
+    else if (!lemo && r.style !== PURE_GAMEPLAY_ID) out.push("an Agent row needs a Lemo style or Pure Gameplay");
     if (r.model !== null && !isFilmModel(r.model)) out.push("an Agent row needs a Claude or Gemini model");
   }
   if (r.origin === "create" && lemo && !isFilmModel(r.model)) out.push("Lemo styles need a Claude or Gemini model");
@@ -243,6 +244,7 @@ export function rowIssues(r: Row, vocab?: Vocabulary): string[] {
   const second = r.secondaryModel ?? null; // a row built before secondary models has none
   if (second !== null && (r.origin === "agent" || (r.origin === "create" && lemo)) && !isFilmModel(second)) out.push("the secondary model must be a Claude or Gemini model");
   if (r.origin === "drive" && lemo) out.push("Drive videos can't use a Lemo style");
+  if (r.origin === "drive" && r.style === PURE_GAMEPLAY_ID) out.push(CAMPAIGN_ONLY_PROBLEM);
   if (lemo && vocab?.looks) {
     // An empty catalogue alone decides (one filled by sync_looks runs without the library on this computer). The
     // server can't tell whether the library is installed, so it says so; the browser refines the wording when it is.

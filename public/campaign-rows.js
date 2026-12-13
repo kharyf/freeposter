@@ -46,7 +46,10 @@
   }
 
   /** Whether a row's video is made by WanGP, so its video model is used: a Create row with a FreePoster editing style. */
-  function usesVideoModel(row) { return row.origin === "create" && !isLemo(row.style); }
+  /** The Pure Gameplay built-in style: campaign Create and Agent rows only, made from footage (never WanGP). */
+  var GAMEPLAY = "pure-gameplay";
+  var CAMPAIGN_ONLY = "Pure Gameplay is only made from a campaign row";
+  function usesVideoModel(row) { return row.origin === "create" && !isLemo(row.style) && row.style !== GAMEPLAY; }
 
   /** The Video Model column: while WanGP's models are on offer, or a row still names one. */
   function showVideoModelColumn(rows, ctx) {
@@ -96,8 +99,10 @@
   function styleGroups(row, ctx) {
     var groups = [];
     var freePoster = { label: "FreePoster edits", options: ctx.styles.map(function (s) { return { value: s.id, label: s.name }; }) };
-    if (row.origin === "drive") groups.push(freePoster);
-    else if (row.origin === "agent") groups = lemoGroups(ctx, row);
+    // An Agent row's agent writes a Pure Gameplay script or films a Lemo look; a Drive file can't be Pure Gameplay.
+    var gameplay = { label: "FreePoster edits", options: freePoster.options.filter(function (o) { return o.value === GAMEPLAY; }) };
+    if (row.origin === "drive") groups.push({ label: freePoster.label, options: freePoster.options.filter(function (o) { return o.value !== GAMEPLAY; }) });
+    else if (row.origin === "agent") groups = (gameplay.options.length ? [gameplay] : []).concat(lemoGroups(ctx, row));
     // A Create row offers the Lemo styles only once its model is a film-agent model: never shown greyed out, just not there.
     else groups = [freePoster].concat(isFilmModel(row.model) ? lemoGroups(ctx, row) : []);
     var s = row.style;
@@ -258,13 +263,14 @@
     var lemo = isLemo(r.style);
     if (r.origin === "agent") {
       if (r.style === null) out.push("no editing style");
-      else if (!lemo) out.push("an Agent row needs a Lemo style");
+      else if (!lemo && r.style !== GAMEPLAY) out.push("an Agent row needs a Lemo style or Pure Gameplay");
       if (r.model !== null && !isFilmModel(r.model)) out.push("an Agent row needs a Claude or Gemini model");
     }
     if (r.origin === "create" && lemo && !isFilmModel(r.model)) out.push("Lemo styles need a Claude or Gemini model");
     var second = r.secondaryModel === undefined ? null : r.secondaryModel;
     if (second !== null && isFilmRow(r) && !isFilmModel(second)) out.push("the secondary model must be a Claude or Gemini model");
     if (r.origin === "drive" && lemo) out.push("Drive videos can't use a Lemo style");
+    if (r.origin === "drive" && r.style === GAMEPLAY) out.push(CAMPAIGN_ONLY);
     if (lemo) {
       // The catalogue alone decides, as on the server; whether the library is installed only picks the wording (the
       // dropdown's). The server, which can't tell, always says "isn't installed".

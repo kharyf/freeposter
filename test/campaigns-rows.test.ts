@@ -112,7 +112,7 @@ test("issue: an Agent row with no style", () => {
 });
 
 test("issue: an Agent row needs a Lemo style", () => {
-  assert.deepEqual(issues(agent({ style: "Fancy" })), ["an Agent row needs a Lemo style"]);
+  assert.deepEqual(issues(agent({ style: "Fancy" })), ["an Agent row needs a Lemo style or Pure Gameplay"]);
 });
 
 test("issue: an Agent row needs a Claude or Gemini model", () => {

@@ -12,7 +12,9 @@ import { PALETTE } from "./fancy/palette.ts";
 import { fancyTemplates } from "./fancy/templates.ts";
 import { parseLayers, type Layer } from "./overlays/layers.ts";
 import { assetPath } from "./overlays/library.ts";
-import { DEFAULT_EDIT, type EditSettings } from "./settings.ts";
+import { CAMPAIGN_ONLY_PROBLEM, DEFAULT_EDIT, PURE_GAMEPLAY_ID, type EditSettings } from "./settings.ts";
+
+export { CAMPAIGN_ONLY_PROBLEM };
 
 export interface EditingStyle {
   id: string;
@@ -59,6 +61,14 @@ export const BUILT_IN_STYLES: readonly EditingStyle[] = [
     settings: { ...DEFAULT_EDIT, look: "slideshow" },
     builtIn: true,
   },
+  {
+    id: PURE_GAMEPLAY_ID,
+    name: "Pure Gameplay",
+    description:
+      "Every frame is gameplay from your own recordings, cut to match what a KittenTTS voice says, with word-by-word captions and short cards on the lines that sell. Campaign rows only.",
+    settings: { ...DEFAULT_EDIT, tighten: false, reframe: false, punchIn: false, look: "pure-gameplay" },
+    builtIn: true,
+  },
 ];
 
 /** The steps a style turns on or off, in the order they're shown, with what each does. */
@@ -90,6 +100,9 @@ export function allStyles(store: Store): EditingStyle[] {
  */
 export const isPhotoStyle = (s: Pick<EditingStyle, "settings">): boolean => s.settings.look === "slideshow";
 
+/** Whether a style is made only from a campaign Create or Agent row: Pure Gameplay (never Drive, never the default). */
+export const campaignOnly = (s: Pick<EditingStyle, "settings">): boolean => s.settings.look === "pure-gameplay";
+
 /** Any style a video may have been given, deleted ones included (a video on its way keeps its style). */
 export function styleById(store: Store, id: string | null | undefined): EditingStyle | undefined {
   if (!id) return undefined;
@@ -109,7 +122,8 @@ export function defaultStyleId(store: Store): string {
 
 /** False when there's no such style. */
 export function setDefaultStyle(store: Store, id: string): boolean {
-  if (!liveStyle(store, id)) return false;
+  const style = liveStyle(store, id);
+  if (!style || campaignOnly(style)) return false;
   store.setPref(DEFAULT_STYLE_PREF, id);
   return true;
 }
@@ -333,7 +347,7 @@ export function saveThumbnail(id: string, bytes: Buffer) {
 export function thumbnail(style: EditingStyle): { type: string; body: Buffer | string } {
   const uploaded = uploadedThumbnail(style.id);
   if (uploaded) return { type: uploaded.type, body: readFileSync(uploaded.path) };
-  return { type: "image/svg+xml", body: style.builtIn && style.id === "fancy" ? fancyThumbnailSvg() : style.builtIn && style.id === "slideshow" ? slideshowThumbnailSvg() : thumbnailSvg(style.settings) };
+  return { type: "image/svg+xml", body: style.builtIn && style.id === "fancy" ? fancyThumbnailSvg() : style.builtIn && style.id === "slideshow" ? slideshowThumbnailSvg() : style.builtIn && style.id === PURE_GAMEPLAY_ID ? pureGameplayThumbnailSvg() : thumbnailSvg(style.settings) };
 }
 
 /** The speaker on a style card: a head and shoulders, filled with the card's #skin and #shirt gradients. */
@@ -416,6 +430,22 @@ export function slideshowThumbnailSvg(): string {
 </g>
 <text x="${W / 2}" y="372" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="26" font-weight="700" fill="#fff" stroke="${ink}" stroke-width="5" stroke-linejoin="round" paint-order="stroke">3 tips for mornings</text>
 <text x="${W - 14}" y="${H - 24}" text-anchor="end" font-family="Arial, Helvetica, sans-serif" font-size="12" fill="#fff" opacity=".7">2/5</text>
+</svg>`;
+}
+
+/** The Pure Gameplay card: a game scene (platforms, a jumping character, a score), a yellow card up top and a caption. */
+export function pureGameplayThumbnailSvg(): string {
+  const W = 270, H = 480;
+  const { ink, yellow } = PALETTE;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="Example frame">
+<defs><linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3b2f8f"/><stop offset="1" stop-color="#e0559a"/></linearGradient></defs>
+<rect width="${W}" height="${H}" fill="url(#sky)"/>
+<rect x="20" y="300" width="90" height="16" rx="8" fill="#7ef0c2"/><rect x="150" y="240" width="100" height="16" rx="8" fill="#7ef0c2"/><rect x="60" y="380" width="150" height="16" rx="8" fill="#7ef0c2"/>
+<circle cx="190" cy="212" r="20" fill="#ffd23f"/><circle cx="184" cy="207" r="4" fill="${ink}"/><circle cx="198" cy="207" r="4" fill="${ink}"/>
+<path d="M120 290 Q150 220 172 214" stroke="#fff" stroke-width="3" stroke-dasharray="4 6" fill="none" opacity=".8"/>
+<text x="${W - 16}" y="34" text-anchor="end" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="800" fill="#fff">x3 COMBO</text>
+<text x="${W / 2}" y="112" text-anchor="middle" font-family="Georgia, serif" font-style="italic" font-weight="700" font-size="34" fill="${yellow}" stroke="${ink}" stroke-width="5" stroke-linejoin="round" paint-order="stroke">FREE TO PLAY</text>
+<text x="${W / 2}" y="444" text-anchor="middle" font-family="system-ui,Segoe UI,Arial,sans-serif" font-weight="800" font-size="22" fill="#fff" stroke="#000" stroke-width="5" paint-order="stroke">chain three bounces</text>
 </svg>`;
 }
 

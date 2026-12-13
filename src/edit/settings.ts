@@ -27,8 +27,8 @@ export interface EditSettings {
   /** source ranges always cut ("drop the cough at 0:31") */
   drop?: Range[];
   captionFixes?: CaptionFix[];
-  /** a whole different look to the edit; only the Fancy and Slideshow built-in styles set it */
-  look?: "fancy" | "slideshow";
+  /** a whole different look to the edit; only the Fancy, Slideshow and Pure Gameplay built-in styles set it */
+  look?: "fancy" | "slideshow" | "pure-gameplay";
   /** what the user asked for in words; resources are also tagged in it as @tag */
   instructions?: string;
   /** text, emoji and picture layers burned into the video */
@@ -47,6 +47,11 @@ export interface ResourceUse { id: number; tag: string; kind: ResourceKind; path
 
 export const isFancy = (s: EditSettings): boolean => s.look === "fancy";
 export const isSlideshow = (s: EditSettings): boolean => s.look === "slideshow";
+export const isPureGameplay = (s: EditSettings): boolean => s.look === "pure-gameplay";
+/** The Pure Gameplay built-in style's id. */
+export const PURE_GAMEPLAY_ID = "pure-gameplay";
+/** Why Pure Gameplay is refused anywhere but a campaign Create or Agent row. */
+export const CAMPAIGN_ONLY_PROBLEM = "Pure Gameplay is only made from a campaign row";
 export const MAX_INSTRUCTIONS = 2000;
 
 /** The settings as the page and agents see them: resources by id, tag, kind and role, never a path or hash. */
@@ -97,7 +102,7 @@ export function parseEditSettings(raw: unknown, base: EditSettings = DEFAULT_EDI
     } else if (k === "captionFixes") {
       out.captionFixes = fixes(v);
     } else if (k === "look") {
-      if (v !== "fancy" && v !== "slideshow") throw new Error('edit setting look must be "fancy" or "slideshow"');
+      if (v !== "fancy" && v !== "slideshow" && v !== "pure-gameplay") throw new Error('edit setting look must be "fancy", "slideshow" or "pure-gameplay"');
       out.look = v;
     } else if (k === "instructions") {
       if (typeof v !== "string") throw new Error("edit setting instructions must be text");

@@ -10,10 +10,12 @@
 //
 // Files that arrived before styles and sets were in the name are read by the older rules (no vocabulary given):
 // {name}_{m.d.yy}_{h.mm.am|pm}[_RAW], where the name may contain underscores.
+import { CAMPAIGN_ONLY_PROBLEM } from "../edit/settings.ts";
 
 /** The editing styles and account sets a name may refer to, each by the word written in the filename. */
 export interface NameVocabulary {
-  styles: { id: string; token: string }[];
+  /** campaignOnly: a style a Drive file can't ask for (Pure Gameplay) */
+  styles: { id: string; token: string; campaignOnly?: true }[];
   sets: { id: number; token: string }[];
 }
 
@@ -64,7 +66,9 @@ function parseCurrent(base: string, uploadedAt: number, vocab: NameVocabulary): 
     else if (isRaw(part)) slot = RAW;
     else if (vocab.styles.some((s) => s.token.toLowerCase() === key)) {
       slot = STYLE;
-      styleId = vocab.styles.find((s) => s.token.toLowerCase() === key)!.id;
+      const style = vocab.styles.find((s) => s.token.toLowerCase() === key)!;
+      if (style.campaignOnly) return { ok: false, reason: CAMPAIGN_ONLY_PROBLEM };
+      styleId = style.id;
     } else if (vocab.sets.some((s) => s.token.toLowerCase() === key)) {
       slot = SET;
       setId = vocab.sets.find((s) => s.token.toLowerCase() === key)!.id;

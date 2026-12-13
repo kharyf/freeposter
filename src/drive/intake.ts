@@ -20,7 +20,7 @@ import { driveFileTaken, heldBy, holderOf } from "../campaigns/store.ts";
 import { captionVideo, transcriptText, type CaptionDeps } from "../caption.ts";
 import type { Store } from "../db.ts";
 import { DEFAULT_EDIT, type EditSettings } from "../edit/settings.ts";
-import { allStyles, defaultStyleId, styleById, styleToken } from "../edit/styles.ts";
+import { allStyles, campaignOnly, defaultStyleId, styleById, styleToken } from "../edit/styles.ts";
 import type { Transcript } from "../edit/transcribe.ts";
 import { probe } from "../media.ts";
 import type { Publisher } from "../platforms/base.ts";
@@ -403,7 +403,7 @@ export class Intake {
   /** The editing styles and account sets a filename may name, by the word it uses for each. */
   vocabulary(): NameVocabulary {
     return {
-      styles: allStyles(this.store).map((s) => ({ id: s.id, token: styleToken(s) })),
+      styles: allStyles(this.store).map((s) => ({ id: s.id, token: styleToken(s), ...(campaignOnly(s) ? { campaignOnly: true as const } : {}) })),
       sets: accountSets(this.store).map((s) => ({ id: s.id, token: setToken(s.name) })),
     };
   }

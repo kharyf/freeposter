@@ -212,7 +212,7 @@ test("rowIssues: the Lemo and model rules, with the server's texts", () => {
   assert.deepEqual(j(R.rowIssues(row({ style: "lemo:ukiyo-e", model: OPUS }), c)), []);
   assert.deepEqual(j(R.rowIssues(row({ origin: "drive", text: "f", style: "lemo:ukiyo-e" }), c)), ["Drive videos can't use a Lemo style"]);
   assert.deepEqual(j(R.rowIssues(row({ origin: "agent", style: null }), c)), ["no editing style", "no model picked"]);
-  assert.deepEqual(j(R.rowIssues(row({ origin: "agent", style: "bold" }), c)), ["an Agent row needs a Lemo style", "no model picked"]);
+  assert.deepEqual(j(R.rowIssues(row({ origin: "agent", style: "bold" }), c)), ["an Agent row needs a Lemo style or Pure Gameplay", "no model picked"]);
   assert.deepEqual(j(R.rowIssues(row({ origin: "agent", style: "lemo:ukiyo-e", model: "openrouter:anthropic/claude-x" }), c)), ["an Agent row needs a Claude or Gemini model"]);
   assert.deepEqual(j(R.rowIssues(row({ origin: "agent", style: "lemo:ukiyo-e", model: OPUS }), c)), []);
 });
@@ -270,7 +270,7 @@ test("parity: the server's and the browser's rowIssues agree", () => {
     ["Drive with nothing", row({ origin: "drive", text: " ", time: null, sec: null })],
     ["Lemo styles need a Claude or Gemini model", row({ style: "lemo:ukiyo-e" })],
     ["Lemo with a non-Claude model", row({ style: "lemo:ukiyo-e", model: "openrouter:anthropic/claude-x" })],
-    ["an Agent row needs a Lemo style", row({ origin: "agent", style: "bold" })],
+    ["an Agent row needs a Lemo style or Pure Gameplay", row({ origin: "agent", style: "bold" })],
     ["an Agent row needs a Claude or Gemini model", row({ origin: "agent", style: "lemo:ukiyo-e", model: "openrouter:anthropic/claude-x" })],
     ["Drive videos can't use a Lemo style", row({ origin: "drive", text: "f", style: "lemo:ukiyo-e" })],
     ["model isn't available", row({ model: "claude:gone" })],
@@ -293,7 +293,7 @@ test("parity: the server's and the browser's rowIssues agree", () => {
     assert.deepEqual(j(R.rowIssues(r, bc)), server, name);
     server.forEach((x) => seen.add(x));
   }
-  for (const text of ["Lemo styles need a Claude or Gemini model", "an Agent row needs a Lemo style", "an Agent row needs a Claude or Gemini model",
+  for (const text of ["Lemo styles need a Claude or Gemini model", "an Agent row needs a Lemo style or Pure Gameplay", "an Agent row needs a Claude or Gemini model",
     "Drive videos can't use a Lemo style", "claude:gone isn't available; pick another model", "no editing style",
     "lemo:nope is no longer in Lemo-Opuscar", "Lemo-Opuscar isn't installed on this computer", "the secondary model must be a Claude or Gemini model",
     "claude:gone isn't available; pick another secondary model", "its Photo Style was deleted; pick another"]) assert.ok(seen.has(text), `a case gives "${text}"`);

@@ -8,7 +8,7 @@ import type { Store } from "../db.ts";
 import type { Edit } from "../types.ts";
 import { resolveResources, type ResourceRef } from "../resources/use.ts";
 import type { ResourceStore } from "../resources/store.ts";
-import { isSlideshow, type EditSettings, type ResourceUse } from "./settings.ts";
+import { CAMPAIGN_ONLY_PROBLEM, isPureGameplay, isSlideshow, type EditSettings, type ResourceUse } from "./settings.ts";
 
 /** A slideshow made without a video has this stand-in for one; it's never uploaded or probed. */
 export const isManifestSource = (path: string): boolean => path.endsWith(".slideshow.json");
@@ -27,6 +27,8 @@ export interface EditRequest {
 
 export function createEditFor(store: Store, rs: ResourceStore, req: EditRequest): Edit | string {
   const settings: EditSettings = { ...req.settings };
+  // Pure Gameplay is made only by the campaign worker, from a row's footage and script (never through here).
+  if (isPureGameplay(settings)) return CAMPAIGN_ONLY_PROBLEM;
   if (!req.source && !isSlideshow(settings)) return "only a slideshow can be made without a video";
   const uses = resolveResources(rs, store, req.setId, req.refs, settings.instructions, settings.look, req.keep ?? []);
   if (typeof uses === "string") return uses;

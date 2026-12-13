@@ -23,7 +23,7 @@ test("parseEditSettings accepts look slideshow and instructions", () => {
   assert.equal(parseEditSettings({ look: "slideshow" }).look, "slideshow");
   assert.equal(isSlideshow(parseEditSettings({ look: "slideshow" })), true);
   assert.equal(isSlideshow({ ...DEFAULT_EDIT, look: "fancy" }), false);
-  assert.throws(() => parseEditSettings({ look: "x" }), /fancy" or "slideshow/);
+  assert.throws(() => parseEditSettings({ look: "x" }), /"fancy", "slideshow" or "pure-gameplay"/);
   assert.throws(() => parseEditSettings({ instructions: "a".repeat(MAX_INSTRUCTIONS + 1) }), /instructions/);
   assert.equal(parseEditSettings({ instructions: "  hi  " }).instructions, "hi");
   assert.equal(parseEditSettings({ instructions: "   " }).instructions, undefined);
