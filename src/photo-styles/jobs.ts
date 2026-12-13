@@ -111,6 +111,48 @@ export class PhotoStyleJobs {
     return { ...job.view, notes: [...job.view.notes] };
   }
 
+  /**
+   * Runs a style on an image file (a campaign's freshly drawn subject) and copies its slides into outDir as
+   * slide-1.jpg, slide-2.jpg…, returning their paths in slide order. The edit always runs again and is never kept, so
+   * no picture is reused. Rejects with the job's error, or an AbortError when signal aborts. The job is dropped once it
+   * settles: outDir holds the only copy.
+   */
+  async renderFile(photoPath: string, style: { name: string; prompt: string; slides: unknown }, o: { signal: AbortSignal; outDir: string }): Promise<string[]> {
+    const abortError = () => Object.assign(new Error("cancelled"), { name: "AbortError" });
+    if (o.signal.aborted) throw abortError();
+    const slides = parseSlides(style.slides, { allowResource: false });
+    const edit = needsEdit(slides);
+    const prompt = style.prompt.trim();
+    let model = "";
+    if (edit) {
+      if (!prompt) throw new Error("a style with an edited slide needs a prompt");
+      model = (this.deps.model ?? wangpImageEditModel)();
+      if (!model) throw new Error("set a WanGP image-edit model in Setup");
+    }
+    const id = randomUUID();
+    const job: Job = {
+      view: { id, state: edit ? "editing" : "drawing", progress: 0, error: null, notes: [], slides: slides.length, editReused: false },
+      dir: join(this.root, id), setId: 0, name: style.name.trim(), controller: new AbortController(), settledAt: null, pre: [],
+    };
+    this.jobs.set(id, job);
+    const stop = () => job.controller.abort();
+    o.signal.addEventListener("abort", stop, { once: true });
+    try {
+      await this.run(job, photoPath, slides.map(() => null), slides, edit ? { prompt, model, again: true, keep: false } : null);
+      if (job.view.state === "cancelled") throw abortError();
+      if (job.view.state !== "ready") throw new Error(job.view.error ?? "the Photo Style failed");
+      mkdirSync(o.outDir, { recursive: true });
+      return slides.map((_, i) => {
+        const to = join(o.outDir, `slide-${i + 1}.jpg`);
+        copyFileSync(join(job.dir, `slide-${i + 1}.jpg`), to);
+        return to;
+      });
+    } finally {
+      o.signal.removeEventListener("abort", stop);
+      this.drop(id);
+    }
+  }
+
   get(id: string): JobView | undefined {
     this.prune();
     const job = this.jobs.get(id);
@@ -165,7 +207,7 @@ export class PhotoStyleJobs {
     return [...added];
   }
 
-  private async run(job: Job, photoPath: string, sources: (Resource | null)[], slides: PhotoSlide[], edit: { prompt: string; model: string; again: boolean } | null) {
+  private async run(job: Job, photoPath: string, sources: (Resource | null)[], slides: PhotoSlide[], edit: { prompt: string; model: string; again: boolean; keep?: boolean } | null) {
     const { signal } = job.controller;
     const view = job.view;
     const stopIfCancelled = () => { if (signal.aborted) throw Object.assign(new Error("cancelled"), { name: "AbortError" }); };
@@ -197,12 +239,14 @@ export class PhotoStyleJobs {
             });
           }, { signal, onWaiting: (w) => { view.state = w ? "waiting-gpu" : "editing"; } });
           stopIfCancelled();
-          mkdirSync(dirname(kept), { recursive: true });
-          const part = `${kept}.${randomUUID()}.part`;
-          try {
-            copyFileSync(edited, part);
-            renameSync(part, kept);
-          } finally { tryUnlink(part); }
+          if (edit.keep !== false) {
+            mkdirSync(dirname(kept), { recursive: true });
+            const part = `${kept}.${randomUUID()}.part`;
+            try {
+              copyFileSync(edited, part);
+              renameSync(part, kept);
+            } finally { tryUnlink(part); }
+          }
           drawFrom = 0.8;
         }
       }

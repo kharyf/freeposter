@@ -330,3 +330,47 @@ test("a folder that can't be removed never stops a job settling or escapes", asy
     process.off("uncaughtException", onEscape);
   }
 });
+
+const bubble = (prompt = "wrap it in bubble wrap " + Math.random()) => ({
+  name: "BubbleWrap", prompt, slides: [{ source: { kind: "edited" }, layers: [] }, { source: { kind: "zoom", of: 0, percent: 50 }, layers: [] }],
+});
+
+test("renderFile returns one path per slide in order, in the caller's folder", async () => {
+  const s = await setup();
+  const out = tmp();
+  const paths = await s.jobs.renderFile(photoPng, bubble(), { signal: new AbortController().signal, outDir: out });
+  assert.deepEqual(paths, [join(out, "slide-1.jpg"), join(out, "slide-2.jpg")]);
+  for (const p of paths) {
+    const info = await probe(p);
+    assert.deepEqual([info.width, info.height], [1080, 1920]);
+  }
+  assert.equal(s.calls.length, 1);
+});
+
+test("renderFile always edits again and keeps no edit", async () => {
+  const s = await setup();
+  const style = bubble();
+  const before = keptEdits().length;
+  await s.jobs.renderFile(photoPng, style, { signal: new AbortController().signal, outDir: tmp() });
+  await s.jobs.renderFile(photoPng, style, { signal: new AbortController().signal, outDir: tmp() });
+  assert.equal(s.calls.length, 2, "the same photo and prompt is edited twice");
+  assert.equal(keptEdits().length, before, "nothing kept for reuse");
+});
+
+test("renderFile rejects with the edit's error", async () => {
+  const s = await setup({ edit: async () => { throw new Fatal("WanGP fell over"); } });
+  await assert.rejects(s.jobs.renderFile(photoPng, bubble(), { signal: new AbortController().signal, outDir: tmp() }), /WanGP fell over/);
+});
+
+test("renderFile honours abort", async () => {
+  const s = await setup();
+  const c = new AbortController();
+  c.abort();
+  await assert.rejects(s.jobs.renderFile(photoPng, bubble(), { signal: c.signal, outDir: tmp() }), (e: Error) => e.name === "AbortError");
+});
+
+test("renderFile refuses a style with a fixed image slide", async () => {
+  const s = await setup();
+  const style = { ...bubble(), slides: [{ source: { kind: "resource", resourceId: 1 }, layers: [] }] };
+  await assert.rejects(s.jobs.renderFile(photoPng, style as never, { signal: new AbortController().signal, outDir: tmp() }), /can't hold a specific image/);
+});
