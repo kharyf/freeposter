@@ -560,16 +560,30 @@ export class CampaignWorker {
       const instructions = photo
         ? [PHOTO_SCRIPT_NOTE, given?.replace(/(^|[\s(,;])@([a-z0-9][a-z0-9-]{0,31})/gi, "$1$2")].filter(Boolean).join("\n")
         : given;
-      // The row's model, when it chose one, is the only one asked: its failure fails the task with its reason.
+      // The row's model, when it chose one, is asked; when it fails, the row's secondary model (if any) is asked
+      // instead. Only when that fails too (or there is none) does the task fail, with the reasons.
       const model = c.instruction.kind === "make" ? c.instruction.model : undefined;
+      const secondary = c.instruction.kind === "make" ? c.instruction.secondaryModel : undefined;
+      const overBudget = (err: unknown) => err instanceof OverBudget || (err as Error)?.name === "OverBudget";
+      const write = (m: string | undefined) => this.write({ ai: this.ai! }, { hook: c.hook!, angle: c.angle!, cta: c.cta! }, targetSec, instructions, m);
+      let note: string | undefined;
       try {
-        script = await this.write({ ai: this.ai }, { hook: c.hook!, angle: c.angle!, cta: c.cta! }, targetSec, instructions, model);
+        script = await write(model);
       } catch (err) {
-        if (err instanceof OverBudget || (err as Error)?.name === "OverBudget") return this.waitForBudget(id);
-        throw err;
+        if (overBudget(err)) return this.waitForBudget(id);
+        if (!secondary || secondary === model) throw err;
+        const first = (err as Error).message;
+        log({ id }, `${model} failed (${first}); writing the script with ${secondary}`);
+        try {
+          script = await write(secondary);
+        } catch (err2) {
+          if (overBudget(err2)) return this.waitForBudget(id);
+          throw new Error(`${first}; the secondary model ${secondary} failed too: ${(err2 as Error).message}`);
+        }
+        note = `${model} failed (${first}); ${secondary} wrote the script`;
       }
       if (this.replaced(id)) return; // its row changed while the script was being written
-      this.setChoices(id, { script });
+      this.setChoices(id, { script, ...(note ? { notes: [...(this.choices(id).notes ?? []), note] } : {}) });
     }
     // A Create row with a Lemo style: an agent films the script (no WanGP voiceover or music). Until its brief is
     // out the task stays scripting, and the next tick comes back here with the script already written.

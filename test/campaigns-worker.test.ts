@@ -1203,6 +1203,38 @@ test("a chosen model that fails fails the task with its reason", async () => {
   assert.deepEqual(s.audio, []);
 });
 
+test("a primary model that fails hands the script to the secondary model, and the task says so", async () => {
+  const models: (string | undefined)[] = [];
+  const s = setup({
+    writeScript: async (_deps, _choice, _sec, _instructions, model) => {
+      models.push(model);
+      if (model === "chatgpt:gpt-5.5") throw new Error("ChatGPT isn't connected");
+      return { lines: ["a"], shots: [{ sec: 9, prompt: "p" }], musicPrompt: "m", caption: "c", title: "t" } as unknown as Script;
+    },
+  });
+  const id = tableCampaign(s, [tableRow(s, { model: "chatgpt:gpt-5.5", secondaryModel: "claude:claude-opus-5-5" })]);
+  s.worker.materialize();
+  const [task] = s.cs.tasksOn(id, "2026-11-17");
+  await s.tick();
+  const t = s.cs.task(task.id)!;
+  assert.deepEqual(models, ["chatgpt:gpt-5.5", "claude:claude-opus-5-5"]);
+  assert.equal(t.state, "rendering", t.error ?? "");
+  assert.ok((t.choices as any).notes.some((n: string) => /chatgpt:gpt-5\.5 failed \(ChatGPT isn't connected\); claude:claude-opus-5-5 wrote the script/.test(n)), JSON.stringify((t.choices as any).notes));
+});
+
+test("when the secondary model fails too, the task fails with both reasons", async () => {
+  const models: (string | undefined)[] = [];
+  const s = setup({ writeScript: async (_deps, _choice, _sec, _instructions, model) => { models.push(model); throw new Error(`${model} is down`); } });
+  const id = tableCampaign(s, [tableRow(s, { model: "chatgpt:gpt-5.5", secondaryModel: "claude:claude-opus-5-5" })]);
+  s.worker.materialize();
+  const [task] = s.cs.tasksOn(id, "2026-11-17");
+  await s.tick();
+  const t = s.cs.task(task.id)!;
+  assert.deepEqual(models, ["chatgpt:gpt-5.5", "claude:claude-opus-5-5"]);
+  assert.equal(t.state, "failed");
+  assert.equal(t.error, "chatgpt:gpt-5.5 is down; the secondary model claude:claude-opus-5-5 failed too: claude:claude-opus-5-5 is down");
+});
+
 test("an approved agent film is labelled with producer, look and version", async () => {
   const s = agentSetup();
   await s.deliver();
