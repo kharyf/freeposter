@@ -51,3 +51,21 @@ test("photoSlideshow plays a short sound to its end, unfaded", async () => {
   const start = rms(out, 1, 0.5), end = rms(out, 7.3, 0.5);
   assert.ok(end > start - 1, `the sound's ending was faded or cut (${end.toFixed(1)} dB at the end vs ${start.toFixed(1)} dB)`);
 });
+
+test("slideshowSeconds: a set length wins over the photos and the sound", () => {
+  assert.deepEqual(slideshowSeconds(2, 30, 7), [3.5, 3.5]);
+  assert.deepEqual(slideshowSeconds(2, 2, 7), [3.5, 3.5]);
+  assert.deepEqual(slideshowSeconds(1, 7.9, 7), [7]);
+});
+
+test("photoSlideshow with a set length is that long, whatever the sound", async () => {
+  const dir = tmp();
+  const photo = (c: string) => makeVideo(dir, `${c}.png`, ["-f", "lavfi", "-i", `color=${c}:s=540x960`, "-frames:v", "1"]);
+  const images = [await photo("red"), await photo("blue")];
+  for (const len of [3, 20]) {
+    const sound = await makeVideo(dir, `s${len}.mp3`, ["-f", "lavfi", "-i", "sine=frequency=330", "-t", String(len)]);
+    const out = await photoSlideshow(images, sound, join(dir, `show${len}.mp4`), undefined, 7);
+    const p = await probe(out);
+    assert.ok(Math.abs(p.durationSec - 7) < 0.15, `with a ${len}s sound the video is ${p.durationSec}s, not 7`);
+  }
+});

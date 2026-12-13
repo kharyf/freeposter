@@ -81,11 +81,12 @@ export async function mixSound(video: string, sound: string, out: string, signal
 /**
  * How long each photo of a slideshow shows: SECONDS_PER_PHOTO per photo, at least MIN_SLIDESHOW_SEC in all. A sound longer
  * than that, up to MAX_STRETCH times it, stretches the photos evenly so the whole sound plays (rounded up to a whole frame);
- * a longer track is cut at the photos' length instead.
+ * a longer track is cut at the photos' length instead. With totalSec, the photos share exactly that.
  */
-export function slideshowSeconds(count: number, soundSec = 0): number[] {
+export function slideshowSeconds(count: number, soundSec = 0, totalSec?: number): number[] {
   const n = Math.max(1, count);
-  const total = soundPlaysWhole(count, soundSec) ? Math.ceil(soundSec * FPS) / FPS : photosSec(count);
+  // A set length (a Photo Style row's seconds) wins: the photos share it and the sound is cut or looped to fit.
+  const total = totalSec !== undefined ? totalSec : soundPlaysWhole(count, soundSec) ? Math.ceil(soundSec * FPS) / FPS : photosSec(count);
   return Array.from({ length: count }, () => total / n);
 }
 
@@ -96,15 +97,15 @@ const photosSec = (count: number) => Math.max(SECONDS_PER_PHOTO * Math.max(1, co
 const soundPlaysWhole = (count: number, soundSec: number) => soundSec > photosSec(count) && soundSec <= photosSec(count) * MAX_STRETCH;
 
 /** Photos, in order, as a 1080x1920 slideshow video (a slow zoom on each, crossfades) with the sound as its soundtrack. */
-export async function photoSlideshow(images: string[], sound: string, out: string, signal?: AbortSignal): Promise<string> {
+export async function photoSlideshow(images: string[], sound: string, out: string, signal?: AbortSignal, lengthSec?: number): Promise<string> {
   if (!images.length) throw new Error("a slideshow needs at least one photo");
   const sniffed = await sniffKind(sound, sound);
   const soundSec = typeof sniffed === "string" ? 0 : sniffed.durationSec ?? 0;
-  const seconds = slideshowSeconds(images.length, soundSec);
+  const seconds = slideshowSeconds(images.length, soundSec, lengthSec);
   const slides: RenderSlide[] = images.map((path, i) => ({ kind: "image", path, seconds: seconds[i], zoomIn: i % 2 === 0 }));
   const totalSec = seconds.reduce((a, b) => a + b, 0);
   // A stretched slideshow plays its sound once, to its own ending; otherwise the sound is looped or cut to fit, and faded out.
-  const musicWhole = soundPlaysWhole(images.length, soundSec);
+  const musicWhole = lengthSec === undefined && soundPlaysWhole(images.length, soundSec);
   await renderSlideshow({ slides, text: [], captionsAss: null, speechPath: null, musicPath: sound, totalSec, outPath: out, signal, plain: true, musicVolume: 1, musicWhole });
   return out;
 }

@@ -18,7 +18,7 @@
 // WanGP speech and music aren't production shots, so they borrow the production worker's GPU lane (borrowGpu): they
 // run only while no GPU shot is running, one at a time, and no GPU shot starts while they run.
 // One task failing never stops another: each step is caught per task, and a failure is told to the user.
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { defaultSetId, defaultTikTok, setAccounts } from "../accounts.ts";
@@ -30,6 +30,9 @@ import { dataDir } from "../config.ts";
 import type { Store } from "../db.ts";
 import { isPhotoStyle, styleById } from "../edit/styles.ts";
 import { isPhotoProfile, PHOTO_PLATFORM_NAMES, photoSetFrom, type PhotoSet } from "../photos.ts";
+import type { PhotoStyleJobs } from "../photo-styles/jobs.ts";
+import { listPhotoStyles } from "../photo-styles/store.ts";
+import { drawImage } from "../photo-styles/wangp-draw.ts";
 import { ResourceStore } from "../resources/store.ts";
 import { mentionedTags } from "../resources/use.ts";
 import { queueEvent } from "../notify.ts";
@@ -71,6 +74,12 @@ export interface CampaignWorkerDeps {
   writeScript?: typeof writeScript;
   /** data/campaigns: each task's voiceover and music */
   dir?: string;
+  /** Photo Styles' runner (the app's one instance, shared with the Photo Styles page) for a Photo Style row's slides */
+  photoStyles?: Pick<PhotoStyleJobs, "renderFile">;
+  /** WanGP text to image, for a Photo Style row's new subject (a stand-in in tests) */
+  drawImage?: (prompt: string, outPath: string, o: { signal: AbortSignal }) => Promise<{ seed: number }>;
+  /** the GPU lane a drawing waits for (the production worker's); default: none, it runs at once */
+  gpu?: <T>(fn: () => Promise<T>, o: { signal: AbortSignal }) => Promise<T>;
 }
 
 /** A task's resolved instruction, frozen when it was made. */
@@ -118,6 +127,9 @@ export interface TaskChoices {
   progress?: Progress;
   /** a Slideshow row's photo post: the tagged images picked for it, in order */
   photos?: PhotoSet;
+  /** a Photo Style row's post: what was drawn (the script's subject) and the seed it was drawn with */
+  subject?: string;
+  seed?: number;
 }
 
 /** Whether a task's video is an agent film (a make line with a look: an Agent row, or a Create row with a Lemo style). */
@@ -205,6 +217,11 @@ export function pickValue(kind: LibraryKind, pick: ValuePick, ctx: PickContext):
   return chosen;
 }
 
+/** How many of a campaign's recent subjects the script writer is shown, to draw something clearly different. */
+const RECENT_SUBJECTS = 50;
+/** What every drawn subject is: alone on white, so the Photo Style has a clean subject to work on. */
+const DRAW_SUFFIX = "alone, centred, on a pure white background, studio photo, vertical 9:16";
+
 const log = (t: { id: number }, msg: string) => console.log(`[campaign task ${t.id}] ${msg}`);
 
 export class CampaignWorker {
@@ -220,6 +237,9 @@ export class CampaignWorker {
   music: (prompt: string, sec: number, outDir: string) => Promise<string>;
   write: typeof writeScript;
   dir: string;
+  photoStyles: Pick<PhotoStyleJobs, "renderFile"> | null;
+  draw: NonNullable<CampaignWorkerDeps["drawImage"]>;
+  gpu: NonNullable<CampaignWorkerDeps["gpu"]>;
   /** long steps (the script, the audio) running in this process, by task id */
   work = new Map<number, Promise<void>>();
   running: Promise<void> | undefined;
@@ -246,6 +266,9 @@ export class CampaignWorker {
     this.speech = deps.speech ?? ((text, dir) => generateSpeech(text, dir));
     this.music = deps.music ?? ((prompt, sec, dir) => generateMusic(prompt, sec, dir));
     this.write = deps.writeScript ?? writeScript;
+    this.photoStyles = deps.photoStyles ?? null;
+    this.draw = deps.drawImage ?? ((prompt, out, o) => drawImage(prompt, out, o));
+    this.gpu = deps.gpu ?? ((fn) => fn());
     this.dir = deps.dir ?? join(dataDir, "campaigns");
     this.reviews.ownedByCampaign = (s) => this.owns(s);
     this.reviews.agentFilm = (r) => this.agentFilmReview(r.id);
@@ -516,6 +539,8 @@ export class CampaignWorker {
         // and whose brief isn't out yet (its lead time, or a stopped campaign) goes straight on to its brief.
         return this.spawn(t, () => this.makeScript(t.id));
       case "rendering":
+        // A Photo Style row's subject is drawn and styled (a restart draws it again, afresh).
+        if (t.productionId === null && this.isPhotoStyleTask(c)) return this.spawn(t, () => this.drawSubject(t.id));
         if (t.productionId === null) return this.spawn(t, () => this.makeAudio(t.id));
         return this.checkProduction(t, c);
       case "editing":
@@ -549,8 +574,8 @@ export class CampaignWorker {
   private async makeScript(id: number) {
     const c = this.choices(id);
     if (!c.script) {
-      // A Slideshow row that can't post (no image tagged, say) fails before any AI is spent on its caption.
-      const unusable = this.isPhotoTask(c) ? this.taggedImages(c) : [];
+      // A Slideshow row that can't post (no image tagged, or its Photo Style deleted) fails before any AI is spent on its caption.
+      const unusable = this.isPhotoStyleTask(c) ? this.photoStyleProblem(c) : this.isPhotoTask(c) ? this.taggedImages(c) : [];
       if (typeof unusable === "string") return this.fail(id, unusable);
       if (!this.ai) throw new Error("no AI provider is set up to write the script");
       log({ id }, "writing the script");
@@ -567,7 +592,9 @@ export class CampaignWorker {
       const model = c.instruction.kind === "make" ? c.instruction.model : undefined;
       const secondary = c.instruction.kind === "make" ? c.instruction.secondaryModel : undefined;
       const overBudget = (err: unknown) => err instanceof OverBudget || (err as Error)?.name === "OverBudget";
-      const write = (m: string | undefined) => this.write({ ai: this.ai! }, { hook: c.hook ?? null, angle: c.angle ?? null, cta: c.cta ?? null }, targetSec, instructions, m);
+      // A Photo Style row's script also says what to draw, unlike the campaign's recent subjects.
+      const subject = this.isPhotoStyleTask(c) ? { subject: { recent: this.campaigns.recentSubjects(this.campaigns.task(id)!.campaignId, RECENT_SUBJECTS) } } : {};
+      const write = (m: string | undefined) => this.write({ ai: this.ai! }, { hook: c.hook ?? null, angle: c.angle ?? null, cta: c.cta ?? null }, targetSec, instructions, m, subject);
       let note: string | undefined;
       try {
         script = await write(model);
@@ -591,10 +618,60 @@ export class CampaignWorker {
     // out the task stays scripting, and the next tick comes back here with the script already written.
     const written = this.choices(id);
     if (written.instruction.kind === "make" && written.instruction.look && written.instruction.scripted) return this.offerBrief(this.campaigns.task(id)!, written);
+    // A Photo Style row draws its subject and styles it; no voiceover, music or edit.
+    if (this.isPhotoStyleTask(written)) {
+      this.campaigns.updateTask(id, { state: "rendering" });
+      return this.drawSubject(id);
+    }
     // A Slideshow row posts its tagged images as a photo carousel: no voiceover, music, video or edit.
     if (this.isPhotoTask(written)) return this.pickPhotos(id);
     this.campaigns.updateTask(id, { state: "rendering" });
     await this.makeAudio(id);
+  }
+
+  /** A Photo Style row's task: a Slideshow row that draws a new subject for every post instead of posting tagged images. */
+  private isPhotoStyleTask(c: TaskChoices): boolean {
+    return c.instruction?.kind === "make" && !!c.instruction.photoStyle && this.isPhotoTask(c);
+  }
+
+  /** A saved Photo Style that hasn't been deleted. */
+  private livePhotoStyle(id: string) {
+    return listPhotoStyles(this.store).find((p) => p.id === id);
+  }
+
+  /** Why a Photo Style row's task can't be made (its style deleted, no runner), or null. */
+  private photoStyleProblem(c: TaskChoices): string | null {
+    const id = (c.instruction as MakeInstruction).photoStyle!;
+    if (!this.livePhotoStyle(id)) return "its Photo Style was deleted; pick another in the campaign table";
+    if (!this.photoStyles) return "Photo Styles can't run here";
+    return null;
+  }
+
+  /**
+   * A Photo Style row's post: WanGP draws the script's subject alone on pure white (a new seed every time), the row's
+   * Photo Style runs on that drawing, and its slides become the post, in a folder of their own so nothing is reused.
+   * Never falls back to tagged images: a failure fails the task.
+   */
+  private async drawSubject(id: number) {
+    const c = this.choices(id);
+    const problem = this.photoStyleProblem(c);
+    if (problem) return this.fail(id, problem);
+    const subject = c.script?.subject?.trim();
+    if (!subject) return this.fail(id, "its script has no subject to draw");
+    const style = this.livePhotoStyle((c.instruction as MakeInstruction).photoStyle!)!;
+    const dir = join(this.dir, `task-${id}`, `draw-${randomUUID()}`);
+    mkdirSync(dir, { recursive: true });
+    const base = join(dir, "base.png");
+    const signal = new AbortController().signal;
+    log({ id }, `drawing "${subject}"`);
+    const { seed } = await this.gpu(() => this.draw(`${subject}, ${DRAW_SUFFIX}`, base, { signal }), { signal });
+    if (this.replaced(id)) return;
+    log({ id }, `running the Photo Style ${style.name}`);
+    const paths = await this.photoStyles!.renderFile(base, style, { signal, outDir: dir });
+    if (this.replaced(id)) return;
+    const items = paths.map((path) => ({ resourceId: 0, path, sha256: createHash("sha256").update(readFileSync(path)).digest("hex") }));
+    this.setChoices(id, { photos: { items, coverIndex: 0 }, subject, seed });
+    this.campaigns.updateTask(id, { state: "reviewing", reviewId: null });
   }
 
   /** Whether a task posts photos: a Create row (not a Lemo film) whose editing style is a Slideshow. */
@@ -913,7 +990,9 @@ export class CampaignWorker {
       mkdirSync(dir, { recursive: true });
       slideshow = join(dir, `slideshow-${Date.now()}.mp4`);
       log(t, `making a slideshow of ${c.photos.items.length} photos with the sound ${sound}`);
-      try { await photoSlideshow(c.photos.items.map((i) => i.path), soundFile, slideshow); }
+      // A Photo Style row's video is the row's seconds long; a tagged-image slideshow's length comes from its photos.
+      const lengthSec = this.isPhotoStyleTask(c) && c.instruction.kind === "make" ? c.instruction.sec ?? undefined : undefined;
+      try { await photoSlideshow(c.photos.items.map((i) => i.path), soundFile, slideshow, undefined, lengthSec); }
       catch (err) { return this.fail(t.id, `the slideshow couldn't be made: ${(err as Error).message}`); }
     }
     // A photo post goes only to the platforms that take photos (not YouTube).

@@ -237,3 +237,17 @@ test("Use PhonePoster follows the campaign that placed the post, not the one its
   cs.updateTask(kept, { postId: 7 });
   assert.equal(cs.usesPhonePoster(7), false);
 });
+
+test("recentSubjects returns the campaign's subjects newest first, at most limit", () => {
+  const cs = new CampaignStore(newStore());
+  const id = mk(cs), other = mk(cs);
+  const add = (campaignId: number, copy: number, subject?: string) =>
+    cs.addTask({ ...task(campaignId), copy, choices: subject ? { subject } : {} } as never);
+  add(id, 0, "red roses");
+  add(id, 1);
+  add(id, 2, "a lemon tart");
+  add(other, 0, "someone else's tulips");
+  add(id, 3, "white peonies");
+  assert.deepEqual(cs.recentSubjects(id, 50), ["white peonies", "a lemon tart", "red roses"]);
+  assert.deepEqual(cs.recentSubjects(id, 2), ["white peonies", "a lemon tart"]);
+});

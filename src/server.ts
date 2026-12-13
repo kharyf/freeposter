@@ -18,6 +18,7 @@ import type { SignIn, Store } from "./db.ts";
 import { sendFile } from "./send-file.ts";
 import { registerResourceRoutes, setIdFrom } from "./resources/routes.ts";
 import { registerOverlayRoutes } from "./edit/overlays/routes.ts";
+import type { PhotoStyleJobs } from "./photo-styles/jobs.ts";
 import { registerPhotoStyleRoutes } from "./photo-styles/routes.ts";
 import { ResourceStore } from "./resources/store.ts";
 import { mcpTools, registerMcp, trustedRequest } from "./mcp.ts";
@@ -75,6 +76,8 @@ export interface ServerOptions {
   onSignIn?: (query: string) => void;
   /** Present in the desktop app: shows a folder in Explorer. */
   showFolder?: (path: string) => void;
+  /** The app's one Photo Style runner, shared with the campaign worker (two would each clear the other's job folders). */
+  photoStyleJobs?: PhotoStyleJobs;
 }
 
 /** How long the Editing Styles tab's note waits on one graphics tool's health check (tests shorten it). */
@@ -858,7 +861,7 @@ export function buildServer(store: Store, runner: Runner, publishers: Record<Pla
 
   registerResourceRoutes(app, store, resources);
   registerOverlayRoutes(app, store);
-  registerPhotoStyleRoutes(app, store, { resources, gpu: producer ? (fn, o) => producer.waitForGpu(fn, o) : (fn) => fn() });
+  registerPhotoStyleRoutes(app, store, { resources, gpu: producer ? (fn, o) => producer.waitForGpu(fn, o) : (fn) => fn(), ...(options.photoStyleJobs ? { jobs: options.photoStyleJobs } : {}) });
 
   // ---- editing styles: the built-in ones and the ones the user adds, each with a thumbnail ----
 

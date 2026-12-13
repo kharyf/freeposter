@@ -168,3 +168,132 @@ test("a Slideshow table row compiles with its count and instructions", () => {
   assert.equal(ins.sec, 3);
   assert.equal(ins.instructions, "@front @menu @bar");
 });
+
+// ---- a Photo Style row: each post draws a new subject and runs the style on it ----
+
+async function drawSetup(o: { draw?: (prompt: string, out: string) => Promise<{ seed: number }>; render?: (base: string, out: string) => Promise<string[]>; noStyle?: boolean } = {}) {
+  const base = await setup();
+  const { addPhotoStyle, deletePhotoStyle } = await import("../src/photo-styles/store.ts");
+  const { config } = await import("../src/config.ts");
+  const sounds = tmp();
+  makeVideo(sounds, "pop.mp3", ["-f", "lavfi", "-i", "sine=frequency=330", "-t", "3"]);
+  config.soundsDir = sounds;
+  const style = addPhotoStyle(base.store, { name: "BubbleWrap", prompt: "Wrap it in bubble wrap", slides: [{ source: { kind: "edited" }, layers: [] }, { source: { kind: "zoom", of: 0, percent: 50 }, layers: [] }] });
+  const drawn: { prompt: string; out: string; seed: number }[] = [];
+  const rendered: { base: string; style: string; outDir: string }[] = [];
+  const subjects: string[] = [];
+  const recentSeen: string[][] = [];
+  let seed = 100;
+  let n = 0;
+  const worker = new CampaignWorker({
+    store: base.store, productions: (base.worker as any).productions, reviews: base.reviews, ai: {} as never, now: () => TUE, random: () => 0.5,
+    writeScript: async (_d, _c, _t, _i, _m, opts) => {
+      recentSeen.push(opts?.subject?.recent ?? []);
+      const subject = `subject ${++n}`;
+      subjects.push(subject);
+      return { lines: ["a"], shots: [{ prompt: "p", sec: 4 }], caption: "Bubble wrapped", title: "Wrapped", musicPrompt: "m", subject };
+    },
+    drawImage: async (prompt, out) => {
+      const r = o.draw ? await o.draw(prompt, out) : (copyFileSync(pngPath, out), { seed: seed++ });
+      drawn.push({ prompt, out, seed: r.seed });
+      return r;
+    },
+    photoStyles: {
+      renderFile: async (b, st, ro) => {
+        rendered.push({ base: b, style: st.name, outDir: ro.outDir });
+        if (o.render) return o.render(b, ro.outDir);
+        return [1, 2].map((i) => { const p = join(ro.outDir, `slide-${i}.jpg`); copyFileSync(pngPath, p); return p; });
+      },
+    },
+    dir: tmp(),
+  });
+  if (o.noStyle) deletePhotoStyle(base.store, style.id);
+  const tick = async () => { await worker.tick(); await worker.idle(); };
+  return { ...base, worker, tick, style, drawn, rendered, subjects, recentSeen };
+}
+
+test("a Photo Style row draws a subject, styles it and posts it as a video", async () => {
+  const s = await drawSetup();
+  s.campaign({ photoStyle: s.style.id, sec: 7, sound: "pop", instructions: "A random dessert or flower. Never a person." });
+  await s.tick();
+  const t = s.only();
+  assert.equal(t.state, "reviewing", t.error ?? "");
+  assert.equal(s.drawn.length, 1);
+  assert.match(s.drawn[0].prompt, /^subject 1, /);
+  assert.match(s.drawn[0].prompt, /pure white background/);
+  assert.equal(s.rendered[0].base, s.drawn[0].out, "the style runs on the drawn image");
+  assert.equal(s.rendered[0].style, "BubbleWrap");
+  const c = t.choices as any;
+  assert.equal(c.subject, "subject 1");
+  assert.equal(c.seed, 100);
+  assert.equal(c.photos.items.length, 2);
+  assert.deepEqual(s.audio, [], "no voiceover or music");
+  await s.tick(); // the slideshow video is made and its review asked for
+  await s.reviews.tick();
+  const r = s.reviews.reviews.get(s.cs.task(t.id)!.reviewId!)!;
+  assert.equal(r.state, "pending", r.error ?? "");
+  assert.equal(r.subjectKind, "file", "posted as a video with the sound");
+  const { probe } = await import("../src/media.ts");
+  const p = await probe(r.masterPath!);
+  assert.ok(Math.abs(p.durationSec - 7) < 0.3, `the video is ${p.durationSec}s, not the row's 7`);
+});
+
+test("the writer is shown the campaign's recent subjects", async () => {
+  const s = await drawSetup();
+  const id = s.campaign({ photoStyle: s.style.id, sec: 7, sound: "pop", instructions: "flowers" });
+  s.cs.addTask({ campaignId: id, date: "2026-11-10", dayIndex: 2, instructionIndex: 0, copy: 0, kind: "make", choices: { subject: "red roses" } } as never);
+  await s.tick();
+  assert.deepEqual(s.recentSeen[0], ["red roses"]);
+});
+
+test("fails when its Photo Style was deleted", async () => {
+  const s = await drawSetup({ noStyle: true });
+  s.campaign({ photoStyle: s.style.id, sec: 7, sound: "pop", instructions: "flowers" });
+  await s.tick();
+  const t = s.only();
+  assert.equal(t.state, "failed");
+  assert.match(t.error!, /Photo Style was deleted/);
+  assert.equal(s.drawn.length, 0);
+});
+
+test("fails when no text-to-image model is set, saying so", async () => {
+  const { Fatal } = await import("../src/produce/adapters/errors.ts");
+  const s = await drawSetup({ draw: async () => { throw new Fatal("set a WanGP text-to-image model in Setup"); } });
+  s.campaign({ photoStyle: s.style.id, sec: 7, sound: "pop", instructions: "flowers" });
+  await s.tick();
+  const t = s.only();
+  assert.equal(t.state, "failed");
+  assert.match(t.error!, /set a WanGP text-to-image model in Setup/);
+});
+
+test("a draw failure fails the task and never uses tagged images", async () => {
+  const s = await drawSetup({ render: async () => { throw new Error("WanGP fell over"); } });
+  await s.image("front");
+  s.campaign({ photoStyle: s.style.id, sec: 7, sound: "pop", instructions: "flowers @front" });
+  await s.tick();
+  const t = s.only();
+  assert.equal(t.state, "failed");
+  assert.match(t.error!, /WanGP fell over/);
+  assert.equal((t.choices as any).photos, undefined, "no tagged image stands in");
+});
+
+test("redo makes a new subject and new images", async () => {
+  const s = await drawSetup();
+  s.campaign({ photoStyle: s.style.id, sec: 7, sound: "pop", instructions: "flowers" });
+  await s.tick();
+  await s.tick();
+  await s.reviews.tick();
+  const t = s.only();
+  const out = await s.reviews.redo(s.cs.task(t.id)!.reviewId!, { via: "window", reason: null, note: "try another" });
+  assert.ok(out.ok, out.message);
+  await s.tick(); // the redo is seen: back to the start
+  await s.tick(); // a new script, subject and drawing
+  const again = s.cs.task(t.id)!;
+  assert.equal(again.state, "reviewing", again.error ?? "");
+  assert.deepEqual(s.subjects, ["subject 1", "subject 2"]);
+  assert.equal(s.drawn.length, 2);
+  assert.notEqual(s.drawn[0].seed, s.drawn[1].seed);
+  assert.equal(s.rendered.length, 2);
+  assert.notEqual(s.rendered[0].outDir, s.rendered[1].outDir, "the first attempt's files aren't reused");
+  assert.equal((again.choices as any).subject, "subject 2");
+});

@@ -638,6 +638,13 @@ export class CampaignStore {
       .all(campaignId, date).map(toTask);
   }
 
+  /** The subjects a campaign's Photo Style posts drew, newest first, at most `limit` (what the next one must differ from). */
+  recentSubjects(campaignId: number, limit: number): string[] {
+    return (this.db
+      .prepare("SELECT json_extract(choices, '$.subject') AS s FROM campaign_tasks WHERE campaign_id = ? AND json_extract(choices, '$.subject') IS NOT NULL ORDER BY id DESC LIMIT ?")
+      .all(campaignId, limit) as { s: string }[]).map((r) => r.s);
+  }
+
   tasksIn(states: TaskState[]): CampaignTask[] {
     if (!states.length) return [];
     return this.db

@@ -93,3 +93,18 @@ test("cancelling or using an unknown job is a 404", async () => {
   const bad = await app.inject({ method: "POST", url: "/api/photo-styles/make", payload: { setId: 1, photoResourceId: 999, styleName: "x", prompt: "p", slides } });
   assert.equal(bad.statusCode, 400);
 });
+
+test("the server serves the Photo Style jobs it is given, so the campaigns' runner and the page share one", async () => {
+  const { buildServer } = await import("../src/server.ts");
+  const { Runner } = await import("../src/runner.ts");
+  const { publishers } = await import("../src/platforms/index.ts");
+  const { config } = await import("../src/config.ts");
+  const store = newStore();
+  const view = { id: "shared", state: "ready", progress: 1, error: null, notes: [], slides: 1, editReused: false };
+  const jobs = { get: (id: string) => (id === "shared" ? view : undefined) } as unknown as PhotoStyleJobs;
+  const app = buildServer(store, new Runner(store, publishers, tmp()), publishers, { photoStyleJobs: jobs });
+  const res = await app.inject({ method: "GET", url: "/api/photo-styles/jobs/shared", headers: { host: `localhost:${config.port}` } });
+  assert.equal(res.statusCode, 200, res.body);
+  assert.equal(res.json().id, "shared");
+  await app.close();
+});

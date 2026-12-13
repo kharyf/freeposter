@@ -33,6 +33,8 @@ import { CampaignStore } from "./campaigns/store.ts";
 import { buildServer, type ServerOptions } from "./server.ts";
 import { R2Host, r2Configured, sweepR2 } from "./hosting/r2.ts";
 import { PLATFORMS } from "./types.ts";
+import { PhotoStyleJobs } from "./photo-styles/jobs.ts";
+import { ResourceStore } from "./resources/store.ts";
 
 export interface RunningApp {
   stop(): Promise<void>;
@@ -125,7 +127,10 @@ export async function startApp(options: ServerOptions = {}): Promise<RunningApp>
     frames: (sourcePath) => sampleFrames(sourcePath),
   });
   // Campaigns: today's instructions become tasks, made by plain code and sent for review like everything else.
-  const campaigns = new CampaignWorker({ store, productions: producer, reviews, ai });
+  // One Photo Style runner for the Photo Styles page and the campaigns' drawn subjects, on the GPU lane.
+  const gpu = <T>(fn: () => Promise<T>, o: { signal: AbortSignal }) => producer.waitForGpu(fn, o);
+  const photoStyleJobs = new PhotoStyleJobs({ resources: new ResourceStore(store), gpu });
+  const campaigns = new CampaignWorker({ store, productions: producer, reviews, ai, photoStyles: photoStyleJobs, gpu });
   // Agent films: while Claude is connected, FreePoster starts Claude Code here for each open brief, on the GPU lane.
   const launcher = new AgentLauncher({ store, campaigns: campaigns.campaigns, run: runProgram, borrowGpu: (fn) => producer.borrowGpu(fn) });
   // Stop Campaign (for the launch's own campaign) and the kill switch end a running launch.
@@ -141,7 +146,7 @@ export async function startApp(options: ServerOptions = {}): Promise<RunningApp>
       console.error(`campaign rules: ${(err as Error).message}`);
     }
   };
-  const app = buildServer(store, runner, publishers, options, { intake, poll: () => watcher.poll(), sync: () => watcher.sync() }, ai, producer, { service: reviews }, campaigns);
+  const app = buildServer(store, runner, publishers, { ...options, photoStyleJobs }, { intake, poll: () => watcher.poll(), sync: () => watcher.sync() }, ai, producer, { service: reviews }, campaigns);
 
   try {
     await app.listen({ port: config.port, host: "127.0.0.1" });
