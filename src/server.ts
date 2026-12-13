@@ -18,6 +18,7 @@ import type { SignIn, Store } from "./db.ts";
 import { sendFile } from "./send-file.ts";
 import { registerResourceRoutes, setIdFrom } from "./resources/routes.ts";
 import { registerOverlayRoutes } from "./edit/overlays/routes.ts";
+import { registerGameplayRoutes, type VoiceStudioDeps } from "./edit/gameplay/routes.ts";
 import type { PhotoStyleJobs } from "./photo-styles/jobs.ts";
 import { registerPhotoStyleRoutes } from "./photo-styles/routes.ts";
 import { ResourceStore } from "./resources/store.ts";
@@ -78,6 +79,8 @@ export interface ServerOptions {
   showFolder?: (path: string) => void;
   /** The app's one Photo Style runner, shared with the campaign worker (two would each clear the other's job folders). */
   photoStyleJobs?: PhotoStyleJobs;
+  /** VoiceStudio for Pure Gameplay's voice (fixtures in tests); default: the CLI set in Setup */
+  voiceStudio?: VoiceStudioDeps;
 }
 
 /** How long the Editing Styles tab's note waits on one graphics tool's health check (tests shorten it). */
@@ -861,6 +864,7 @@ export function buildServer(store: Store, runner: Runner, publishers: Record<Pla
 
   registerResourceRoutes(app, store, resources);
   registerOverlayRoutes(app, store);
+  registerGameplayRoutes(app, store, options.voiceStudio);
   registerPhotoStyleRoutes(app, store, { resources, gpu: producer ? (fn, o) => producer.waitForGpu(fn, o) : (fn) => fn(), ...(options.photoStyleJobs ? { jobs: options.photoStyleJobs } : {}) });
 
   // ---- editing styles: the built-in ones and the ones the user adds, each with a thumbnail ----

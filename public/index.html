@@ -1768,6 +1768,9 @@ function stepHtml(step) {
       <h2 style="margin-top:16px">Sound library</h2>
       <p>The Sound picker in New Post and on campaign rows lists the audio files (MP3, WAV, M4A, AAC, OGG, FLAC) in a folder of yours, subfolders included. FreePoster comes with no sounds: use music and sounds you have the rights to post.</p>
       ${field("SOUNDS_DIR", "Sound library folder", "The full path, like C:\\Users\\you\\Music\\FreePoster Sounds. Blank: no sounds to pick from.")}
+      <h2 style="margin-top:16px">Pure Gameplay voice</h2>
+      <p>The Pure Gameplay editing style voices campaign videos with VoiceStudio's KittenTTS, whose model is licensed for commercial use (Apache-2.0). Tick the voices campaign rows and agents may use; the default is used when a row names none.</p>
+      <div id="gameplayVoice" class="muted">Checking VoiceStudio…</div>
       <details><summary>Advanced</summary><div class="grid2">
         ${field("HYPERFRAMES_CMD", "HyperFrames command", "Blank uses FreePoster's own copy (install it above).")}
         ${field("CPU_LANE_CONCURRENCY", "Shots rendered side by side", "default 2 (HyperFrames, Remotion, files, edits); WanGP and Blender always take turns on the GPU", "number")}
@@ -1842,7 +1845,7 @@ function renderSetup() {
     </div>`;
   renderStepList();
   if (step.id === "drive") { if (driveView) renderDrive(driveView); else void loadDrive(); }
-  if (step.id === "production") { void loadProductionHealth(); void loadWangpModels(); }
+  if (step.id === "production") { void loadProductionHealth(); void loadWangpModels(); void loadGameplayVoice(); }
 }
 
 /** The side list of steps and the dropdown that stands in for it in a narrow area. */
@@ -2080,6 +2083,42 @@ $("reviews").addEventListener("click", async (e) => {
   loadPosts();
 });
 
+/** Setup's Pure Gameplay voice block: VoiceStudio's state, KittenTTS's voices to allow, a default and a preview of each. */
+async function loadGameplayVoice() {
+  const box = $("gameplayVoice");
+  if (!box) return;
+  let v;
+  try {
+    const res = await fetch("/api/gameplay/voice");
+    if (!res.ok) throw new Error((await res.json()).error ?? res.statusText);
+    v = await res.json();
+  } catch (err) {
+    box.innerHTML = `<span class="check-bad">✗ ${esc(err.message)}</span>`;
+    return;
+  }
+  const up = "url" in v.status;
+  const line = (ok, label, detail) => `<div>${ok ? `<span class="check-ok">✓</span>` : `<span class="check-bad">✗</span>`} ${esc(label)}${detail ? `: ${esc(detail)}` : ""}</div>`;
+  box.classList.remove("muted");
+  box.innerHTML = line(up, "VoiceStudio", up ? v.status.url : v.status.problem)
+    + line(v.ready.ok, "KittenTTS", v.ready.ok ? `ready (${v.ready.license})` : v.ready.problem)
+    + (up && !v.ready.ok && /isn't installed/.test(v.ready.problem) ? `<p><button type="button" data-produce="gameplay-install">Install KittenTTS (about 80 MB) and accept its Apache-2.0 license</button></p>` : "")
+    + (v.presets.length ? `<table style="margin-top:8px"><tr><th>Use</th><th>Default</th><th>Voice</th><th></th></tr>${v.presets.map((p) => `<tr>
+        <td><input type="checkbox" data-gameplay-voice="${esc(p)}" ${v.voices.includes(p) ? "checked" : ""} aria-label="Use ${esc(p)}"></td>
+        <td><input type="radio" name="gameplayDefault" value="${esc(p)}" ${v.defaultVoice === p ? "checked" : ""} aria-label="${esc(p)} is the default"></td>
+        <td>${esc(p)}</td>
+        <td><button type="button" data-produce="gameplay-preview" data-voice="${esc(p)}" aria-label="Hear ${esc(p)}">▶</button></td></tr>`).join("")}</table>
+      <p><button type="button" data-produce="gameplay-save">Save voices</button> <span id="gameplaySaved"></span></p>` : "")
+    + `<details><summary>VoiceStudio command-line tool</summary><div class="field"><label for="gameplayCli">Path to voicestudio.exe</label>
+        <input id="gameplayCli" value="${esc(v.cliPath)}" autocomplete="off" spellcheck="false">
+        <div class="hint">Blank uses where VoiceStudio installs it.</div></div>
+        <button type="button" data-produce="gameplay-cli">Save path</button></details>`;
+}
+
+async function saveGameplayVoice(body) {
+  const res = await fetch("/api/gameplay/voice", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  if (!res.ok) throw new Error((await res.json()).error);
+}
+
 async function produceAction(button) {
   const action = button.dataset.produce;
   button.disabled = true;
@@ -2098,6 +2137,26 @@ async function produceAction(button) {
       settings = await saved.json();
       const res = await fetch("/api/notify/test", { method: "POST" });
       $("webhookTest").innerHTML = res.ok ? `<span class="check-ok">✓ delivered</span>` : `<span class="check-bad">✗ ${esc((await res.json()).error)}</span>`;
+    } else if (action === "gameplay-preview") {
+      const res = await fetch("/api/gameplay/voice/preview", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ voice: button.dataset.voice }) });
+      if (!res.ok) throw new Error((await res.json()).error);
+      const url = URL.createObjectURL(await res.blob());
+      const audio = new Audio(url);
+      audio.addEventListener("ended", () => URL.revokeObjectURL(url));
+      await audio.play();
+    } else if (action === "gameplay-save") {
+      const voices = [...$("gameplayVoice").querySelectorAll("[data-gameplay-voice]:checked")].map((c) => c.dataset.gameplayVoice);
+      const defaultVoice = $("gameplayVoice").querySelector("input[name=gameplayDefault]:checked")?.value;
+      await saveGameplayVoice({ voices, defaultVoice });
+      $("gameplaySaved").innerHTML = `<span class="check-ok">✓ saved</span>`;
+    } else if (action === "gameplay-cli") {
+      await saveGameplayVoice({ cliPath: $("gameplayCli").value });
+      await loadGameplayVoice();
+    } else if (action === "gameplay-install") {
+      button.textContent = "Installing KittenTTS…";
+      const res = await fetch("/api/gameplay/voice/install", { method: "POST" });
+      if (!res.ok) throw new Error((await res.json()).error);
+      await loadGameplayVoice();
     }
   } catch (err) {
     $("setupError").innerHTML = `<div class="banner err" style="margin:16px 0 0">${esc(err.message)}</div>`;
