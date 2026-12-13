@@ -11,8 +11,8 @@ export interface Script { lines: string[]; shots: { prompt: string; sec: number 
 /** A null part was left out on purpose (the row picked None): the script is written without it. */
 export interface ScriptChoice { hook: LibraryEntry | null; angle: LibraryEntry | null; cta: LibraryEntry | null }
 
-const NO_HOOK = "No hook: open however suits the video.";
-const NO_CTA = "No call to action: the script and caption ask nothing of the viewer and contain no link.";
+export const NO_HOOK = "No hook: open however suits the video.";
+export const NO_CTA = "No call to action: the script and caption ask nothing of the viewer and contain no link.";
 /** Words that mean a person is in the picture: a Photo Style row's subject never shows one. */
 export const PERSON_WORDS = /\b(person|people|man|woman|girl|boy|child|face|selfie|celebrity|actor|actress|singer|model)\b/i;
 const SUBJECT_ASK = `Also write "subject": one short visual description of a single thing to photograph, following the owner's instructions (kind plus specifics: colour, variety, arrangement, angle). Never a person, a face, a body part or a real name. Make it look clearly different from these recent subjects:`;
@@ -121,13 +121,12 @@ export function foreignLinks(texts: unknown[], own: { hook: string; angle: strin
 /** Whether a caption carries the CTA's link, read as a viewer reads it. */
 export const hasLink = (caption: string, url: string) => linksIn(caption).some((m) => normUrl(m) === normUrl(url));
 
-export function checkScript(s: Script, choice: ScriptChoice, targetSec?: number, opts: { subject?: boolean } = {}): string[] {
-  const { maxLines: MAX_LINES, maxShots: MAX_SHOTS, minTotal: MIN_TOTAL_SEC, maxTotal: MAX_TOTAL_SEC } = scriptLimits(targetSec);
+/**
+ * The rules every spoken campaign script keeps: no empty line and none starting with "#", the hook opens, the CTA
+ * closes, the only link anywhere (the lines, the caption, the title and `also`) is the CTA's, and the caption has it.
+ */
+export function checkSpoken(lines: unknown[], extra: { caption: string; title: string; also: string[] }, choice: ScriptChoice): string[] {
   const problems: string[] = [];
-  const lines = Array.isArray(s.lines) ? s.lines : [];
-  const shots = Array.isArray(s.shots) ? s.shots : [];
-  if (!lines.length) problems.push("the script has no lines");
-  if (lines.length > MAX_LINES) problems.push(`the script has ${lines.length} lines; at most ${MAX_LINES}`);
   lines.forEach((l, i) => {
     if (typeof l !== "string" || !l.trim()) problems.push(`line ${i + 1} is empty`);
     else if (l.trimStart().startsWith("#")) problems.push(`line ${i + 1} starts with "#"; no line may`);
@@ -143,9 +142,20 @@ export function checkScript(s: Script, choice: ScriptChoice, targetSec?: number,
     else if (!` ${last} `.includes(` ${cta} `)) problems.push(`the last line must contain the call to action: "${choice.cta.text}"`);
   }
   const ctaUrl = choice.cta?.url ?? null;
-  problems.push(...foreignLinks([...lines, s.caption ?? "", s.title ?? "", s.musicPrompt ?? "", ...shots.map((sh) => sh?.prompt ?? "")],
+  problems.push(...foreignLinks([...lines, extra.caption ?? "", extra.title ?? "", ...extra.also],
     { hook: choice.hook?.text ?? "", angle: choice.angle?.text ?? "", cta: choice.cta?.text ?? "", url: ctaUrl }));
-  if (ctaUrl && !hasLink(String(s.caption ?? ""), ctaUrl)) problems.push(`the caption must contain the link ${ctaUrl}`);
+  if (ctaUrl && !hasLink(String(extra.caption ?? ""), ctaUrl)) problems.push(`the caption must contain the link ${ctaUrl}`);
+  return problems;
+}
+
+export function checkScript(s: Script, choice: ScriptChoice, targetSec?: number, opts: { subject?: boolean } = {}): string[] {
+  const { maxLines: MAX_LINES, maxShots: MAX_SHOTS, minTotal: MIN_TOTAL_SEC, maxTotal: MAX_TOTAL_SEC } = scriptLimits(targetSec);
+  const problems: string[] = [];
+  const lines = Array.isArray(s.lines) ? s.lines : [];
+  const shots = Array.isArray(s.shots) ? s.shots : [];
+  if (!lines.length) problems.push("the script has no lines");
+  if (lines.length > MAX_LINES) problems.push(`the script has ${lines.length} lines; at most ${MAX_LINES}`);
+  problems.push(...checkSpoken(lines, { caption: s.caption, title: s.title, also: [s.musicPrompt ?? "", ...shots.map((sh) => sh?.prompt ?? "")] }, choice));
   if (shots.length < 1 || shots.length > MAX_SHOTS) problems.push(`there must be 1 to ${MAX_SHOTS} shots (got ${shots.length})`);
   let total = 0;
   shots.forEach((sh, i) => {
