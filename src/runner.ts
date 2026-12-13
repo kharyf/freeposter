@@ -9,6 +9,7 @@ import { StillProcessing, type PhotoPublishContext, type Publisher } from "./pla
 import { R2Host, r2Configured } from "./hosting/r2.ts";
 import { preparePhoto, PULLS_BY_URL } from "./photos.ts";
 import { hashFile } from "./review/media.ts";
+import { visibilityOf, type PhonePosterRequest, type PhonePosterResult } from "./phoneposter.ts";
 import type { Account, Job, Platform, Post } from "./types.ts";
 
 export const MAX_ATTEMPTS = 6;
@@ -32,6 +33,13 @@ export class Runner {
   host: Pick<R2Host, "put" | "remove">;
   /** called once a job is published (the metrics poller schedules its first look) */
   onPublished: (jobId: number) => void = () => {};
+  /**
+   * PhonePoster (posting through the phone): `uses` says whether a post's campaign has Use PhonePoster on, `post`
+   * runs PhonePoster for one post. Null: every post goes through the platforms' APIs.
+   */
+  phonePoster: { uses: (postId: number) => boolean; post: (r: PhonePosterRequest) => Promise<PhonePosterResult> } | null = null;
+  /** One phone posts one video at a time, whatever the platform. */
+  phoneBusy = false;
 
   constructor(store: Store, publishers: Record<Platform, Publisher>, rendersDir = join(dataDir, "renders"), host: Pick<R2Host, "put" | "remove"> = new R2Host()) {
     this.store = store;
@@ -56,18 +64,42 @@ export class Runner {
     clearTimeout(this.timer);
   }
 
-  /** Starts every due job, one at a time per platform; different platforms run in parallel. */
+  /**
+   * Starts every due job, one at a time per platform; different platforms run in parallel. PhonePoster jobs also
+   * take the phone: while one runs, the others wait.
+   */
   tick(): Promise<void>[] {
     const started: Promise<void>[] = [];
+    let skip = this.waitingForPhone();
     for (;;) {
-      const job = this.store.claimNextJob(this.busy);
+      const job = this.store.claimNextJob(this.busy, skip);
       if (!job) return started;
+      const phone = this.isPhoneJob(job);
       this.busy.add(job.platform);
-      started.push(this.run(job).finally(() => {
+      if (phone) this.phoneBusy = true;
+      started.push(this.run(job, phone).finally(() => {
         this.busy.delete(job.platform);
+        if (phone) this.phoneBusy = false;
         this.notePostDone(job.postId);
       }));
+      if (phone) skip = this.waitingForPhone();
     }
+  }
+
+  /**
+   * Whether a job posts through PhonePoster: one PhonePoster has already tried always does (its ref is in its
+   * progress, so a toggle switched off since can't send it to the API too); one not started yet does when its
+   * post's campaign has Use PhonePoster on now.
+   */
+  isPhoneJob(job: Pick<Job, "postId" | "progress">): boolean {
+    if (typeof job.progress.phoneposter === "string") return true;
+    return Object.keys(job.progress).length === 0 && Boolean(this.phonePoster?.uses(job.postId));
+  }
+
+  /** The due PhonePoster jobs, while the phone is busy (none otherwise). */
+  private waitingForPhone(): Set<number> {
+    if (!this.phoneBusy) return new Set();
+    return new Set(this.store.dueJobs().filter((j) => this.isPhoneJob(j)).map((j) => j.id));
   }
 
   /** Once every account of a post has published or failed, tells the webhook (once per post). */
@@ -80,7 +112,7 @@ export class Runner {
       `Post ${postId} finished: ${ok} of ${results.length} account${results.length === 1 ? "" : "s"} published.`);
   }
 
-  async run(job: Job): Promise<void> {
+  async run(job: Job, phone = this.isPhoneJob(job)): Promise<void> {
     const publisher = this.publishers[job.platform];
     const post = this.store.post(job.postId)!;
     let account = this.store.account(job.accountId);
@@ -99,23 +131,18 @@ export class Runner {
             error: `daily cap of ${cap} posts reached; will post at ${new Date(at).toLocaleString()}`,
           });
         }
-        const reason = publisher.validate(post, account);
-        if (reason) throw new FatalError(reason);
+        // The API's own rules (tokens, privacy choices, caption limits) don't apply to the phone.
+        if (!phone) {
+          const reason = publisher.validate(post, account);
+          if (reason) throw new FatalError(reason);
+        }
       }
 
+      if (phone) return await this.runPhone(job, post, account, publisher);
       if (post.photos) return await this.runPhotos(job, post, account, publisher);
 
-      const video = await this.renderFor(post);
+      const video = await this.videoFor(job, post, account, publisher);
       const { durationSec } = video.probe;
-      // What this job uploads, recorded before a byte is sent: the audit compares it with what was approved.
-      this.store.recordUpload(job.id, video.sha256);
-      const max = publisher.maxDurationSec(account);
-      if (durationSec > max + 0.05) {
-        throw new FatalError(`${publisher.label} accepts up to ${max}s; this video is ${durationSec.toFixed(1)}s`);
-      }
-      if (durationSec < publisher.minDurationSec) {
-        throw new FatalError(`${publisher.label} needs at least ${publisher.minDurationSec}s; this video is ${durationSec.toFixed(1)}s`);
-      }
 
       account = await this.freshAccount(account);
       const progress = { ...job.progress };
@@ -139,6 +166,62 @@ export class Runner {
       this.published(job, await this.withAuthRetry(job, ctx, () => publisher.publish(ctx)));
     } catch (err) {
       this.handleFailure(job, err as Error);
+    }
+  }
+
+  /** The video a job uploads, recorded before a byte is sent (the audit compares it with what was approved) and checked against the platform's length limits. */
+  private async videoFor(job: Job, post: Post, account: Account, publisher: Publisher) {
+    const video = await this.renderFor(post);
+    const { durationSec } = video.probe;
+    this.store.recordUpload(job.id, video.sha256);
+    const max = publisher.maxDurationSec(account);
+    if (durationSec > max + 0.05) {
+      throw new FatalError(`${publisher.label} accepts up to ${max}s; this video is ${durationSec.toFixed(1)}s`);
+    }
+    if (durationSec < publisher.minDurationSec) {
+      throw new FatalError(`${publisher.label} needs at least ${publisher.minDurationSec}s; this video is ${durationSec.toFixed(1)}s`);
+    }
+    return video;
+  }
+
+  /**
+   * A job of a post whose campaign has Use PhonePoster on: PhonePoster posts it from the phone. Its ref (this job)
+   * goes into the job's progress before PhonePoster runs, so the job stays with PhonePoster, and PhonePoster never
+   * posts the same ref twice: Retry here answers with what already happened, or tries again only a post that never
+   * reached the Post button. Errors go to run()'s handler.
+   */
+  private async runPhone(job: Job, post: Post, account: Account, publisher: Publisher): Promise<void> {
+    if (post.photos) throw new FatalError("PhonePoster can't post photos yet");
+    if (!this.phonePoster) throw new FatalError("PhonePoster isn't set up in this FreePoster");
+    const video = await this.videoFor(job, post, account, publisher);
+    const ref = `freeposter-job-${job.id}`;
+    this.store.saveProgress(job.id, { phoneposter: ref });
+    log(job, `posting through PhonePoster (${ref})`);
+    const r = await this.phonePoster.post({
+      videoPath: video.path, platform: job.platform, account: account.name, caption: post.caption,
+      visibility: visibilityOf(post.tiktok?.privacyLevel), allowComments: !(post.tiktok?.disableComment ?? false), ref,
+    });
+    const said = r.error ? ` (${r.error})` : "";
+    switch (r.outcome) {
+      case "posted":
+      case "dry_run_ok": {
+        // Published, with PhonePoster's link when it could read one. Not handed to onPublished: the metrics poller
+        // reads posts through the platform API, which knows nothing of a post made on the phone.
+        const note = r.url ? undefined : `Posted through PhonePoster, but its link couldn't be read: ${r.urlError ?? "no reason given"}`;
+        log(job, `published through PhonePoster ${r.url ?? "(no link)"}`);
+        return this.store.finishJob(job.id, "published", { resultUrl: r.url ?? "", error: note });
+      }
+      case "paused":
+        throw new StillProcessing(`Waiting: PhonePoster has a post it can't tell went out (${r.blockingJobId ?? "unknown job"}) to settle first; check TikTok, then run phoneposter resolve ${r.blockingJobId ?? "<job>"} posted|retry`, 5 * 60_000);
+      case "unknown":
+        throw new FatalError(r.jobId
+          ? `PhonePoster can't tell whether ${publisher.label} got this video. Check ${account.name}, then run phoneposter resolve ${r.jobId} posted (or retry) in the PhonePoster folder, and press Retry here.${said}`
+          : `PhonePoster can't tell whether ${publisher.label} got this video${said}`);
+      case "failed":
+        if (r.retryable) throw new RetryableError(`PhonePoster couldn't post it${said}`);
+        throw new FatalError(`PhonePoster couldn't post it${said}`);
+      default:
+        throw new FatalError(r.error ?? `PhonePoster refused it (${r.outcome})`);
     }
   }
 

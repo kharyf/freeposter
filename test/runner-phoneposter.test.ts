@@ -1,0 +1,168 @@
+import "./isolated-home.ts";
+import assert from "node:assert/strict";
+import { before, test } from "node:test";
+import type { Publisher, PublishContext } from "../src/platforms/base.ts";
+import type { PhonePosterRequest, PhonePosterResult } from "../src/phoneposter.ts";
+import { Runner } from "../src/runner.ts";
+import type { Platform, TikTokOptions } from "../src/types.ts";
+import { account, newStore, sha256, tmp, verticalSilent } from "./helpers.ts";
+
+let video: string;
+let dir: string;
+before(() => {
+  dir = tmp();
+  video = verticalSilent(dir);
+});
+
+const TIKTOK: TikTokOptions = { privacyLevel: "SELF_ONLY", disableComment: true, disableDuet: false, disableStitch: false, brandContent: false, brandOrganic: false };
+
+function publisher(platform: Platform, calls: string[]): Publisher {
+  return {
+    platform, label: platform, analyticsScopes: [], minDurationSec: 1, maxDurationSec: () => 60, validate: () => null,
+    authorizeUrl: () => "", exchangeCode: async () => [],
+    refresh: async () => ({ accessToken: "a", refreshToken: "r", expiresAt: Date.now() + 3_600_000, refreshExpiresAt: null }),
+    publish: async (_ctx: PublishContext) => { calls.push(platform); return { url: `https://${platform}.example/api` }; },
+  };
+}
+
+const answer = (over: Partial<PhonePosterResult>): PhonePosterResult =>
+  ({ outcome: "posted", jobId: "pp1", url: "https://vm.tiktok.com/x/", urlError: null, error: null, retryable: false, blockingJobId: null, ...over });
+
+/** A runner with TikTok and X accounts, a fake PhonePoster and a switch saying which posts use it. */
+function setup(reply: (r: PhonePosterRequest) => Promise<PhonePosterResult> | PhonePosterResult) {
+  const store = newStore();
+  const tiktok = store.upsertAccount(account("tiktok"));
+  const x = store.upsertAccount(account("x"));
+  const apiCalls: string[] = [];
+  const runner = new Runner(store, { tiktok: publisher("tiktok", apiCalls), x: publisher("x", apiCalls) } as Record<Platform, Publisher>, dir);
+  const requests: PhonePosterRequest[] = [];
+  const toggle = { on: true };
+  runner.phonePoster = { uses: () => toggle.on, post: async (r) => (requests.push(r), reply(r)) };
+  let published = 0;
+  runner.onPublished = () => { published++; };
+  const queue = (opts: { photos?: boolean; accounts?: number[] } = {}) => store.createPost({
+    caption: 'say "hi" 🔥', title: "", sourcePath: video, sha256: sha256(video), tiktok: TIKTOK,
+    ...(opts.photos ? { photos: { items: [{ path: video, sha256: sha256(video) }] } } : {}),
+  } as never, opts.accounts ?? [tiktok.id]);
+  const runDue = async () => {
+    store.db.prepare("UPDATE jobs SET next_run_at = 0 WHERE state IN ('retry','queued')").run();
+    await Promise.all(runner.tick());
+  };
+  const job = (postId: number) => store.jobsForPost(postId)[0];
+  return { store, runner, requests, apiCalls, toggle, queue, runDue, job, published: () => published, tiktok, x };
+}
+
+test("a PhonePoster job is published with PhonePoster's link, never through the API", async () => {
+  const s = setup(() => answer({}));
+  const postId = s.queue();
+  await s.runDue();
+  const j = s.job(postId);
+  assert.equal(j.state, "published");
+  assert.equal(j.resultUrl, "https://vm.tiktok.com/x/");
+  assert.deepEqual(s.apiCalls, []);
+  assert.equal(s.requests.length, 1);
+  assert.deepEqual({ ...s.requests[0], videoPath: undefined }, {
+    videoPath: undefined, platform: "tiktok", account: "@tiktokuser", caption: 'say "hi" 🔥', visibility: "private", allowComments: false, ref: `freeposter-job-${j.id}`,
+  });
+  assert.equal(s.published(), 0, "no analytics polling for a phone post");
+});
+
+test("posted without a link publishes with a note saying why", async () => {
+  const s = setup(() => answer({ url: null, urlError: "no link on screen" }));
+  const postId = s.queue();
+  await s.runDue();
+  const j = s.job(postId);
+  assert.equal(j.state, "published");
+  assert.equal(j.resultUrl, "");
+  assert.match(j.error!, /no link on screen/);
+});
+
+test("unknown fails without a retry and says how to settle it", async () => {
+  const s = setup(() => answer({ outcome: "unknown", jobId: "ab12", url: null, error: "TikTok did not confirm" }));
+  const postId = s.queue();
+  await s.runDue();
+  const j = s.job(postId);
+  assert.equal(j.state, "failed");
+  assert.match(j.error!, /phoneposter resolve ab12 posted/);
+  await s.runDue();
+  assert.equal(s.requests.length, 1, "never tried again on its own");
+});
+
+test("paused waits five minutes without using an attempt", async () => {
+  const s = setup(() => answer({ outcome: "paused", jobId: null, url: null, blockingJobId: "zz99", retryable: true }));
+  const postId = s.queue();
+  const before = Date.now();
+  await s.runDue();
+  const j = s.job(postId);
+  assert.equal(j.state, "retry");
+  assert.equal(j.attempts, 0);
+  assert.ok(j.nextRunAt >= before + 299_000 && j.nextRunAt <= Date.now() + 301_000);
+  assert.match(j.error!, /zz99/);
+});
+
+test("a retryable failure is retried; rejected and unsupported fail", async () => {
+  for (const [reply, state] of [
+    [answer({ outcome: "failed", retryable: true, url: null, error: "phone locked" }), "retry"],
+    [answer({ outcome: "rejected", url: null, error: "@tiktokuser is not one of the configured accounts" }), "failed"],
+    [answer({ outcome: "unsupported", url: null, error: "PhonePoster can't post to x yet" }), "failed"],
+  ] as const) {
+    const s = setup(() => reply);
+    const postId = s.queue();
+    await s.runDue();
+    assert.equal(s.job(postId).state, state, reply.outcome);
+    assert.match(s.job(postId).error!, new RegExp(reply.error!.slice(0, 12)));
+  }
+});
+
+test("a photo post on a PhonePoster campaign fails", async () => {
+  const s = setup(() => answer({}));
+  const postId = s.queue({ photos: true });
+  await s.runDue();
+  assert.equal(s.job(postId).state, "failed");
+  assert.match(s.job(postId).error!, /PhonePoster can't post photos yet/);
+  assert.equal(s.requests.length, 0);
+});
+
+test("a job PhonePoster already tried stays with PhonePoster after the toggle goes off", async () => {
+  const s = setup(() => answer({ outcome: "failed", retryable: true, url: null, error: "phone locked" }));
+  const postId = s.queue();
+  await s.runDue();
+  assert.equal(s.job(postId).state, "retry");
+  s.toggle.on = false;
+  await s.runDue();
+  assert.equal(s.requests.length, 2);
+  assert.equal(s.requests[1].ref, s.requests[0].ref, "the same ref, so PhonePoster can't post it twice");
+  assert.deepEqual(s.apiCalls, []);
+});
+
+test("posts not on a PhonePoster campaign use the platform's API", async () => {
+  const s = setup(() => answer({}));
+  s.toggle.on = false;
+  const postId = s.queue();
+  await s.runDue();
+  assert.equal(s.job(postId).state, "published");
+  assert.deepEqual(s.apiCalls, ["tiktok"]);
+  assert.equal(s.requests.length, 0);
+});
+
+test("only one PhonePoster job runs at a time, across platforms", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  const s = setup(async () => (await gate, answer({})));
+  const a = s.queue({ accounts: [s.tiktok.id] });
+  const b = s.queue({ accounts: [s.x.id] });
+  s.store.db.prepare("UPDATE jobs SET next_run_at = 0").run();
+  const started = s.runner.tick();
+  for (const end = Date.now() + 20_000; s.requests.length === 0 && Date.now() < end;) await new Promise((r) => setTimeout(r, 10));
+  assert.equal(s.requests.length, 1);
+  const second = s.requests[0].platform === "tiktok" ? b : a;
+  assert.equal(s.job(second).state, "queued", "the second waits for the phone");
+  assert.equal(s.runner.tick().length, 0, "a later tick doesn't start it either");
+  release();
+  await Promise.all(started);
+  s.store.db.prepare("UPDATE jobs SET next_run_at = 0 WHERE state = 'queued'").run();
+  await Promise.all(s.runner.tick());
+  assert.equal(s.requests.length, 2);
+  assert.equal(s.job(a).state, "published");
+  assert.equal(s.job(b).state, "published");
+});

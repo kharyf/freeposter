@@ -479,8 +479,10 @@ export class Store {
   }
 
   /** Atomically claims the next due job, skipping platforms already busy and posts still waiting for their caption. */
-  claimNextJob(busy: Set<Platform>): Job | undefined {
+  /** Claims the next due job, skipping busy platforms and the jobs in `skip` (ids). */
+  claimNextJob(busy: Set<Platform>, skip: ReadonlySet<number> = new Set()): Job | undefined {
     const placeholders = [...busy].map(() => "?").join(",");
+    const skipped = [...skip].map(() => "?").join(",");
     const row = this.db
       .prepare(
         `UPDATE jobs SET state = 'running', attempts = attempts + 1, updated_at = ?
@@ -489,10 +491,11 @@ export class Store {
            WHERE state IN ('queued', 'retry', 'waiting_quota') AND next_run_at <= ?
            AND post_id NOT IN (SELECT id FROM posts WHERE caption_topic IS NOT NULL)
            ${busy.size ? `AND platform NOT IN (${placeholders})` : ""}
+           ${skip.size ? `AND id NOT IN (${skipped})` : ""}
            ORDER BY next_run_at LIMIT 1)
          RETURNING *`,
       )
-      .get(Date.now(), Date.now(), ...busy);
+      .get(Date.now(), Date.now(), ...busy, ...skip);
     return row ? toJob(row) : undefined;
   }
 
@@ -540,6 +543,17 @@ export class Store {
   /** The hash of the file a job is about to upload (the audit compares it with what was approved). */
   recordUpload(jobId: number, sha256: string) {
     this.db.prepare("UPDATE jobs SET uploaded_sha256 = ? WHERE id = ?").run(sha256, jobId);
+  }
+
+  /** The jobs claimNextJob could claim now (its due-and-waiting rule), for a caller deciding which to skip. */
+  dueJobs(): Pick<Job, "id" | "postId" | "progress">[] {
+    return (this.db
+      .prepare(
+        `SELECT id, post_id, progress FROM jobs WHERE state IN ('queued', 'retry', 'waiting_quota') AND next_run_at <= ?
+         AND post_id NOT IN (SELECT id FROM posts WHERE caption_topic IS NOT NULL)`,
+      )
+      .all(Date.now()) as { id: number; post_id: number; progress: string }[])
+      .map((r) => ({ id: r.id, postId: r.post_id, progress: JSON.parse(r.progress) as Record<string, unknown> }));
   }
 
   /** Waiting-for-quota jobs don't consume attempts. */

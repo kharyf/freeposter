@@ -28,6 +28,8 @@ import { ProductionWorker } from "./produce/worker.ts";
 import { ReviewService } from "./review/service.ts";
 import { ReviewStore } from "./review/store.ts";
 import { Runner } from "./runner.ts";
+import { postViaPhonePoster } from "./phoneposter.ts";
+import { CampaignStore } from "./campaigns/store.ts";
 import { buildServer, type ServerOptions } from "./server.ts";
 import { R2Host, r2Configured, sweepR2 } from "./hosting/r2.ts";
 import { PLATFORMS } from "./types.ts";
@@ -67,6 +69,9 @@ export async function startApp(options: ServerOptions = {}): Promise<RunningApp>
   // A published job starts its metrics polling and, for a recorded video, its labels (never affecting publishing,
   // and neither stopping the other).
   runner.onPublished = (jobId) => { void onPublished({ store, ai, schedule: (id) => poller.schedule(id) }, jobId); };
+  // A campaign with Use PhonePoster on posts every video through PhonePoster (the phone), not the platforms' APIs.
+  let phoneCampaigns: CampaignStore | undefined;
+  runner.phonePoster = { uses: (postId) => (phoneCampaigns ??= new CampaignStore(store)).usesPhonePoster(postId), post: (r) => postViaPhonePoster(r) };
   // Posts published before labels existed (or whose labelling never finished) get a bare row, so Analytics shows them.
   try {
     const added = backfillLabels(store);
