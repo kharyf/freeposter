@@ -7,7 +7,11 @@ import type { LibraryEntry } from "./store.ts";
 import { TLDS } from "./tlds.ts";
 
 export interface Script { lines: string[]; shots: { prompt: string; sec: number }[]; caption: string; title: string; musicPrompt: string }
-export interface ScriptChoice { hook: LibraryEntry; angle: LibraryEntry; cta: LibraryEntry }
+/** A null part was left out on purpose (the row picked None): the script is written without it. */
+export interface ScriptChoice { hook: LibraryEntry | null; angle: LibraryEntry | null; cta: LibraryEntry | null }
+
+const NO_HOOK = "No hook: open however suits the video.";
+const NO_CTA = "No call to action: the script and caption ask nothing of the viewer and contain no link.";
 
 const MIN_SHOT_SEC = 2;
 const MAX_SHOT_SEC = 10;
@@ -56,6 +60,7 @@ Rules:
 - The only link anywhere (script lines and caption) is the CTA's link, and the caption contains it.
 - At most ${l.maxLines} lines; no line starts with "#"; no line is empty.
 - 1 to ${l.maxShots} shots, each ${MIN_SHOT_SEC} to ${MAX_SHOT_SEC} seconds, ${l.minTotal} to ${l.maxTotal} seconds in all.
+- When the brief says there is no hook or no call to action, the rules about it don't apply, and nothing stands in for it.
 - When the brief gives the owner's instructions, follow them, unless they break one of these rules.
 - When the brief gives a target length, the shots' total should be close to it. Each shot prompt describes one moving scene to generate, in plain visual terms, with no text on screen.
 - musicPrompt describes an instrumental soundtrack. title is a short name for the video.`;
@@ -123,17 +128,20 @@ export function checkScript(s: Script, choice: ScriptChoice, targetSec?: number)
     if (typeof l !== "string" || !l.trim()) problems.push(`line ${i + 1} is empty`);
     else if (l.trimStart().startsWith("#")) problems.push(`line ${i + 1} starts with "#"; no line may`);
   });
-  if (lines.length) {
+  if (lines.length && choice.hook) {
     const hook = normalize(choice.hook.text), first = normalize(String(lines[0]));
     if (!hook) problems.push("the hook has no words, so the first line can't start with it");
     else if (first !== hook && !first.startsWith(`${hook} `)) problems.push(`the first line must start with the hook: "${choice.hook.text}"`);
+  }
+  if (lines.length && choice.cta) {
     const cta = normalize(choice.cta.text), last = normalize(String(lines[lines.length - 1]));
     if (!cta) problems.push("the call to action has no words, so the last line can't contain it");
     else if (!` ${last} `.includes(` ${cta} `)) problems.push(`the last line must contain the call to action: "${choice.cta.text}"`);
   }
+  const ctaUrl = choice.cta?.url ?? null;
   problems.push(...foreignLinks([...lines, s.caption ?? "", s.title ?? "", s.musicPrompt ?? "", ...shots.map((sh) => sh?.prompt ?? "")],
-    { hook: choice.hook.text, angle: choice.angle.text, cta: choice.cta.text, url: choice.cta.url ?? null }));
-  if (choice.cta.url && !hasLink(String(s.caption ?? ""), choice.cta.url)) problems.push(`the caption must contain the link ${choice.cta.url}`);
+    { hook: choice.hook?.text ?? "", angle: choice.angle?.text ?? "", cta: choice.cta?.text ?? "", url: ctaUrl }));
+  if (ctaUrl && !hasLink(String(s.caption ?? ""), ctaUrl)) problems.push(`the caption must contain the link ${ctaUrl}`);
   if (shots.length < 1 || shots.length > MAX_SHOTS) problems.push(`there must be 1 to ${MAX_SHOTS} shots (got ${shots.length})`);
   let total = 0;
   shots.forEach((sh, i) => {
@@ -156,10 +164,10 @@ export async function writeScript(deps: { ai: AiService }, choice: ScriptChoice,
   const { hook, angle, cta } = choice;
   const SYSTEM = system(scriptLimits(targetSec));
   const brief = [
-    `Hook: ${hook.text}`,
-    `Angle: ${angle.text}`,
-    `CTA (spoken call): ${cta.text}`,
-    cta.url ? `CTA link: ${cta.url}` : "The CTA has no link; the script and caption contain no link.",
+    hook ? `Hook: ${hook.text}` : NO_HOOK,
+    angle ? `Angle: ${angle.text}` : "",
+    cta ? `CTA (spoken call): ${cta.text}` : NO_CTA,
+    !cta ? "" : cta.url ? `CTA link: ${cta.url}` : "The CTA has no link; the script and caption contain no link.",
     targetSec ? `Target length: about ${targetSec} seconds (make the shots add up close to that).` : "",
     instructions?.trim() ? `The owner's instructions for this video:\n${instructions.trim()}` : "",
   ].filter(Boolean).join("\n");

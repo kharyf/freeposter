@@ -237,3 +237,34 @@ test("a Create row's instructions are in the brief", async () => {
   await writeScript({ ai: plain.ai }, choice);
   assert.doesNotMatch(plain.asked[0].prompt, /instructions/);
 });
+
+test("with no hook the brief says so and the first line isn't checked", async () => {
+  const none = { ...choice, hook: null };
+  const s = good();
+  s.lines = ["Anything at all opens this one.", ...s.lines.slice(1)];
+  assert.deepEqual(checkScript(s, none), []);
+  const { ai, asked } = fakeAi([s]);
+  await writeScript({ ai }, none);
+  assert.match(asked[0].prompt, /No hook: open however suits the video\./);
+  assert.doesNotMatch(asked[0].prompt, /^Hook:/m);
+});
+
+test("with no CTA the caption carries no call to action or link", async () => {
+  const none = { ...choice, cta: null };
+  const s = good();
+  s.lines = [s.lines[0], "One tap and it is done."];
+  s.caption = "Plan your week";
+  assert.deepEqual(checkScript(s, none), []);
+  const linked = { ...s, caption: "Plan your week https://example.com/plan" };
+  assert.ok(checkScript(linked, none).some((p) => p.includes("https://example.com/plan")), "any link is refused with no CTA");
+  const { ai, asked } = fakeAi([s]);
+  await writeScript({ ai }, none);
+  assert.match(asked[0].prompt, /No call to action: the script and caption ask nothing of the viewer and contain no link\./);
+  assert.doesNotMatch(asked[0].prompt, /CTA/);
+});
+
+test("with no angle the brief omits it", async () => {
+  const { ai, asked } = fakeAi([good()]);
+  await writeScript({ ai }, { ...choice, angle: null });
+  assert.doesNotMatch(asked[0].prompt, /Angle:/);
+});

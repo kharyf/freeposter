@@ -567,7 +567,7 @@ export class CampaignWorker {
       const model = c.instruction.kind === "make" ? c.instruction.model : undefined;
       const secondary = c.instruction.kind === "make" ? c.instruction.secondaryModel : undefined;
       const overBudget = (err: unknown) => err instanceof OverBudget || (err as Error)?.name === "OverBudget";
-      const write = (m: string | undefined) => this.write({ ai: this.ai! }, { hook: c.hook!, angle: c.angle!, cta: c.cta! }, targetSec, instructions, m);
+      const write = (m: string | undefined) => this.write({ ai: this.ai! }, { hook: c.hook ?? null, angle: c.angle ?? null, cta: c.cta ?? null }, targetSec, instructions, m);
       let note: string | undefined;
       try {
         script = await write(model);
