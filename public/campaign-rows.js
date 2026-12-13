@@ -142,6 +142,29 @@
     return groups;
   }
 
+  /** A row whose model films it (an Agent row, or a Create row with a Lemo style): its fallback must be a film agent too. */
+  function isFilmRow(row) { return row.origin === "agent" || (row.origin === "create" && isLemo(row.style)); }
+
+  /**
+   * The Secondary Model dropdown: None first (no fallback), then each provider's models but the row's primary; a film
+   * row's only Claude and Gemini. One the row names that's no longer on offer stays listed, marked.
+   */
+  function secondaryModelOptions(row, ctx) {
+    if (row.origin === "drive") return [];
+    var film = isFilmRow(row);
+    var groups = [{ label: "", options: [{ value: "", label: "None" }] }];
+    ctx.models.forEach(function (p) {
+      if (film && p.provider !== CLAUDE_GROUP && p.provider !== GOOGLE_GROUP) return;
+      var opts = p.models.filter(function (m) { return m.id !== row.model; }).map(function (m) { return { value: m.id, label: m.name }; });
+      if (opts.length) groups.push({ label: p.label, options: opts });
+    });
+    var m = row.secondaryModel;
+    if (m !== null && m !== undefined && !groups.some(function (g) { return g.options.some(function (o) { return o.value === m; }); })) {
+      groups[groups.length - 1].options.push({ value: m, label: m + " (not available)", selected: true });
+    }
+    return groups;
+  }
+
   /**
    * The Sound dropdown: no sound, then each sound in the library (the folder chosen in Setup). One the row names that's
    * no longer in the library stays listed, marked, so it's never dropped silently (the row then can't run).
@@ -164,7 +187,7 @@
   function applyChange(row, field, value, ctx) {
     var next = structuredClone(row);
     var flash;
-    if (field === "model" || field === "videoModel" || field === "sound") next[field] = value === "" ? null : value;
+    if (field === "model" || field === "secondaryModel" || field === "videoModel" || field === "sound") next[field] = value === "" ? null : value;
     else next[field] = value;
     if (field === "style" && row.origin === "create" && isLemo(value) && next.model === null) {
       next.model = defaultFilm(ctx);
@@ -183,6 +206,12 @@
     if (field === "model" && next.origin === "create" && !isFilmModel(next.model) && isLemo(next.style) && ctx.defaultStyle) {
       next.style = ctx.defaultStyle;
       flash = "style";
+    }
+    // The fallback is never the primary itself, and a film row's is a film agent: one that no longer fits is dropped.
+    var second = next.secondaryModel;
+    if (second !== null && second !== undefined && field !== "secondaryModel" && (second === next.model || (isFilmRow(next) && !isFilmModel(second)))) {
+      next.secondaryModel = null;
+      flash = flash || "secondaryModel";
     }
     // Seconds and photos aren't the same length: switching between a video and a Slideshow row starts the length afresh
     // (1 photo, or 30 seconds) rather than reading 30 seconds as 30 photos.
@@ -207,6 +236,8 @@
       if (r.model !== null && !isFilmModel(r.model)) out.push("an Agent row needs a Claude or Gemini model");
     }
     if (r.origin === "create" && lemo && !isFilmModel(r.model)) out.push("Lemo styles need a Claude or Gemini model");
+    var second = r.secondaryModel === undefined ? null : r.secondaryModel;
+    if (second !== null && isFilmRow(r) && !isFilmModel(second)) out.push("the secondary model must be a Claude or Gemini model");
     if (r.origin === "drive" && lemo) out.push("Drive videos can't use a Lemo style");
     if (lemo) {
       // The catalogue alone decides, as on the server; whether the library is installed only picks the wording (the
@@ -220,6 +251,9 @@
     if (r.origin !== "drive" && r.model !== null && ctx.models) {
       var known = ctx.models.some(function (p) { return p.models.some(function (m) { return m.id === r.model; }); });
       if (!known) out.push(r.model + " isn't available; pick another model");
+    }
+    if (r.origin !== "drive" && second !== null && ctx.models) {
+      if (!ctx.models.some(function (p) { return p.models.some(function (m) { return m.id === second; }); })) out.push(second + " isn't available; pick another secondary model");
     }
     if (usesVideoModel(r) && r.videoModel !== null && r.videoModel !== undefined && ctx.videoModels) {
       if (!ctx.videoModels.models.some(function (m) { return m.id === r.videoModel; })) out.push(r.videoModel + " isn't available; pick another video model");
@@ -260,6 +294,7 @@
       quantity: 1, hook: { pick: "random" }, angle: { pick: "random" }, cta: { pick: "random" },
       style: last && last.style != null ? last.style : defaultStyle, type: null, time: null, days: [], sec: 30, origin: "create",
       model: last && last.model !== undefined ? last.model : null,
+      secondaryModel: last && last.secondaryModel !== undefined ? last.secondaryModel : null,
       videoModel: last && last.videoModel !== undefined ? last.videoModel : null,
       sound: last && last.sound !== undefined ? last.sound : null, text: "",
     };
@@ -286,6 +321,6 @@
     newRow: newRow,    hexId: hexId, saveProblems: saveProblems,
     isLemo: isLemo, isPhotoRow: isPhotoRow, isClaudeModel: isClaudeModel, isFilmModel: isFilmModel, claudeConnected: claudeConnected, filmAgentConnected: filmAgentConnected, originOptions: originOptions, showModelColumn: showModelColumn,
     usesVideoModel: usesVideoModel, showVideoModelColumn: showVideoModelColumn, videoModelOptions: videoModelOptions, soundOptions: soundOptions,
-    styleGroups: styleGroups, modelOptions: modelOptions, applyChange: applyChange, rowIssues: rowIssues, sameRows: sameRows,
+    styleGroups: styleGroups, modelOptions: modelOptions, secondaryModelOptions: secondaryModelOptions, applyChange: applyChange, rowIssues: rowIssues, sameRows: sameRows,
   };
 })(typeof globalThis !== "undefined" ? globalThis : this);

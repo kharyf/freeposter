@@ -392,6 +392,7 @@ export function buildServer(store: Store, runner: Runner, publishers: Record<Pla
     for (const c of campaignStore.campaigns()) for (const r of c.rows) {
       if (r.origin === "drive") continue; // a Drive row makes nothing, so its models are never asked for
       if (r.model) out[r.model] = (out[r.model] ?? 0) + 1;
+      if (r.secondaryModel) out[r.secondaryModel] = (out[r.secondaryModel] ?? 0) + 1;
       if (r.videoModel && usesVideoModel(r)) out[r.videoModel] = (out[r.videoModel] ?? 0) + 1;
     }
     return out;

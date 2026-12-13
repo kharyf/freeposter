@@ -17,6 +17,8 @@ export interface MakeInstruction {
   look?: string;
   /** the AI model (`provider:model`) that writes it; absent means the AI settings' choice (Create) or the default (Agent) */
   model?: string;
+  /** the model (`provider:model`) tried when `model` fails; absent means no fallback */
+  secondaryModel?: string;
   /** the WanGP model (`wangp:<model>`) its shots are made with; absent means the one set in Setup */
   videoModel?: string;
   /** a sound from the user's sound library, mixed in before the review (a photo post becomes a slideshow video with it) */
@@ -183,7 +185,7 @@ export function parseCompiled(raw: unknown, vocab: Vocabulary): { ok: true; valu
   const instruction = (o: unknown, where: string): MakeInstruction | PostInstruction | null => {
     if (!isObj(o)) { problem(`${where} must be an object`); return null; }
     if (o.kind === "make") {
-      only(o, ["kind", "count", "style", "look", "model", "videoModel", "sound", "scripted", "sec", "hook", "angle", "cta", "types", "post", "source", "instructions", "row"], where);
+      only(o, ["kind", "count", "style", "look", "model", "secondaryModel", "videoModel", "sound", "scripted", "sec", "hook", "angle", "cta", "types", "post", "source", "instructions", "row"], where);
       if (!intIn(o.count, 1, 20)) problem(`${where}.count must be a whole number from 1 to 20`);
       let post: { at: string } | null = null;
       if (o.post !== null) {
@@ -207,6 +209,10 @@ export function parseCompiled(raw: unknown, vocab: Vocabulary): { ok: true; valu
       if (o.model !== undefined) {
         if (!isModelId(o.model)) problem(`${where}.model must be a model id like "claude:claude-opus-5-5"`);
         else out.model = o.model;
+      }
+      if (o.secondaryModel !== undefined) {
+        if (!isModelId(o.secondaryModel)) problem(`${where}.secondaryModel must be a model id like "claude:claude-opus-5-5"`);
+        else out.secondaryModel = o.secondaryModel;
       }
       if (o.videoModel !== undefined) {
         if (typeof o.videoModel !== "string" || !/^wangp:\S{1,200}$/.test(o.videoModel)) problem(`${where}.videoModel must be a WanGP model id like "wangp:t2v_2_2"`);

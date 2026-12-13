@@ -23,6 +23,11 @@ export interface Row {
   /** the AI model (`provider:model`) that writes it; every row names one, null only when no model is on offer (a Drive row, or no AI connected) */
   model: string | null;
   /**
+   * The model (`provider:model`) tried when the primary `model` fails: the script written again with it, or the film
+   * handed to it. Null: no fallback. A film row's must be Claude or Gemini, like its primary.
+   */
+  secondaryModel: string | null;
+  /**
    * The WanGP model (`wangp:<model>`) a Create row's video is made with; null uses the WanGP model set in Setup. Only a
    * Create row with a FreePoster editing style is made by WanGP, so any other row's is ignored.
    */
@@ -65,7 +70,7 @@ export const rowIdHex = (id: number): string => (id <= 0 ? "new" : id.toString(1
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
-const KEYS = ["id", "quantity", "hook", "angle", "cta", "style", "model", "videoModel", "sound", "type", "time", "days", "sec", "origin", "text"];
+const KEYS = ["id", "quantity", "hook", "angle", "cta", "style", "model", "secondaryModel", "videoModel", "sound", "type", "time", "days", "sec", "origin", "text"];
 /** A WanGP video model id, `wangp:<model>`. */
 export const isVideoModelId = (v: unknown): v is string => typeof v === "string" && /^wangp:\S{1,200}$/.test(v);
 /** Whether a row's video is made by WanGP, so its video model is used: a Create row with a FreePoster editing style. */
@@ -89,6 +94,7 @@ export function migrateRow(raw: Record<string, unknown>): Record<string, unknown
   const { look, ...out } = raw;
   if (raw.origin === "agent" && look !== undefined && look !== null) out.style = look;
   if (out.model === undefined) out.model = null;
+  if (out.secondaryModel === undefined) out.secondaryModel = null;
   if (out.videoModel === undefined) out.videoModel = null;
   if (out.sound === undefined || out.sound === "") out.sound = null;
   return out;
@@ -165,6 +171,10 @@ export function parseRows(raw: unknown, vocab: Vocabulary, known?: Set<number>):
     // Every row names its model (a Drive row makes nothing, so it has none): with models to pick from, no model isn't a choice.
     else if (r.model === null && r.origin !== "drive" && vocab.models?.length) problem("no model picked");
     else if (r.model !== null && r.model.startsWith("wangp:")) problem("model is the AI that writes the video; a WanGP model goes in videoModel");
+    if (r.secondaryModel !== null && !isModelId(r.secondaryModel)) problem('secondaryModel must be a model id like "claude:claude-opus-5-5", or null');
+    else if (r.secondaryModel !== null && r.secondaryModel.startsWith("wangp:")) problem("secondaryModel is the AI that writes the video; a WanGP model goes in videoModel");
+    else if (r.secondaryModel !== null && vocab.disabledModels?.includes(r.secondaryModel)) problem(`${r.secondaryModel} is turned off under AI Providers; turn it on there or pick another secondary model`);
+    else if (r.secondaryModel !== null && r.secondaryModel === r.model) problem("the secondary model is the same as the primary; pick another one, or none");
     if (r.videoModel !== null && !isVideoModelId(r.videoModel)) problem('videoModel must be a WanGP model id like "wangp:t2v_2_2", or null for the one set in Setup');
     else if (r.videoModel !== null && vocab.disabledModels?.includes(r.videoModel)) problem(`${r.videoModel} is turned off under AI Providers; turn it on there or pick another video model`);
     // A sound is checked against the library when the video is made (the folder can change meanwhile).
@@ -191,6 +201,7 @@ export function parseRows(raw: unknown, vocab: Vocabulary, known?: Set<number>):
     if (r.origin === "drive" && text.includes("_")) problem("a Drive file name is the part before the first underscore, so it can't contain one");
     value.push({
       id, quantity: r.quantity as number, hook, angle, cta, style: style === undefined ? String(r.style) : style, model: r.model as string | null,
+      secondaryModel: r.secondaryModel as string | null,
       videoModel: r.videoModel as string | null, sound: typeof r.sound === "string" ? r.sound.trim() : null, type: (r.type as number | null) ?? null, time: (r.time as string | null) ?? null, days, sec: (r.sec as number | null) ?? null, origin: r.origin as Row["origin"], text,
     });
   });
@@ -212,6 +223,9 @@ export function rowIssues(r: Row, vocab?: Vocabulary): string[] {
     if (r.model !== null && !isFilmModel(r.model)) out.push("an Agent row needs a Claude or Gemini model");
   }
   if (r.origin === "create" && lemo && !isFilmModel(r.model)) out.push("Lemo styles need a Claude or Gemini model");
+  // A film row's fallback is a film agent too; a FreePoster-style Create row's script any model can write.
+  const second = r.secondaryModel ?? null; // a row built before secondary models has none
+  if (second !== null && (r.origin === "agent" || (r.origin === "create" && lemo)) && !isFilmModel(second)) out.push("the secondary model must be a Claude or Gemini model");
   if (r.origin === "drive" && lemo) out.push("Drive videos can't use a Lemo style");
   if (lemo && vocab?.looks) {
     // An empty catalogue alone decides (one filled by sync_looks runs without the library on this computer). The
@@ -221,6 +235,7 @@ export function rowIssues(r: Row, vocab?: Vocabulary): string[] {
   }
   if (r.origin !== "drive" && r.model === null && vocab?.models?.length) out.push("no model picked");
   if (r.origin !== "drive" && r.model !== null && vocab?.models && !vocab.models.includes(r.model)) out.push(`${r.model} isn't available; pick another model`);
+  if (r.origin !== "drive" && second !== null && vocab?.models && !vocab.models.includes(second)) out.push(`${second} isn't available; pick another secondary model`);
   if (usesVideoModel(r) && r.videoModel !== null && vocab?.videoModels && !vocab.videoModels.includes(r.videoModel)) out.push(`${r.videoModel} isn't available; pick another video model`);
   return out;
 }
@@ -238,6 +253,7 @@ export function compileRows(rows: Row[], vocab?: Vocabulary): CompiledCampaign {
       ? {
         kind: "make", count: r.quantity, ...(isLemo(r.style) ? { style: null, look: r.style! } : { style: r.style }),
         ...(isLemo(r.style) && r.origin === "create" ? { scripted: true as const } : {}), ...(r.model !== null ? { model: r.model } : {}),
+        ...(r.secondaryModel ? { secondaryModel: r.secondaryModel } : {}),
         ...(usesVideoModel(r) && r.videoModel !== null ? { videoModel: r.videoModel } : {}),
         ...(r.sound ? { sound: r.sound } : {}),
         sec: r.sec, hook: { ...r.hook }, angle: { ...r.angle }, cta: { ...r.cta }, types,

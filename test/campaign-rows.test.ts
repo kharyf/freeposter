@@ -278,6 +278,9 @@ test("parity: the server's and the browser's rowIssues agree", () => {
     ["not installed", row({ origin: "agent", style: "lemo:ukiyo-e" }), { lemo: [] }],
     ["everything at once", row({ origin: "agent", style: "bold", model: "claude:gone", days: [], sec: null })],
     ["Agent with a gone Lemo style and gone model", row({ origin: "agent", style: "lemo:nope", model: "claude:gone", days: [] })],
+    ["a film secondary that isn't Claude or Gemini", row({ origin: "agent", style: "lemo:ukiyo-e", model: OPUS, secondaryModel: "openrouter:anthropic/claude-x" })],
+    ["a secondary model that isn't available", row({ model: OPUS, secondaryModel: "claude:gone" })],
+    ["a runnable secondary", row({ model: OPUS, secondaryModel: "openrouter:anthropic/claude-x" })],
   ];
   const seen = new Set<string>();
   for (const [name, r, over] of cases) {
@@ -289,7 +292,8 @@ test("parity: the server's and the browser's rowIssues agree", () => {
   }
   for (const text of ["Lemo styles need a Claude or Gemini model", "an Agent row needs a Lemo style", "an Agent row needs a Claude or Gemini model",
     "Drive videos can't use a Lemo style", "claude:gone isn't available; pick another model", "no editing style",
-    "lemo:nope is no longer in Lemo-Opuscar", "Lemo-Opuscar isn't installed on this computer"]) assert.ok(seen.has(text), `a case gives "${text}"`);
+    "lemo:nope is no longer in Lemo-Opuscar", "Lemo-Opuscar isn't installed on this computer", "the secondary model must be a Claude or Gemini model",
+    "claude:gone isn't available; pick another secondary model"]) assert.ok(seen.has(text), `a case gives "${text}"`);
 });
 
 test("sameRows: the window's table matches the saved one by content, whatever its key order", () => {
@@ -396,4 +400,33 @@ test("picking a Lemo style on a row with no model yet switches to Gemini when on
 test("an Agent row keeps a Gemini model; switching to Agent from OpenRouter takes the default film model", () => {
   assert.deepEqual(change(row({ model: GEMINI, style: "lemo:ukiyo-e" }), "origin", "agent", geminiOnly()), { row: row({ origin: "agent", model: GEMINI, style: "lemo:ukiyo-e" }) });
   assert.deepEqual(change(row({ model: "openrouter:anthropic/claude-x" }), "origin", "agent", geminiOnly()), { row: row({ origin: "agent", model: GEMINI }), flash: "model" });
+});
+
+test("the Secondary Model dropdown: None first, the primary left out, film models only on a film row, a gone one flagged", () => {
+  assert.deepEqual(j(R.secondaryModelOptions(row({ origin: "drive" }), ctx())), []);
+  const create = j(R.secondaryModelOptions(row({ model: OPUS }), ctx()));
+  assert.deepEqual(create[0], { label: "", options: [{ value: "", label: "None" }] });
+  const ids = (gs: any[]) => gs.flatMap((g) => g.options.map((o: any) => o.value));
+  assert.deepEqual(ids(create), ["", "claude:claude-sonnet-5-5", "openrouter:anthropic/claude-x"], "the primary isn't offered again");
+  assert.deepEqual(ids(j(R.secondaryModelOptions(row({ origin: "agent", style: "lemo:ukiyo-e", model: OPUS }), ctx()))), ["", "claude:claude-sonnet-5-5"]);
+  assert.deepEqual(ids(j(R.secondaryModelOptions(row({ style: "lemo:ukiyo-e", model: OPUS }), ctx()))), ["", "claude:claude-sonnet-5-5"], "a Lemo Create row is a film");
+  const gone = j(R.secondaryModelOptions(row({ model: OPUS, secondaryModel: "claude:gone" }), ctx()));
+  assert.deepEqual(gone[gone.length - 1].options.at(-1), { value: "claude:gone", label: "claude:gone (not available)", selected: true });
+});
+
+test("applyChange: an empty secondary is null; picking the secondary as primary clears it; a film row drops a non-film secondary", () => {
+  assert.equal(change(row({ model: OPUS, secondaryModel: "claude:claude-sonnet-5-5" }), "secondaryModel", "").row.secondaryModel, null);
+  const same = change(row({ model: OPUS, secondaryModel: "claude:claude-sonnet-5-5" }), "model", "claude:claude-sonnet-5-5");
+  assert.equal(same.row.secondaryModel, null);
+  assert.equal(same.flash, "secondaryModel");
+  const film = change(row({ model: OPUS, secondaryModel: "openrouter:anthropic/claude-x" }), "origin", "agent");
+  assert.equal(film.row.secondaryModel, null, "an Agent row's fallback must be a film agent");
+  const lemoStyle = change(row({ model: OPUS, secondaryModel: "openrouter:anthropic/claude-x" }), "style", "lemo:ukiyo-e");
+  assert.equal(lemoStyle.row.secondaryModel, null);
+  assert.equal(change(row({ model: OPUS, secondaryModel: "claude:claude-sonnet-5-5" }), "origin", "agent").row.secondaryModel, "claude:claude-sonnet-5-5");
+});
+
+test("newRow copies the last row's secondary model", () => {
+  assert.equal(j(R.newRow([], row({ secondaryModel: OPUS }), "calm")).secondaryModel, OPUS);
+  assert.equal(j(R.newRow([], undefined, "calm")).secondaryModel, null);
 });

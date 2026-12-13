@@ -227,3 +227,36 @@ test("parseRows names ids in hex, as the ID column shows them", () => {
   const dup = parseRows([create({ id: 26 }), create({ id: 26 })], vocab, new Set([26]));
   assert.match(!dup.ok ? dup.problems.join(";") : "", /id 000001a is used twice/);
 });
+
+test("secondary model: parsed, defaulted to null, and compiled into the make instruction", () => {
+  const [r] = rows([create({ model: "chatgpt:default", secondaryModel: "claude:claude-opus-5-5" })]);
+  assert.equal(r.secondaryModel, "claude:claude-opus-5-5");
+  const ins = compileRows([r], vocab).days.tue[0] as any;
+  assert.equal(ins.secondaryModel, "claude:claude-opus-5-5");
+  const [old] = rows([create({ model: "chatgpt:default" })]);
+  assert.equal(old.secondaryModel, null, "a row saved before secondary models has none");
+  assert.equal("secondaryModel" in (compileRows([old], vocab).days.tue[0] as any), false);
+  assert.equal(migrateRow({ origin: "create" }).secondaryModel, null);
+});
+
+test("secondary model: refused when it isn't a model id, is a WanGP model, is turned off, or repeats the primary", () => {
+  const bad = (over: Record<string, unknown>, v: Vocabulary = vocab) => {
+    const r = parseRows([create({ model: "chatgpt:default", ...over })], v);
+    assert.equal(r.ok, false, JSON.stringify(over));
+    return r.ok ? "" : r.problems.join("; ");
+  };
+  assert.match(bad({ secondaryModel: "acme:x" }), /secondaryModel must be a model id/);
+  assert.match(bad({ secondaryModel: "wangp:t2v_2_2" }), /secondaryModel is the AI that writes the video/);
+  assert.match(bad({ secondaryModel: "claude:claude-sonnet-5-5" }, { ...vocab, disabledModels: ["claude:claude-sonnet-5-5"] }), /turned off under AI Providers/);
+  assert.match(bad({ secondaryModel: "chatgpt:default" }), /secondary model is the same as the primary/);
+  assert.ok(parseRows([drive({ secondaryModel: null })], vocab).ok, "a Drive row has none");
+});
+
+test("issue: a film row's secondary model must be Claude or Gemini, and one not on offer isn't available", () => {
+  assert.deepEqual(issues(agent({ model: "claude:claude-opus-5-5", secondaryModel: "chatgpt:default" })), ["the secondary model must be a Claude or Gemini model"]);
+  assert.deepEqual(issues(create({ style: "lemo:ukiyo-e", model: "claude:claude-opus-5-5", secondaryModel: "chatgpt:default" })), ["the secondary model must be a Claude or Gemini model"]);
+  assert.deepEqual(issues(agent({ model: "claude:claude-opus-5-5", secondaryModel: "google:default" })), []);
+  assert.deepEqual(issues(create({ model: "claude:claude-opus-5-5", secondaryModel: "chatgpt:default" })), [], "a FreePoster-style Create row's script can be written by any model");
+  const v = { ...vocab, models: ["claude:claude-opus-5-5"] };
+  assert.deepEqual(issues(create({ model: "claude:claude-opus-5-5", secondaryModel: "chatgpt:default" }), v), ["chatgpt:default isn't available; pick another secondary model"]);
+});
