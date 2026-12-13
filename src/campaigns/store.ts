@@ -618,6 +618,15 @@ export class CampaignStore {
   }
 
   /**
+   * A failed task (nothing posted) whose row was changed: it gives back its slot as retireMissed does, keeping its
+   * state and error as that day's history, so the row as it is now can be made there. Returns whether it was freed.
+   */
+  freeFailed(id: number): boolean {
+    return this.db.prepare("UPDATE campaign_tasks SET copy = -id, updated_at = ? WHERE id = ? AND state = 'failed' AND post_id IS NULL AND copy >= 0")
+      .run(Date.now(), id).changes > 0;
+  }
+
+  /**
    * A task whose row was changed (or removed) before its video went out: it's finished as replaced and gives back its
    * slot as retireMissed does (copy = minus its id), so the row as it is now can be made there. It stays, with its
    * id, as that day's history. Returns whether it was retired (a task already out of its slot isn't).

@@ -1425,7 +1425,8 @@ export class CampaignWorker {
 
   /**
    * A saved table's changed rows: each one's videos not yet out (planRetirements says which) are replaced, so the
-   * row as it is now is made in their slots (materialize, right after a save from the tab, else the next tick). A
+   * row as it is now is made in their slots (materialize, right after a save from the tab, else the next tick); a
+   * changed row's failed videos whose slots are still ahead give their slots back too (freeFailed). A
    * video whose approved post has been let go to post (or started uploading) is left alone. The user is told once
    * per save. Returns how many were retired.
    */
@@ -1434,6 +1435,9 @@ export class CampaignWorker {
     if (!plan.length) return 0;
     const find = this.store.db.prepare(
       `SELECT id FROM campaign_tasks WHERE campaign_id = ? AND instruction_index = ? AND state IN (${ACTIVE.map(() => "?").join(",")}) AND copy >= ? ORDER BY id`,
+    );
+    const findFailed = this.store.db.prepare(
+      "SELECT id FROM campaign_tasks WHERE campaign_id = ? AND instruction_index = ? AND state = 'failed' AND post_id IS NULL AND copy >= ? ORDER BY id",
     );
     const done: { taskId: number; r: Retirement }[] = [];
     for (const r of plan) {
@@ -1446,6 +1450,17 @@ export class CampaignWorker {
         } catch (err) {
           console.error(`[campaign task ${id}] couldn't be replaced: ${(err as Error).message}`);
         }
+      }
+      // A changed row's failed video (nothing posted) whose slot is still ahead is made again too: without this, its
+      // failure keeps the slot and the row as it is now never runs there.
+      if (!r.remake) continue;
+      const failed = findFailed.all(campaignId, ROW_INSTRUCTION_BASE + r.rowId, r.fromCopy) as { id: number }[];
+      for (const { id } of failed) {
+        const t = this.campaigns.task(id);
+        if (!t || (r.days !== "all" && !r.days.includes(DAYS[t.dayIndex]))) continue;
+        const hhmm = (t.choices as unknown as TaskChoices).postTime;
+        if (!hhmm || localAt(t.date, hhmm) <= this.now()) continue;
+        if (this.campaigns.freeFailed(id)) done.push({ taskId: id, r });
       }
     }
     if (done.length) {

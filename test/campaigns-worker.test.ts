@@ -1811,6 +1811,44 @@ test("changing a row's hook retires its reviewing video and the next materialize
   assert.equal(s.cs.task(t.id)!.state, "replaced");
 });
 
+test("a changed row remakes its failed task whose slot is still ahead", () => {
+  const s = setup();
+  const id = tableCampaign(s, [tableRow(s, { time: "18:00", text: "old direction" })]);
+  s.worker.materialize();
+  const [t] = s.cs.tasksOn(id, "2026-11-17");
+  s.cs.updateTask(t.id, { state: "failed", error: "its review failed: This exact video was already published" });
+  s.worker.campaigns.setRows(id, [tableRow(s, { time: "18:00", text: "new direction" })]);
+  const old = s.cs.task(t.id)!;
+  assert.equal(old.state, "failed", "the day's history keeps why it failed");
+  assert.match(old.error!, /already published/);
+  assert.ok(old.copy < 0, "out of the row's slot");
+  const [ev] = remadeEvents(s);
+  assert.ok(ev, "the user is told");
+  assert.equal(ev.retired, 1);
+  assert.equal(ev.summary, 'Campaign "Table": 1 video of row 0000001 is being made again');
+  assert.equal(s.worker.materialize(), 1);
+  const fresh = s.cs.tasksOn(id, "2026-11-17").find((x) => x.id !== t.id)!;
+  assert.equal(fresh.copy, 0);
+  assert.equal(fresh.state, "queued");
+  assert.equal((fresh.choices as any).instruction.instructions, "new direction");
+  assert.equal(s.worker.materialize(), 0, "made once");
+});
+
+test("a failed task whose slot has passed, or a removed row's, keeps its slot", () => {
+  const s = setup();
+  const id = tableCampaign(s, [tableRow(s, { id: 1, time: "09:00", text: "a" }), tableRow(s, { id: 2, time: "18:00", text: "b" })]);
+  s.worker.materialize();
+  const [a, b] = s.cs.tasksOn(id, "2026-11-17");
+  s.cs.updateTask(a.id, { state: "failed", error: "rejected" });
+  s.cs.updateTask(b.id, { state: "failed", error: "rejected" });
+  s.clock.now = at(2026, 11, 17, 10);
+  s.worker.campaigns.setRows(id, [tableRow(s, { id: 1, time: "09:00", text: "a changed" })]); // row 2 removed
+  assert.equal(s.cs.task(a.id)!.copy, 0, "09:00 has passed");
+  assert.equal(s.cs.task(b.id)!.copy, 0, "a removed row's slot isn't made again anyway");
+  assert.equal(remadeEvents(s).length, 0);
+  assert.equal(s.worker.materialize(), 0);
+});
+
 test("a time-only change still moves the video and doesn't retire it", async () => {
   const s = setup();
   const id = tableCampaign(s, [tableRow(s, { time: "18:00" })]);
