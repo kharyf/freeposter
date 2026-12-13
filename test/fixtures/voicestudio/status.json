@@ -1,0 +1,9 @@
+{
+  "running": true,
+  "url": "http://127.0.0.1:3900",
+  "status": "ok",
+  "device": "cuda (NVIDIA GeForce RTX 3060 Ti)",
+  "engine": "omnivoice",
+  "version": "0.6.0",
+  "message": "VoiceStudio 0.6.0 is running at http://127.0.0.1:3900."
+}

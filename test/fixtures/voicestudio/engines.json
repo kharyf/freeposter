@@ -1,0 +1,33 @@
+{
+ "tts": {
+  "active": "omnivoice",
+  "active_model": "k2-fsa/OmniVoice",
+  "backends": [
+   {
+    "id": "omnivoice",
+    "display_name": "VoiceStudio (k2-fsa/OmniVoice, 600+ languages)",
+    "available": true,
+    "supports_cloning": true,
+    "preset_voices": [],
+    "default_voice": null
+   },
+   {
+    "id": "kittentts",
+    "display_name": "KittenTTS (English, 8 preset voices, CPU realtime)",
+    "available": true,
+    "supports_cloning": false,
+    "preset_voices": [
+     "expr-voice-2-m",
+     "expr-voice-2-f",
+     "expr-voice-3-m",
+     "expr-voice-3-f",
+     "expr-voice-4-m",
+     "expr-voice-4-f",
+     "expr-voice-5-m",
+     "expr-voice-5-f"
+    ],
+    "default_voice": "expr-voice-2-f"
+   }
+  ]
+ }
+}

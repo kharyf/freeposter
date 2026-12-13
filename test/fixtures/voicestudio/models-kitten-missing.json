@@ -1,0 +1,36 @@
+{
+ "target": "local",
+ "total_installed_bytes": 12312119209,
+ "hf_cache_dir": "C:/Users/user/AppData/Local/OmniVoice/hf_cache",
+ "disk_free_gb": 535.4,
+ "disk_headroom_gb": 2,
+ "models": [
+  {
+   "repo_id": "k2-fsa/OmniVoice",
+   "engines": [
+    "omnivoice",
+    "omnivoice-subprocess"
+   ],
+   "installed": true,
+   "license_info": {
+    "license": "CC-BY-NC (version unspecified); Higgs Audio 2; Meta Llama 3",
+    "license_category": "noncommercial",
+    "commercial_inference": "restricted",
+    "commercial_outputs": "unknown"
+   }
+  },
+  {
+   "repo_id": "KittenML/kitten-tts-mini-0.8",
+   "engines": [
+    "kittentts"
+   ],
+   "installed": false,
+   "license_info": {
+    "license": "apache-2.0",
+    "license_category": "commercial",
+    "commercial_inference": "unknown",
+    "commercial_outputs": "unknown"
+   }
+  }
+ ]
+}
