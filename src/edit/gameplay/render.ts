@@ -1,0 +1,123 @@
+// Draws a Pure Gameplay video: the planned shots of gameplay cut together at 1080x1920, 30 fps (portrait footage
+// fills the frame; landscape is cropped around the action, or letterboxed over a blurred copy when the action is too
+// wide), each shot's own game sound 18 dB under the voice, captions in the lower third and cards up top.
+import { mkdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
+import { filterPath } from "../transcribe.ts";
+import { assHex, FONT_FAMILY, fancyFontDir, PALETTE } from "../fancy/palette.ts";
+import { runFfmpeg } from "../render.ts";
+import { FPS, H, W } from "../slideshow/render.ts";
+import type { FootageFile } from "./directives.ts";
+import type { Shot } from "./shots.ts";
+
+/** How far the game's own sound sits under the voice. */
+export const GAME_SOUND_DB = -18;
+const CARD_Y = Math.round(H * 0.22);
+const CARD_SIZE = 96;
+const CARD_MARGIN = 64;
+const RATE = 48000;
+
+const clock = (t: number) => {
+  const cs = Math.max(0, Math.round(t * 100));
+  return `${Math.floor(cs / 360000)}:${String(Math.floor(cs / 6000) % 60).padStart(2, "0")}:${String(Math.floor(cs / 100) % 60).padStart(2, "0")}.${String(cs % 100).padStart(2, "0")}`;
+};
+/** ASS reads { } as override tags and \ as escapes; show look-alikes instead. */
+const escape = (text: string) => text.replace(/\\/g, "＼").replace(/\{/g, "｛").replace(/\}/g, "｝");
+
+/** The cards as ASS: each card's words, upper case, in the keyword card's face and yellow, centred in the upper third. */
+export function cardsAss(cards: { text: string; start: number; end: number }[]): string {
+  return [
+    "[Script Info]",
+    "ScriptType: v4.00+",
+    `PlayResX: ${W}`,
+    `PlayResY: ${H}`,
+    "WrapStyle: 0",
+    "ScaledBorderAndShadow: yes",
+    "",
+    "[V4+ Styles]",
+    "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
+    `Style: Card,${FONT_FAMILY},${CARD_SIZE},${assHex(PALETTE.yellow)},${assHex(PALETTE.yellow)},${assHex(PALETTE.ink)},${assHex("#000000", PALETTE.shadowAlpha)},-1,-1,0,0,100,100,0,0,1,6,3,5,${CARD_MARGIN},${CARD_MARGIN},0,1`,
+    "",
+    "[Events]",
+    "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
+    ...cards.map((c) => `Dialogue: 1,${clock(c.start)},${clock(c.end)},Card,,0,0,0,,{\\an5\\pos(${W / 2},${CARD_Y})\\fad(150,100)}${escape(c.text.trim().toUpperCase())}`),
+    "",
+  ].join("\n");
+}
+
+const isPortrait = (f: Pick<FootageFile, "width" | "height">) => f.width / f.height <= W / H + 0.01;
+
+/** The filter that turns one shot's frames into a 1080x1920 picture. */
+function picture(input: string, s: Shot, f: FootageFile, out: string): string {
+  const cut = `${input}trim=start=${s.srcStart}:end=${s.srcEnd},setpts=PTS-STARTPTS`;
+  const finish = `fps=${FPS},setsar=1,format=yuv420p${out}`;
+  if (isPortrait(f)) return `${cut},scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},${finish}`;
+  if (s.wide) {
+    const a = `${out.slice(0, -1)}a]`, b = `${out.slice(0, -1)}b]`, bg = `${out.slice(0, -1)}bg]`, fg = `${out.slice(0, -1)}fg]`;
+    return `${cut},split${a}${b};${a}scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},boxblur=24:2${bg};`
+      + `${b}scale=${W}:-2${fg};${bg}${fg}overlay=(W-w)/2:(H-h)/2,${finish}`;
+  }
+  const scaledW = Math.round((f.width * H) / f.height / 2) * 2;
+  const x = Math.round(Math.min(Math.max(s.focusX * scaledW - W / 2, 0), scaledW - W));
+  return `${cut},scale=${scaledW}:${H},crop=${W}:${H}:${x}:0,${finish}`;
+}
+
+export async function renderGameplay(o: {
+  shots: Shot[];
+  /** sha256 → the footage file */
+  files: Record<string, FootageFile>;
+  voicePath: string;
+  captionsAss: string | null;
+  cardsAss: string | null;
+  outPath: string;
+  signal?: AbortSignal;
+  onProgress?: (f: number) => void;
+}): Promise<{ durationSec: number }> {
+  if (!o.shots.length) throw new Error("no shots to render");
+  const shas = [...new Set(o.shots.map((s) => s.file))];
+  const inputs: string[] = [];
+  for (const sha of shas) {
+    const f = o.files[sha];
+    if (!f) throw new Error(`no footage file for ${sha.slice(0, 8)}`);
+    inputs.push("-i", f.path);
+  }
+  const voice = shas.length;
+  inputs.push("-i", o.voicePath);
+  const total = o.shots[o.shots.length - 1].outEnd;
+  const parts: string[] = [];
+  const pairs: string[] = [];
+  o.shots.forEach((s, i) => {
+    const k = shas.indexOf(s.file);
+    const f = o.files[s.file];
+    parts.push(picture(`[${k}:v]`, s, f, `[v${i}]`));
+    const len = (s.outEnd - s.outStart).toFixed(3);
+    parts.push(f.hasAudio
+      ? `[${k}:a]atrim=start=${s.srcStart}:end=${s.srcEnd},asetpts=PTS-STARTPTS,aresample=${RATE},aformat=sample_fmts=fltp:channel_layouts=stereo,apad,atrim=duration=${len}[a${i}]`
+      : `anullsrc=r=${RATE}:cl=stereo,atrim=duration=${len},aformat=sample_fmts=fltp[a${i}]`);
+    pairs.push(`[v${i}][a${i}]`);
+  });
+  parts.push(`${pairs.join("")}concat=n=${o.shots.length}:v=1:a=1[cv][ga]`);
+  const overlays = [
+    o.captionsAss ? `ass=filename=${filterPath(o.captionsAss)}` : "",
+    o.cardsAss ? `ass=filename=${filterPath(o.cardsAss)}:fontsdir=${filterPath(fancyFontDir())}` : "",
+  ].filter(Boolean);
+  parts.push(`[cv]${overlays.length ? `${overlays.join(",")},` : ""}format=yuv420p[vout]`);
+  parts.push(`[ga]volume=${GAME_SOUND_DB}dB[gq]`);
+  parts.push(`[${voice}:a]aresample=${RATE},aformat=sample_fmts=fltp:channel_layouts=stereo,apad[vo]`);
+  parts.push(`[vo][gq]amix=inputs=2:duration=shortest:normalize=0,loudnorm=I=-14:TP=-1.5:LRA=11,aresample=${RATE}[aout]`);
+
+  mkdirSync(dirname(o.outPath), { recursive: true });
+  const script = `${o.outPath}.filter.txt`;
+  writeFileSync(script, parts.join(";\n"));
+  try {
+    await runFfmpeg([
+      "-y", "-hide_banner", "-loglevel", "error", "-nostats", "-progress", "pipe:1",
+      ...inputs, "-/filter_complex", script, "-map", "[vout]", "-map", "[aout]",
+      "-t", total.toFixed(3), "-r", String(FPS), "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
+      "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", o.outPath,
+    ], total, o.onProgress, o.signal);
+  } finally {
+    try { unlinkSync(script); } catch {}
+  }
+  return { durationSec: total };
+}

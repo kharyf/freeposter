@@ -1,0 +1,86 @@
+import "./isolated-home.ts";
+import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { test } from "node:test";
+import { resolveFootage, type FootageFile } from "../src/edit/gameplay/directives.ts";
+import { cardsAss, renderGameplay } from "../src/edit/gameplay/render.ts";
+import type { Shot } from "../src/edit/gameplay/shots.ts";
+import { probe } from "../src/media.ts";
+import { buildAss } from "../src/edit/captions.ts";
+import { execFileSync } from "node:child_process";
+import { makeVideo, tmp, verticalSilent } from "./helpers.ts";
+
+/** The colour at (x, y) of the frame at t, read from a 2x2 block (yuv420p can't be cropped to one pixel). */
+function pixelAt(video: string, t: number, x: number, y: number): [number, number, number] {
+  const out = execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-ss", String(t), "-i", video, "-frames:v", "1", "-vf", `crop=2:2:${x}:${y}`, "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]);
+  return [out[0], out[1], out[2]];
+}
+
+async function file(path: string): Promise<FootageFile> {
+  const f = await resolveFootage([path]);
+  assert.ok(Array.isArray(f));
+  return f[0];
+}
+const shot = (f: FootageFile, outStart: number, outEnd: number, o: Partial<Shot> = {}): Shot =>
+  ({ file: f.sha256, srcStart: 0.5, srcEnd: 0.5 + outEnd - outStart, outStart, outEnd, focusX: 0.5, wide: false, ...o });
+
+test("cardsAss puts each card in the upper third for its time", () => {
+  const ass = cardsAss([{ text: "Free to play", start: 1, end: 2.5 }]);
+  assert.match(ass, /PlayResX: 1080/);
+  assert.match(ass, /Dialogue: 1,0:00:01\.00,0:00:02\.50,Card,.*\\pos\(540,422\)/);
+  assert.match(ass, /FREE TO PLAY/);
+});
+
+test("renderGameplay cuts landscape and portrait footage into a 1080x1920 video the voice's length", async () => {
+  const dir = tmp();
+  // A landscape clip with a red band down its left edge, and sound; a silent portrait clip.
+  const wide = await file(makeVideo(dir, "wide.mp4", [
+    "-f", "lavfi", "-i", "color=c=blue:s=1920x1080:r=30,drawbox=x=0:y=0:w=300:h=1080:color=red:t=fill",
+    "-f", "lavfi", "-i", "sine=frequency=330:sample_rate=44100", "-t", "3", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac",
+  ]));
+  const tall = await file(verticalSilent(dir, 3));
+  const voice = makeVideo(dir, "voice.wav", ["-f", "lavfi", "-i", "sine=frequency=880:sample_rate=24000", "-t", "3", "-ac", "1"]);
+  const out = join(dir, "out.mp4");
+  const r = await renderGameplay({
+    shots: [shot(wide, 0, 1.5, { focusX: 0 }), shot(tall, 1.5, 3)],
+    files: { [wide.sha256]: wide, [tall.sha256]: tall },
+    voicePath: voice, captionsAss: null, cardsAss: null, outPath: out,
+  });
+  const p = await probe(out);
+  assert.equal(p.width, 1080);
+  assert.equal(p.height, 1920);
+  assert.equal(Math.round(p.fps), 30);
+  assert.ok(p.hasAudio);
+  assert.ok(Math.abs(p.durationSec - 3) <= 0.1, `about 3 s, got ${p.durationSec}`);
+  assert.ok(Math.abs(r.durationSec - 3) <= 0.1);
+  const [red, green, blue] = pixelAt(out, 0.5, 100, 960);
+  assert.ok(red > 180 && green < 80 && blue < 80, `the left edge is the red band with focusX 0, got ${[red, green, blue]}`);
+});
+
+test("a wide moment is letterboxed over a blurred copy of itself", async () => {
+  const dir = tmp();
+  const wide = await file(makeVideo(dir, "wide.mp4", ["-f", "lavfi", "-i", "color=c=red:s=1920x1080:r=30", "-t", "2", "-c:v", "libx264", "-pix_fmt", "yuv420p"]));
+  const voice = makeVideo(dir, "voice.wav", ["-f", "lavfi", "-i", "sine=frequency=880:sample_rate=24000", "-t", "1.5", "-ac", "1"]);
+  const out = join(dir, "out.mp4");
+  await renderGameplay({ shots: [shot(wide, 0, 1.5, { wide: true, srcStart: 0.2, srcEnd: 1.7 })], files: { [wide.sha256]: wide }, voicePath: voice, captionsAss: null, cardsAss: null, outPath: out });
+  const p = await probe(out);
+  assert.equal(p.width, 1080);
+  assert.equal(p.height, 1920);
+});
+
+test("captions and cards burn in", async () => {
+  const dir = tmp();
+  const tall = await file(verticalSilent(dir, 3));
+  const voice = makeVideo(dir, "voice.wav", ["-f", "lavfi", "-i", "sine=frequency=880:sample_rate=24000", "-t", "2", "-ac", "1"]);
+  const cards = join(dir, "cards.ass");
+  writeFileSync(cards, cardsAss([{ text: "Free to play", start: 0, end: 2 }]));
+  const captions = join(dir, "captions.ass");
+  writeFileSync(captions, buildAss([{ text: "Tap", start: 0, end: 0.5 }, { text: "to", start: 0.5, end: 0.8 }, { text: "play", start: 0.8, end: 1.5 }]));
+  const plain = join(dir, "plain.mp4"), drawn = join(dir, "drawn.mp4");
+  const base = { shots: [shot(tall, 0, 2)], files: { [tall.sha256]: tall }, voicePath: voice };
+  await renderGameplay({ ...base, captionsAss: null, cardsAss: null, outPath: plain });
+  await renderGameplay({ ...base, captionsAss: captions, cardsAss: cards, outPath: drawn });
+  const differs = (y: number) => pixelAt(plain, 1, 540, y).some((c, i) => Math.abs(c - pixelAt(drawn, 1, 540, y)[i]) > 40);
+  assert.ok([400, 410, 422, 434, 444].some(differs), "the card is drawn in the upper third");
+});
