@@ -123,3 +123,21 @@ test("a caption group never spans a break, so it never moves mid-group", () => {
   // Without the break the first group would mix the two places.
   assert.equal(plain(dialogues(buildAss(ws, { look: "fancy", placeAt }))[0]), "one two three");
 });
+
+test("Word captions show one word at a time in big white sans-serif with a black outline, no highlight", () => {
+  const ass = buildAss(words(["one", "two", "three"]), { look: "word" });
+  const lines = dialogues(ass);
+  assert.deepEqual(lines.map(plain), ["one", "two", "three"]);
+  assert.ok(lines.every((l) => l.includes(",Word,") && !l.includes("\\c")), "no colour change on the word");
+  // Each word stays up until the next starts.
+  assert.equal(lines[0].split(",")[2], "0:00:00.30");
+  const f = /^Style: Word,.*/m.exec(ass)![0].split(",");
+  assert.equal(f[1], "Arial");
+  assert.ok(Number(f[2]) >= 100, `big: ${f[2]}`);
+  assert.equal(f[3], "&H00FFFFFF", "white");
+  assert.equal(f[5], "&H00000000", "black outline");
+  assert.equal(f[7], "-1", "bold");
+  assert.equal(f[15], "1", "outline, not a box");
+  assert.ok(Number(f[16]) >= 6, `a thick outline: ${f[16]}`);
+  assert.deepEqual(f.slice(19, 22).map(Number), [Math.ceil(1080 * SAFE_AREA.left), Math.ceil(1080 * SAFE_AREA.right), Math.ceil(1920 * SAFE_AREA.bottom) + 40], "where today's captions sit");
+});

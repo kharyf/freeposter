@@ -1,5 +1,6 @@
 // Word-synced captions as an ASS subtitle file, burned in by ffmpeg's ass filter. A few words show at a
-// time with the spoken word highlighted, placed clear of each app's buttons and caption overlay.
+// time with the spoken word highlighted (or, in the Word look, one big word at a time), placed clear of each app's
+// buttons and caption overlay.
 import { assHex, FONT_FAMILY, PALETTE } from "./fancy/palette.ts";
 import type { Word } from "./transcribe.ts";
 
@@ -50,6 +51,9 @@ const FANCY_POP = 110; // percent scale on the spoken word
 /** On the seam the caption sits in an ink box (85% opaque, 14 px of padding), so the gold rule never runs through it. */
 const SEAM_BOX_ALPHA = 0.85;
 const SEAM_PAD = 14;
+/** The Word look: one word at a time, big bold white sans-serif with a thick black outline. */
+const WORD_SIZE = 110;
+const WORD_OUTLINE = 8;
 
 /** The safe band across the frame: clear of the left edge and of the right-side buttons. */
 const SAFE_LEFT = Math.ceil(W * SAFE_AREA.left);
@@ -74,7 +78,7 @@ const placement = (place: CaptionPlace) =>
 export function buildAss(
   words: Word[],
   /** `breakAt`: times a group never spans (a word starting at or after one begins a new group), e.g. where placeAt changes */
-  opts: { maxWords?: number; look?: "fancy"; placeAt?: (t: number) => CaptionPlace; breakAt?: number[] } = {},
+  opts: { maxWords?: number; look?: "fancy" | "word"; placeAt?: (t: number) => CaptionPlace; breakAt?: number[] } = {},
 ): string {
   const marginL = Math.ceil(W * SAFE_AREA.left);
   const marginR = Math.ceil(W * SAFE_AREA.right);
@@ -95,13 +99,15 @@ export function buildAss(
         // BorderStyle 3 draws the outline colour as a box, the outline width as its padding.
         `Style: FancySeam,${FONT_FAMILY},${FANCY_SIZE},${FANCY_CREAM},${FANCY_CREAM},${assHex(PALETTE.ink, SEAM_BOX_ALPHA)},${assHex(PALETTE.ink, SEAM_BOX_ALPHA)},-1,-1,0,0,100,100,0,0,3,${SEAM_PAD},0,5,${FANCY_MARGIN_L},${FANCY_MARGIN_R},0,1`,
       ]
+      : opts.look === "word"
+      ? [`Style: Word,Arial,${WORD_SIZE},&H00FFFFFF,&H00FFFFFF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,${WORD_OUTLINE},0,2,${marginL},${marginR},${marginV},1`]
       : [`Style: Caption,Arial,78,&H00FFFFFF,&H00FFFFFF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,6,0,2,${marginL},${marginR},${marginV},1`]),
     "",
     "[Events]",
     "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
   ];
   const events: string[] = [];
-  const gs = groups(words, opts.maxWords ?? 3, opts.breakAt);
+  const gs = groups(words, opts.look === "word" ? 1 : opts.maxWords ?? 3, opts.breakAt);
   gs.forEach((group, gi) => {
     const nextStart = gs[gi + 1]?.[0].start ?? Infinity;
     // Nor does the last word's hold run past a break (where the caption would sit in the wrong place).
@@ -117,6 +123,10 @@ export function buildAss(
         const place = opts.placeAt?.(word.start) ?? "lower";
         const style = place === "seam" ? "FancySeam" : "FancyCaption";
         events.push(`Dialogue: 0,${clock(start)},${clock(Math.max(end, start + 0.01))},${style},,0,0,0,,${placement(place)}${fancy}`);
+        return;
+      }
+      if (opts.look === "word") {
+        events.push(`Dialogue: 0,${clock(start)},${clock(Math.max(end, start + 0.01))},Word,,0,0,0,,${escape(word.text)}`);
         return;
       }
       const text = group

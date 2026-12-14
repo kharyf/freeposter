@@ -90,7 +90,7 @@ export async function makeGameplayEdit(
     const indexes: FootageIndex[] = [];
     for (const f of m.footage) indexes.push(await indexFootage(f, { ask: deps.ask, signal: o.signal }));
     const shots = planShots(timed, indexes, transcript.words.map((w) => w.start));
-    writeFileSync(captions, buildAss(transcript.words));
+    writeFileSync(captions, buildAss(transcript.words, { look: "word" }));
     const cardList = timed.filter((t) => t.line.emphasis?.trim()).map((t) => ({ text: t.line.emphasis!, start: t.start, end: t.end }));
     if (cardList.length) writeFileSync(cards, cardsAss(cardList));
 
