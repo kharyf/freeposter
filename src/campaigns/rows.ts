@@ -272,6 +272,8 @@ export function compileRows(rows: Row[], vocab?: Vocabulary): CompiledCampaign {
     const ins: MakeInstruction | PostInstruction = r.origin !== "drive"
       ? {
         kind: "make", count: r.quantity, ...(isLemo(r.style) ? { style: null, look: r.style! } : { style: r.style }),
+        // An Agent row's Pure Gameplay video goes out as a brief (its agent writes the script), like a Lemo film.
+        ...(r.origin === "agent" && r.style === PURE_GAMEPLAY_ID ? { look: PURE_GAMEPLAY_ID } : {}),
         ...(isLemo(r.style) && r.origin === "create" ? { scripted: true as const } : {}), ...(r.model !== null ? { model: r.model } : {}),
         ...(r.secondaryModel ? { secondaryModel: r.secondaryModel } : {}),
         ...(usesVideoModel(r) && r.videoModel !== null ? { videoModel: r.videoModel } : {}),

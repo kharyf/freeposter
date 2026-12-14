@@ -7,8 +7,9 @@ import type { AiService } from "../src/ai/router.ts";
 import type { Question } from "../src/ai/providers.ts";
 import { checkBudget } from "../src/ai/budget.ts";
 import { AnalyticsStore } from "../src/analytics/store.ts";
-import { claimBrief, openBriefs, submitBrief } from "../src/campaigns/briefs.ts";
+import { claimBrief, openBriefs, submitBrief, submitGameplayBrief } from "../src/campaigns/briefs.ts";
 import { syncLooks } from "../src/campaigns/looks.ts";
+import { agentTools } from "../src/campaigns/agent-tools.ts";
 import type { Script, writeScript } from "../src/campaigns/script.ts";
 import { DAYS, type CompiledCampaign, type Day, type MakeInstruction, type PostInstruction } from "../src/campaigns/spec.ts";
 import { ROW_INSTRUCTION_BASE, type Row } from "../src/campaigns/rows.ts";
@@ -2248,4 +2249,83 @@ test("a Pure Gameplay row naming a voice that isn't allowed fails naming the all
   const [t] = s.cs.tasksOn(id, "2026-11-17");
   await s.tick();
   assert.match(s.cs.task(t.id)!.error ?? "", /voice Tyrell isn't one Pure Gameplay may use; allowed: expr-voice-2-f/);
+});
+
+// ---- Pure Gameplay Agent rows: the agent writes the script ----
+
+async function gameplayBriefOut() {
+  const s = gameplaySetup();
+  const id = tableCampaign(s, [tableRow(s, { origin: "agent", style: PURE_GAMEPLAY_ID, model: "claude:claude-opus-5-5", text: 'footage: C:/games/run1.mp4\nSay "Stop scrolling and watch."' })]);
+  s.worker.materialize();
+  const [t] = s.cs.tasksOn(id, "2026-11-17");
+  await s.tick();
+  return { s, t: s.cs.task(t.id)! };
+}
+const agentScript = () => ({
+  lines: [
+    { text: "Stop scrolling and watch.", moment: "ab-0" },
+    { text: "Every jump sends you higher than the last one, and the combos keep on stacking up.", moment: "ab-2" },
+    { text: "Jump higher. Try it free today", moment: "ab-1", emphasis: "Free" },
+  ],
+  caption: "Play https://example.com/plan", title: "Play",
+});
+
+test("a Pure Gameplay Agent row sends a brief carrying the footage's moments and the allowed voices", async () => {
+  const { s, t } = await gameplayBriefOut();
+  assert.equal(t.state, "awaiting_agent", t.error ?? "");
+  const b = (t.choices as unknown as TaskChoices).brief!;
+  assert.equal(b.look, "pure-gameplay");
+  assert.equal(b.script, null);
+  assert.deepEqual(b.gameplay!.moments.map((m) => m.id), ["ab-0", "ab-1", "ab-2"]);
+  assert.deepEqual(b.gameplay!.voices, ["expr-voice-2-f"]);
+  assert.deepEqual(b.gameplay!.quoted, ["Stop scrolling and watch."]);
+  assert.deepEqual(s.written, [], "FreePoster's own writer isn't asked");
+});
+
+test("the agent's checked script becomes the Pure Gameplay edit", async () => {
+  const { s, t } = await gameplayBriefOut();
+  const claim = claimBrief(s.cs, t.id, "agent", s.clock.now);
+  assert.ok(claim.ok);
+  const r = await submitGameplayBrief(s.store, s.cs, t.id, claim.token, { ...agentScript(), voice: "expr-voice-2-f" }, s.clock.now);
+  assert.deepEqual(r, { ok: true, repeat: false });
+  await s.tick();
+  const done = s.cs.task(t.id)!;
+  assert.equal(done.state, "editing", done.error ?? "");
+  const edit = s.store.edit(done.editId!)!;
+  assert.equal(edit.settings.look, "pure-gameplay");
+  assert.deepEqual(readGameplayManifest(edit.sourcePath).script.lines, agentScript().lines);
+});
+
+test("an agent's script is refused for a moment not in the footage, a voice not allowed, or a video instead", async () => {
+  const { s, t } = await gameplayBriefOut();
+  const claim = claimBrief(s.cs, t.id, "agent", s.clock.now);
+  assert.ok(claim.ok);
+  const bad = agentScript();
+  bad.lines[1].moment = "zz-9";
+  const r1 = await submitGameplayBrief(s.store, s.cs, t.id, claim.token, bad, s.clock.now);
+  assert.equal(r1.ok, false);
+  assert.match((r1 as { error: string }).error, /names moment zz-9/);
+  const r2 = await submitGameplayBrief(s.store, s.cs, t.id, claim.token, { ...agentScript(), voice: "Tyrell" }, s.clock.now);
+  assert.match((r2 as { error: string }).error, /voice Tyrell isn't one this brief may use/);
+  const r3 = await submitBrief(s.store, s.cs, t.id, claim.token, { videoPath: "C:/x.mp4", manifest: { look: "pure-gameplay", libraryVersion: "1" } }, s.clock.now);
+  assert.match((r3 as { error: string }).error, /a Pure Gameplay brief takes a script, not a video/);
+});
+
+test("submit_brief takes a Pure Gameplay script and refuses a video for it", async () => {
+  const { s, t } = await gameplayBriefOut();
+  const tools = agentTools({ store: s.store, worker: () => s.worker, agent: () => "tester", fail: (m) => new Error(m) });
+  const tool = (name: string) => tools.find((x) => x.name === name)!;
+  const realNow = Date.now;
+  Date.now = () => s.clock.now; // the tools read the real clock; this campaign runs on the test's
+  try {
+  const claimed = await tool("claim_brief").run({ task_id: t.id }) as { claim_token: string; next: string; brief: { gameplay: { quoted_lines: string[] } } };
+  assert.match(claimed.next, /Pure Gameplay/);
+  assert.deepEqual(claimed.brief.gameplay.quoted_lines, ["Stop scrolling and watch."]);
+  await assert.rejects(tool("submit_brief").run({ task_id: t.id, claim_token: claimed.claim_token, video_path: "C:/x.mp4", library_version: "1" }), /takes a script, not a video/);
+  const done = await tool("submit_brief").run({ task_id: t.id, claim_token: claimed.claim_token, script: agentScript() }) as { ok: boolean };
+  assert.equal(done.ok, true);
+  assert.ok((s.cs.task(t.id)!.choices as unknown as TaskChoices).delivery?.script);
+  } finally {
+    Date.now = realNow;
+  }
 });

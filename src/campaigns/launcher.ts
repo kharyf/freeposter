@@ -28,6 +28,8 @@ const MIN_RUN_MINUTES = 5;
  */
 const BRIEF_TOOLS = ["list_briefs", "claim_brief", "renew_brief", "submit_brief", "give_up_brief"];
 const ALLOWED_TOOLS = ["Bash", "Read", "Write", "Edit", "Skill", ...BRIEF_TOOLS.map((t) => `mcp__freeposter__${t}`)].join(",");
+/** A Pure Gameplay brief is words only: its agent gets FreePoster's brief tools and nothing else. */
+const GAMEPLAY_TOOLS = BRIEF_TOOLS.map((t) => `mcp__freeposter__${t}`).join(",");
 
 /** The programs that can make a campaign film. */
 export type FilmAgent = "claude" | "google";
@@ -72,7 +74,7 @@ export function findLemoSkill(home = homedir()): string {
 }
 
 /** Where the prompt ships: templates/, unpacked beside the bundle in the installed app. */
-const promptFile = () => join(codeDir.replace(/app\.asar$/, "app.asar.unpacked"), "templates", "agent", "brief-prompt.md");
+const promptFile = (gameplay = false) => join(codeDir.replace(/app\.asar$/, "app.asar.unpacked"), "templates", "agent", gameplay ? "gameplay-brief-prompt.md" : "brief-prompt.md");
 
 export interface AgentLauncherDeps {
   store: Store;
@@ -205,8 +207,10 @@ export class AgentLauncher {
     const agent = task ? agentOf(task)! : null;
     const program = agent === "google" ? this.findAgy() : agent === "claude" ? this.find() : "";
     if (agent && !program) return this.status(`${PROGRAM_NAME[agent]} not found`);
-    const skill = agent === "google" ? this.lemoSkill() : "";
-    if (agent === "google" && !skill) return this.status("lemo-opuscar skill not found (install it for Claude Code or Antigravity)");
+    // A Pure Gameplay brief needs no Lemo skill: its agent only writes a script.
+    const gameplay = Boolean(task && (task.choices as unknown as TaskChoices).brief?.gameplay);
+    const skill = agent === "google" && !gameplay ? this.lemoSkill() : "";
+    if (agent === "google" && !gameplay && !skill) return this.status("lemo-opuscar skill not found (install it for Claude Code or Antigravity)");
     if (!task || !agent) {
       // How the last run ended (failed, stopped, or no film) stays shown until the next run; anything else settles to idle.
       if (!/^(last run failed|stopped: |finished without a film)/.test(this.store.pref<string>(STATUS_PREF) ?? "")) this.status("idle");
@@ -225,14 +229,14 @@ export class AgentLauncher {
     try {
       mkdirSync(films, { recursive: true });
       this.writeMcpConfig(mcpConfig, agent);
-      const prompt = readFileSync(promptFile(), "utf8").replaceAll("{{task_id}}", String(task.id));
+      const prompt = readFileSync(promptFile(gameplay), "utf8").replaceAll("{{task_id}}", String(task.id));
       const brief = (task.choices as unknown as TaskChoices).brief!;
       let args: string[];
       if (agent === "claude") {
-        args = ["-p", prompt, "--mcp-config", mcpConfig, "--permission-mode", "acceptEdits", "--allowedTools", ALLOWED_TOOLS, ...modelArgs(agent, brief.model)];
+        args = ["-p", prompt, "--mcp-config", mcpConfig, "--permission-mode", "acceptEdits", "--allowedTools", gameplay ? GAMEPLAY_TOOLS : ALLOWED_TOOLS, ...modelArgs(agent, brief.model)];
       } else {
-        // The skill, as a workspace skill, unless it's already installed for Antigravity.
-        if (!skill.startsWith(join(this.home, ".gemini"))) {
+        // The skill, as a workspace skill, unless it's already installed for Antigravity (a Pure Gameplay brief has none).
+        if (skill && !skill.startsWith(join(this.home, ".gemini"))) {
           const into = join(films, ".agents", "skills", "lemo-opuscar");
           rmSync(into, { recursive: true, force: true });
           cpSync(skill, into, { recursive: true });

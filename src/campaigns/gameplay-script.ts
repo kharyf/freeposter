@@ -19,7 +19,7 @@ const same = (a: string, b: string) => a.replace(/\s+/g, " ").trim() === b.repla
 /** How many seconds the lines take to say, roughly. */
 export const spokenSeconds = (lines: GameplayLine[]) => lines.reduce((n, l) => n + words(String(l?.text ?? "")).length, 0) / WORDS_PER_SEC;
 
-export function checkGameplayScript(s: GameplayScript, choice: ScriptChoice, moments: Moment[], quoted: string[], targetSec?: number): string[] {
+export function checkGameplayScript(s: GameplayScript, choice: ScriptChoice, moments: Pick<Moment, "id">[], quoted: string[], targetSec?: number): string[] {
   const { maxLines } = scriptLimits(targetSec);
   const problems: string[] = [];
   const lines = Array.isArray(s?.lines) ? s.lines : [];

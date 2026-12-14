@@ -611,3 +611,20 @@ test("findLemoSkill: Antigravity's own install first, then Claude Code's newest 
   const own = skillDir(join(home, ".gemini", "config", "skills"));
   assert.equal(findLemoSkill(home), own);
 });
+
+test("a Pure Gameplay brief runs with only the brief tools and the gameplay prompt, with no Lemo skill needed", async () => {
+  const s = setup();
+  const id = s.add(1);
+  const t = s.cs.task(id)!;
+  const c = t.choices as unknown as TaskChoices;
+  s.cs.updateTask(t.id, { choices: { ...c, brief: { ...c.brief!, look: "pure-gameplay", producer: "freeposter", gameplay: { moments: [], voices: ["expr-voice-2-f"], defaultVoice: "expr-voice-2-f", quoted: [] } } } as unknown as Record<string, unknown> });
+  const running = s.launcher.tick();
+  await new Promise((r) => setImmediate(r));
+  const { args } = s.calls[0];
+  assert.equal(args[args.indexOf("--allowedTools") + 1], "mcp__freeposter__list_briefs,mcp__freeposter__claim_brief,mcp__freeposter__renew_brief,mcp__freeposter__submit_brief,mcp__freeposter__give_up_brief");
+  assert.match(args[1], /Pure Gameplay/);
+  assert.match(args[1], /moment/);
+  assert.doesNotMatch(args[1], /lemo-opuscar/);
+  s.finish({ code: 0, stdout: "", stderr: "" });
+  await running;
+});

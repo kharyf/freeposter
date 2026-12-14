@@ -5,7 +5,7 @@
 import type { Store } from "../db.ts";
 import { queueEvent } from "../notify.ts";
 import type { ToolDef } from "../produce/mcp-tools.ts";
-import { briefCaptionHint, claimBrief, giveUpBrief, openBriefs, renewBrief, reportProgress, submitBrief, type Brief } from "./briefs.ts";
+import { briefCaptionHint, claimBrief, giveUpBrief, openBriefs, renewBrief, reportProgress, submitBrief, submitGameplayBrief, type Brief } from "./briefs.ts";
 import { syncLooks } from "./looks.ts";
 import { CampaignStore } from "./store.ts";
 import { iso } from "./view.ts";
@@ -48,6 +48,7 @@ export function agentTools(opts: {
     look: b.look, producer: b.producer, hook: b.hook, angle: b.angle, cta: b.cta, sec: b.sec, instructions: b.instructions,
     language: b.language, needs_image_gen: b.needsImageGen, deadline: iso(b.deadline), post_at: iso(b.postAt),
     script: b.script ?? null, model: b.model ?? null,
+    ...(b.gameplay ? { gameplay: { moments: b.gameplay.moments, voices: b.gameplay.voices, default_voice: b.gameplay.defaultVoice, quoted_lines: b.gameplay.quoted } } : {}),
   });
   const leased = (r: ReturnType<typeof claimBrief>) => {
     if (!r.ok) throw fail(r.error);
@@ -124,7 +125,7 @@ export function agentTools(opts: {
     {
       name: "claim_brief",
       title: "Claim a brief",
-      description: "Takes on one campaign film: you hold it for a while (lease_until; renew_brief extends it) and get the brief: look, hook, angle, cta, sec (length in seconds, or null), instructions, language, needs_image_gen, deadline and post_at, script (the script FreePoster wrote, to film as written, or null: then you write the treatment), model (the Claude or Gemini model chosen for it, or null), and a claim_token. Pass the claim_token to renew_brief, submit_brief and give_up_brief; claiming again with your claim_token returns the same brief and lease. A brief someone else holds is refused.",
+      description: "Takes on one campaign film: you hold it for a while (lease_until; renew_brief extends it) and get the brief: look, hook, angle, cta, sec (length in seconds, or null), instructions, language, needs_image_gen, deadline and post_at, script (the script FreePoster wrote, to film as written, or null: then you write the treatment), model (the Claude or Gemini model chosen for it, or null), gameplay (only on a Pure Gameplay brief: the footage's moments, voices and quoted lines; then you write a script for submit_brief, not a film), and a claim_token. Pass the claim_token to renew_brief, submit_brief and give_up_brief; claiming again with your claim_token returns the same brief and lease. A brief someone else holds is refused.",
       inputSchema: { type: "object", properties: { task_id: { type: "integer" }, claim_token: TOKEN }, required: ["task_id"], additionalProperties: false },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       async run(args) {
@@ -133,6 +134,11 @@ export function agentTools(opts: {
         const r = leased(claimBrief(cs(), id, opts.agent(), Date.now(), token(args) || undefined));
         const accountSetId = (cs().task(id)?.choices as unknown as TaskChoices | undefined)?.accountSetId;
         const captionHint = briefCaptionHint(store, accountSetId);
+        const link = r.brief.cta.url ? `the caption must include the CTA link ${r.brief.cta.url}, and no other link` : "the brief's CTA has no link, so put no link in them";
+        if (r.brief.gameplay) return {
+          brief: view(r.brief), lease_until: iso(r.leaseUntil), claim_token: r.token,
+          next: `This is a Pure Gameplay video: FreePoster cuts the user's own gameplay footage to a KittenTTS voice. Write its script, don't make a film. Each line is { text, moment, emphasis? }: text is spoken as written; moment is the id of the moment in brief.gameplay.moments shown while it's spoken (say only what that moment shows); emphasis is an optional on-screen card of 1-4 words echoing the line, on the lines that sell and always on the last. The first line starts with the hook word for word, the last contains the CTA word for word, open on the most intense moment, aim for about ${r.brief.sec ?? 20} seconds spoken (about 2.6 words a second), and speak every quoted_lines line word for word as a line of its own, in order. Write the post's caption and title: ${link}.${captionHint ? ` ${captionHint}` : ""} Then call submit_brief with your claim_token and script: { lines, caption, title, voice? } (voice: one of gameplay.voices, default ${r.brief.gameplay.defaultVoice}); no video_path. If it's refused, fix every problem it names and submit again. If you can't, call give_up_brief with the reason.`,
+        };
         return {
           brief: view(r.brief), lease_until: iso(r.leaseUntil), claim_token: r.token,
           next: `Make this film with the lemo-opuscar skill, using the brief's look (${r.brief.look}), language and instructions as the answers to its questions: don't ask the user anything. ${r.brief.script ? "Film this script as written, in the brief's style: don't write a new one." : "Write the treatment, then render."} Call renew_brief with your claim_token at least every 30 minutes (the lease ends at lease_until), passing percent and step as you go so the user sees how far the film is. When the file is ready call submit_brief with your claim_token, its absolute video_path and the library_version you used. Write the post's caption and title yourself and pass them to submit_brief: ${r.brief.cta.url ? `the caption must include the CTA link ${r.brief.cta.url}, and no other link` : "the brief's CTA has no link, so put no link in them"}.${captionHint ? ` ${captionHint}` : ""} If you can't make it, call give_up_brief with your claim_token and the reason. If needs_image_gen is true and you have no image generator, call give_up_brief at once.`,
@@ -185,14 +191,35 @@ export function agentTools(opts: {
           treatment_path: { type: "string", maxLength: 1000 },
           caption: { type: "string", maxLength: 2200 },
           title: { type: "string", maxLength: 150 },
+          script: {
+            type: "object",
+            description: "Only for a Pure Gameplay brief (one with gameplay), instead of video_path and library_version: { lines: [{ text, moment, emphasis? }], caption, title, voice? }.",
+            properties: {
+              lines: { type: "array", maxItems: 60, items: { type: "object", properties: { text: { type: "string", maxLength: 500 }, moment: { type: "string", maxLength: 40 }, emphasis: { type: "string", maxLength: 60 } }, required: ["text", "moment"], additionalProperties: false } },
+              caption: { type: "string", maxLength: 2200 },
+              title: { type: "string", maxLength: 150 },
+              voice: { type: "string", maxLength: 60 },
+            },
+            required: ["lines", "caption", "title"],
+            additionalProperties: false,
+          },
         },
-        required: ["task_id", "claim_token", "video_path", "library_version"],
+        required: ["task_id", "claim_token"],
         additionalProperties: false,
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       async run(args) {
-        only(args, ["task_id", "claim_token", "video_path", "library_version", "treatment_path", "caption", "title"], "submit_brief");
+        only(args, ["task_id", "claim_token", "video_path", "library_version", "treatment_path", "caption", "title", "script"], "submit_brief");
         const id = taskId(args);
+        const brief = (cs().task(id)?.choices as unknown as TaskChoices | undefined)?.brief;
+        if (brief?.gameplay || args.script !== undefined) {
+          if (!brief?.gameplay) throw fail("script is only for a Pure Gameplay brief; this one takes video_path and library_version");
+          if (args.video_path !== undefined) throw fail("a Pure Gameplay brief takes a script, not a video: send script, not video_path");
+          if (args.script === undefined) throw fail("a Pure Gameplay brief needs script: { lines, caption, title, voice? }");
+          const g = await submitGameplayBrief(store, cs(), id, token(args), args.script, Date.now());
+          if (!g.ok) throw fail(g.error);
+          return { ok: true, repeat: g.repeat, next: "FreePoster now speaks your script in the voice, cuts the footage to it and sends the video to the user for approval. You're done with this brief: don't call request_review for it." };
+        }
         const path = text(args, "video_path", 1000)!;
         const version = text(args, "library_version", 40)!;
         const treatment = text(args, "treatment_path", 1000, false);

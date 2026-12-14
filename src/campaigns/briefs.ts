@@ -11,6 +11,10 @@ import { publishers } from "../platforms/index.ts";
 import { hashFile } from "../review/media.ts";
 import type { Look } from "./looks.ts";
 import { foreignLinks, hasLink, type Script } from "./script.ts";
+import { checkGameplayScript, spokenSeconds, type GameplayLine, type GameplayScript } from "./gameplay-script.ts";
+import { parseDirectives } from "../edit/gameplay/directives.ts";
+import { writeGameplayManifest } from "../edit/gameplay/manifest.ts";
+import { PURE_GAMEPLAY_ID } from "../edit/settings.ts";
 import type { CampaignStore, CampaignTask } from "./store.ts";
 import type { TaskChoices } from "./worker.ts";
 
@@ -51,7 +55,25 @@ export interface Brief {
    * its lease runs out); null for none (and on an older brief).
    */
   secondaryModel: string | null;
+  /**
+   * A Pure Gameplay brief's footage, for the agent to write the script from: its usable moments, the voices it may
+   * name (default: defaultVoice) and the lines it must speak word for word. Absent on a film brief.
+   */
+  gameplay?: GameplayBrief;
 }
+
+export interface GameplayBrief {
+  moments: { id: string; what: string; tags: string[]; intensity: number }[];
+  voices: string[];
+  defaultVoice: string;
+  quoted: string[];
+}
+
+/** The look a Pure Gameplay brief goes out under: FreePoster makes the video from the agent's script. */
+export const GAMEPLAY_LOOK: Look = {
+  key: PURE_GAMEPLAY_ID, producer: "freeposter", name: "Pure Gameplay", needsImageGen: false, libraryVersion: "", category: null, hidden: false,
+  description: "A video of the user's own gameplay footage, voiced by KittenTTS: the agent writes the script, FreePoster speaks and cuts it.",
+};
 
 export interface Delivery {
   path: string;
@@ -61,6 +83,8 @@ export interface Delivery {
   caption?: string;
   title?: string;
   deliveredAt: number;
+  /** a Pure Gameplay brief's script (path is then its edit's manifest, and durationSec an estimate) */
+  script?: GameplayScript & { voice: string };
 }
 
 /**
@@ -102,6 +126,7 @@ export const scriptText = (s: Script) => [...s.lines, "", "Shots:", ...s.shots.m
 export function buildBrief(store: Store, c: TaskChoices, look: Look, postAt: number | null, now: number): Brief {
   const instruction = c.instruction as { sec?: number | null; instructions?: string; model?: string; secondaryModel?: string; scripted?: boolean } | undefined;
   const scripted = instruction?.scripted === true;
+  const gameplay = look.key === PURE_GAMEPLAY_ID ? c.gameplay?.brief : undefined;
   if (scripted && postAt !== null && postAt <= now) postAt = null;
   return {
     look: look.key,
@@ -110,7 +135,8 @@ export function buildBrief(store: Store, c: TaskChoices, look: Look, postAt: num
     angle: c.angle?.text ?? "",
     cta: { text: c.cta?.text ?? "", url: c.cta?.url ?? null },
     sec: instruction?.sec ?? null,
-    instructions: instruction?.instructions ?? null,
+    // A Pure Gameplay row's footage and voice lines are FreePoster's, not the agent's to read.
+    instructions: (gameplay ? parseDirectives(instruction?.instructions ?? "").rest || null : instruction?.instructions) ?? null,
     language: store.pref<string>("agent.language") ?? "en",
     needsImageGen: look.needsImageGen,
     deadline: postAt === null || scripted ? now + DAY : postAt - REVIEW_BUFFER_MINUTES * MIN,
@@ -118,6 +144,7 @@ export function buildBrief(store: Store, c: TaskChoices, look: Look, postAt: num
     script: c.script ? scriptText(c.script) : null,
     model: instruction?.model ?? null,
     secondaryModel: instruction?.secondaryModel ?? null,
+    ...(gameplay ? { gameplay } : {}),
   };
 }
 
@@ -270,6 +297,7 @@ export async function submitBrief(
 ): Promise<{ ok: true; repeat: boolean } | { ok: false; error: string }> {
   const t = cs.task(taskId);
   if (!t || t.state !== "awaiting_agent" || !choicesOf(t).brief) return fail(`task ${taskId} has no open brief`);
+  if (choicesOf(t).brief!.look === PURE_GAMEPLAY_ID) return fail("a Pure Gameplay brief takes a script, not a video: send script to submit_brief");
   const path = input.videoPath;
   if (typeof path !== "string" || !isAbsolute(path)) return fail("video_path must be an absolute path on this computer");
   if (!existsSync(path) || !statSync(path).isFile()) return fail(`no file at ${path}`);
@@ -314,6 +342,60 @@ export async function submitBrief(
     deliveredAt: now,
   };
   const { lease: _released, ...rest } = fresh!.choices as Record<string, unknown>;
+  cs.updateTask(taskId, { choices: { ...rest, delivery } });
+  return { ok: true, repeat: false };
+}
+
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** A submitted Pure Gameplay script in its own shape, or why not. */
+function gameplayScriptOf(raw: unknown): (GameplayScript & { voice?: string }) | string {
+  if (!isObj(raw)) return "script must be an object with lines, caption and title";
+  if (!Array.isArray(raw.lines) || !raw.lines.length) return "script.lines must be a list of { text, moment, emphasis? }";
+  const lines: GameplayLine[] = [];
+  for (const [i, l] of raw.lines.entries()) {
+    if (!isObj(l) || typeof l.text !== "string" || typeof l.moment !== "string") return `script.lines[${i}] needs text and moment (a moment id from the brief)`;
+    if (l.emphasis !== undefined && typeof l.emphasis !== "string") return `script.lines[${i}].emphasis must be text`;
+    lines.push({ text: l.text, moment: l.moment, ...(typeof l.emphasis === "string" && l.emphasis.trim() ? { emphasis: l.emphasis } : {}) });
+  }
+  if (typeof raw.caption !== "string" || typeof raw.title !== "string") return "script needs caption and title, as text";
+  if (raw.voice !== undefined && typeof raw.voice !== "string") return "script.voice must be one of the brief's voices";
+  return { lines, caption: raw.caption, title: raw.title, ...(typeof raw.voice === "string" ? { voice: raw.voice } : {}) };
+}
+
+/**
+ * Delivers an agent's script for a Pure Gameplay brief: checked as a Create row's is (every line on a moment from the
+ * brief, the hook, the CTA and its card, the quoted lines word for word, the length), with a voice the brief allows
+ * and a caption that keeps the link rules. It becomes the edit's manifest; the worker then speaks and cuts it.
+ */
+export async function submitGameplayBrief(
+  store: Store, cs: CampaignStore, taskId: number, token: string, raw: unknown, now: number,
+): Promise<{ ok: true; repeat: boolean } | { ok: false; error: string }> {
+  const t = cs.task(taskId);
+  if (!t || t.state !== "awaiting_agent" || !choicesOf(t).brief) return fail(`task ${taskId} has no open brief`);
+  const c = choicesOf(t);
+  const brief = c.brief!;
+  if (!brief.gameplay || !c.gameplay) return fail("this brief takes a video (video_path), not a script");
+  const script = gameplayScriptOf(raw);
+  if (typeof script === "string") return fail(script);
+  const voice = script.voice ?? brief.gameplay.defaultVoice;
+  if (!brief.gameplay.voices.includes(voice)) return fail(`voice ${voice} isn't one this brief may use; allowed: ${brief.gameplay.voices.join(", ")}`);
+  const { voice: _v, ...lines } = script;
+  const problems = [
+    ...checkGameplayScript(lines, { hook: c.hook ?? null, angle: c.angle ?? null, cta: c.cta ?? null }, brief.gameplay.moments, brief.gameplay.quoted, brief.sec ?? undefined),
+    ...captionProblems(brief, script.caption, script.title),
+    ...accountCaptionProblems(store, c.accountSetId, script.caption, script.title),
+  ];
+  if (problems.length) return fail([...new Set(problems)].join("; "));
+  const manifest = writeGameplayManifest({ kind: "pure-gameplay", footage: c.gameplay.footage, script: lines, voice });
+  if (c.delivery) return c.delivery.hash === manifest.sha256 ? { ok: true, repeat: true } : fail(`task ${taskId} already has a delivery`);
+  const early = checkSubmit(cs, t, taskId, token, manifest.sha256, now);
+  if (early) return early;
+  const delivery: Delivery = {
+    path: manifest.path, hash: manifest.sha256, durationSec: spokenSeconds(lines.lines), manifest: { look: PURE_GAMEPLAY_ID, libraryVersion: "" },
+    caption: script.caption, title: script.title, deliveredAt: now, script: { ...lines, voice },
+  };
+  const { lease: _released, ...rest } = cs.task(taskId)!.choices as Record<string, unknown>;
   cs.updateTask(taskId, { choices: { ...rest, delivery } });
   return { ok: true, repeat: false };
 }

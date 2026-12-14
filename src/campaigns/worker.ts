@@ -45,7 +45,7 @@ import { photoSlideshow, soundPath } from "../sounds.ts";
 import type { ReviewRequest, ReviewService, Subject } from "../review/service.ts";
 import { planRetirements, type Retirement } from "./remake.ts";
 import { ROW_INSTRUCTION_BASE, rowIdHex, type Row } from "./rows.ts";
-import { CLAUDE_LEAD_HOURS, MAX_BRIEF_OFFERS, REVIEW_BUFFER_MINUTES, buildBrief, giveUpBrief, useSecondary, type Brief, type Delivery, type Lease, type Progress } from "./briefs.ts";
+import { CLAUDE_LEAD_HOURS, GAMEPLAY_LOOK, MAX_BRIEF_OFFERS, REVIEW_BUFFER_MINUTES, buildBrief, giveUpBrief, useSecondary, type Brief, type Delivery, type GameplayBrief, type Lease, type Progress } from "./briefs.ts";
 import { AGENT_NAME, agentFor } from "./launcher.ts";
 import { lookByKey, type Look } from "./looks.ts";
 import { buildGeneratedProduction, writeScript, type Script } from "./script.ts";
@@ -53,7 +53,8 @@ import { writeGameplayScript, type GameplayScript } from "./gameplay-script.ts";
 import { parseDirectives, pointersFor, resolveFootage, type Directives, type FootageFile } from "../edit/gameplay/directives.ts";
 import { indexFootage, usableMoments, type Moment } from "../edit/gameplay/footage-index.ts";
 import { writeGameplayManifest } from "../edit/gameplay/manifest.ts";
-import { pickVoice } from "../edit/gameplay/voices.ts";
+import { allowedVoices, pickVoice } from "../edit/gameplay/voices.ts";
+import { PURE_GAMEPLAY_ID } from "../edit/settings.ts";
 import { DAYS, type MakeInstruction, type Pick as ValuePick, type PostInstruction } from "./spec.ts";
 import { CampaignStore, campaignTaskFor, driveFileTaken, mayPostUnseen, postNames, type Campaign, type CampaignTask, type LibraryEntry, type LibraryKind, type TaskState } from "./store.ts";
 
@@ -109,8 +110,8 @@ export interface TaskChoices {
   script?: Script;
   /** a Pure Gameplay row's script (its lines also stand in `script`, for the caption, title and analytics) */
   gameplayScript?: GameplayScript;
-  /** a Pure Gameplay row's footage and voice, fixed when its script was written */
-  gameplay?: { footage: FootageFile[]; voice: string };
+  /** a Pure Gameplay row's footage and voice, fixed when its script was written (or its brief went out) */
+  gameplay?: { footage: FootageFile[]; voice: string; brief?: GameplayBrief };
   voiceover?: string;
   music?: string;
   /** a post line: the kept task whose video it posts */
@@ -375,7 +376,7 @@ export class CampaignWorker {
       if (only && !only(ins)) return;
       // An Agent row whose look has left the catalogue (hidden by a sync, or never synced) doesn't run: the table
       // says so, and no task is made (nor a failure sent) until the look is back.
-      if (ins.kind === "make" && ins.look) {
+      if (ins.kind === "make" && ins.look && ins.look !== PURE_GAMEPLAY_ID) {
         const look = lookByKey(this.store, ins.look);
         if (!look || look.hidden) return;
       }
@@ -902,12 +903,33 @@ export class CampaignWorker {
     if (deadline !== null && now >= deadline) return this.missBrief(t, deadline);
     if (this.stopped(t)) return; // stopped: no new brief is offered
     const key = (c.instruction as MakeInstruction).look!;
+    // A Pure Gameplay Agent row: its footage is indexed first (in the background), so the brief can list its moments.
+    if (key === PURE_GAMEPLAY_ID) return this.spawn(t, () => this.offerGameplayBrief(t.id, postAt));
     const look = lookByKey(this.store, key);
     if (!look || look.hidden) return this.fail(t.id, `the Lemo style ${key} is no longer in Lemo-Opuscar`);
-    const brief = buildBrief(this.store, c, look, postAt, now);
+    this.sendBrief(t, c, buildBrief(this.store, c, look, postAt, now), look.name);
+  }
+
+  /** A Pure Gameplay Agent row's brief: its footage's usable moments, the voices it may use and its quoted lines. */
+  private async offerGameplayBrief(id: number, postAt: number | null) {
+    const prep = await this.prepareGameplay(id);
+    if (!prep) return;
+    if (this.replaced(id)) return;
+    const gameplay: GameplayBrief = {
+      moments: prep.moments.map((m) => ({ id: m.id, what: m.what, tags: m.tags, intensity: m.intensity })),
+      voices: allowedVoices(this.store).voices, defaultVoice: prep.voice, quoted: prep.directives.quoted,
+    };
+    this.setChoices(id, { gameplay: { footage: prep.footage, voice: prep.voice, brief: gameplay } });
+    const c = this.choices(id);
+    this.sendBrief(this.campaigns.task(id)!, c, buildBrief(this.store, c, GAMEPLAY_LOOK, postAt, this.now()), GAMEPLAY_LOOK.name);
+  }
+
+  /** Puts a brief out: told, saved, and the task waits for an agent. */
+  private sendBrief(t: CampaignTask, c: TaskChoices, brief: Brief, lookName: string) {
+    const key = brief.look;
     const round = c.briefRound ?? 1;
     // Told first: a crash before the task is written tells it again next tick under the same key, never not at all.
-    this.announceBrief(t, brief, look.name, round);
+    this.announceBrief(t, brief, lookName, round);
     this.setChoices(t.id, { brief, offers: 0, briefRound: round, progress: undefined });
     this.campaigns.updateTask(t.id, { state: "awaiting_agent", error: null });
     log(t, `brief for a ${key} film, due by ${new Date(brief.deadline).toLocaleString()}`);
@@ -986,6 +1008,16 @@ export class CampaignWorker {
    * one whose task kept a FreePoster style from a schedule saved before that.
    */
   private async takeDelivery(t: CampaignTask, c: TaskChoices, d: Delivery) {
+    // A Pure Gameplay script: its manifest is the edit's source, spoken and cut like a Create row's.
+    if (d.script) {
+      if (!existsSync(d.path)) return this.fail(t.id, `its script's manifest ${d.path} is gone`);
+      const style = styleById(this.store, c.style);
+      if (!style) return this.fail(t.id, "the Pure Gameplay style is missing");
+      const edit = this.store.createEdit(d.path, d.hash, style.settings);
+      this.campaigns.updateTask(t.id, { state: "editing", editId: edit.id });
+      log(t, `edit ${edit.id} (Pure Gameplay, the agent's script, ${d.script.voice})`);
+      return;
+    }
     if (!existsSync(d.path)) return this.fail(t.id, `its delivered film ${d.path} is gone`);
     this.campaigns.updateTask(t.id, { state: "reviewing", reviewId: null });
     await this.requestReview(this.campaigns.task(t.id)!, c);
@@ -993,6 +1025,7 @@ export class CampaignWorker {
 
   /** The look a brief already out was made in: it keeps it, even one hidden or gone since. */
   private briefLook(old: Brief): Look {
+    if (old.look === PURE_GAMEPLAY_ID) return GAMEPLAY_LOOK;
     return lookByKey(this.store, old.look)
       ?? { key: old.look, producer: old.producer, name: old.look, description: "", needsImageGen: old.needsImageGen, libraryVersion: "", category: null, hidden: true };
   }
@@ -1317,7 +1350,7 @@ export class CampaignWorker {
     const keptChoices = kept.choices as unknown as TaskChoices;
     // A kept Lemo film is posted as it was delivered, whatever style the line or its task has (one compiled before
     // Lemo films stopped being edited can have a FreePoster style): FreePoster never edits it.
-    if (keptChoices.delivery) {
+    if (keptChoices.delivery && !keptChoices.delivery.script) {
       this.setChoices(t.id, { sourceTaskId: kept.id, style: null });
       this.campaigns.updateTask(t.id, { state: "reviewing", reviewId: null });
       log(t, `posting ${keptChoices.libraryName} (the agent's film)`);
