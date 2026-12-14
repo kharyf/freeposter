@@ -139,10 +139,13 @@ export async function kittenReady(run: RunCli): Promise<{ ok: true; license: str
   return { ok: true, license: kitten.license_info.license };
 }
 
-/** One line spoken by KittenTTS in a preset voice, saved as a WAV. */
+/**
+ * One line spoken by KittenTTS in a preset voice, saved as a WAV. `speed` is KittenTTS's own pace (1.5 says it in
+ * two thirds the time): the model speaks faster, so the voice and its pitch stay the same.
+ */
 export async function speakLine(
   url: string, text: string, voice: string, outPath: string,
-  o: { signal?: AbortSignal; timeoutMs?: number } = {},
+  o: { signal?: AbortSignal; timeoutMs?: number; speed?: number } = {},
 ): Promise<{ path: string; durationSec: number }> {
   const timeoutMs = o.timeoutMs ?? CLI_TIMEOUT_MS;
   const timeout = AbortSignal.timeout(timeoutMs);
@@ -151,6 +154,7 @@ export async function speakLine(
   form.set("text", text);
   form.set("engine", KITTEN_ENGINE);
   form.set("preset_voice", voice);
+  if (o.speed !== undefined) form.set("speed", String(o.speed));
   let res: Response;
   let body: ArrayBuffer;
   try {

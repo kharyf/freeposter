@@ -1,6 +1,6 @@
 // Making a Pure Gameplay edit from its manifest: check the footage is what was planned, check VoiceStudio and
-// KittenTTS, speak every line, time the words with Whisper, plan the shots and render. Every failure names its cause;
-// nothing falls back to another voice or to footage that wasn't planned.
+// KittenTTS, speak every line at 150% pace, time the words with Whisper, plan the shots and render. Every failure
+// names its cause; nothing falls back to another voice or to footage that wasn't planned.
 import { existsSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Question } from "../../ai/providers.ts";
@@ -16,6 +16,8 @@ import { kittenReady, speakLine, vsStatus, type RunCli } from "./voicestudio.ts"
 
 /** The pause between spoken lines. */
 export const LINE_GAP = 0.15;
+/** How fast KittenTTS speaks: 150% of its own pace, same voice and pitch. */
+export const VOICE_SPEED = 1.5;
 const VOICE_RATE = 24000;
 
 export interface GameplayDeps {
@@ -72,7 +74,7 @@ export async function makeGameplayEdit(
       if (o.signal?.aborted) throw new Error("stopped");
       const part = join(o.dir, `${e.key}.line-${n}.wav`);
       temp.push(part);
-      const { durationSec } = await speak(status.url, line.text, m.voice, part, { signal: o.signal });
+      const { durationSec } = await speak(status.url, line.text, m.voice, part, { signal: o.signal, speed: VOICE_SPEED });
       timed.push({ line, start: at, end: at + durationSec });
       at += durationSec + LINE_GAP;
       o.progress(0.2 * ((n + 1) / m.script.lines.length));

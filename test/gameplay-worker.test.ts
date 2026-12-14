@@ -22,13 +22,15 @@ const fixtureRun = (models = "models.json"): RunCli => async (args) =>
 /** A stand-in for KittenTTS: a sine tone as long as the text takes to read at 15 characters a second. */
 function fakeSpeak() {
   const said: string[] = [];
-  const speak = async (_url: string, text: string, _voice: string, out: string) => {
+  const speeds: (number | undefined)[] = [];
+  const speak = async (_url: string, text: string, _voice: string, out: string, o: { speed?: number } = {}) => {
     said.push(text);
+    speeds.push(o.speed);
     const sec = Math.max(0.6, text.length / 15);
     execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", `sine=frequency=500:sample_rate=24000`, "-t", sec.toFixed(2), "-ac", "1", out]);
     return { path: out, durationSec: sec };
   };
-  return { speak, said };
+  return { speak, said, speeds };
 }
 
 async function setup() {
@@ -68,6 +70,7 @@ test("a Pure Gameplay edit speaks each line, times it, cuts the footage and is r
   const done = store.edit(edit.id)!;
   assert.equal(done.state, "ready", done.error ?? "");
   assert.deepEqual(voice.said, ["Watch this jump.", "Download it free today."]);
+  assert.deepEqual(voice.speeds, [1.5, 1.5], "every line at 150% pace");
   const p = await probe(done.outputPath!);
   assert.equal(p.width, 1080);
   assert.equal(p.height, 1920);

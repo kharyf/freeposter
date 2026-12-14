@@ -150,6 +150,15 @@ test("speakLine posts the text, kittentts and the preset, and saves the WAV", as
     assert.equal(form.get("text"), "Play free today.");
     assert.equal(form.get("engine"), "kittentts");
     assert.equal(form.get("preset_voice"), "expr-voice-2-f");
+    assert.equal(form.get("speed"), null, "KittenTTS's own pace unless asked");
+  } finally { f.restore(); }
+});
+
+test("speakLine asks KittenTTS for a faster pace when given one", async () => {
+  const f = mockFetch(() => new Response(Buffer.from("RIFF"), { status: 200, headers: { "x-audio-duration": "0.9" } }));
+  try {
+    await speakLine("http://127.0.0.1:3900", "Play free today.", "expr-voice-2-f", join(tmp(), "line.wav"), { speed: 1.5 });
+    assert.equal((f.calls[0].body as FormData).get("speed"), "1.5");
   } finally { f.restore(); }
 });
 
