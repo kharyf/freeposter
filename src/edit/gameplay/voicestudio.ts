@@ -8,7 +8,7 @@ import { join } from "node:path";
 import type { Store } from "../../db.ts";
 
 /** Runs the VoiceStudio CLI with --json: stdout on success, a CliError with VoiceStudio's own message on failure. */
-export type RunCli = (args: string[], o?: { timeoutMs?: number }) => Promise<string>;
+export type RunCli = (args: string[], o?: { timeoutMs?: number; signal?: AbortSignal }) => Promise<string>;
 
 export const KITTEN_ENGINE = "kittentts";
 export const KITTEN_MODEL = "KittenML/kitten-tts-mini-0.8";
@@ -42,7 +42,7 @@ export function cliPath(store: Store): string {
 export function runCli(path: string): RunCli {
   return (args, o = {}) => new Promise((resolve, reject) => {
     const timeout = o.timeoutMs ?? CLI_TIMEOUT_MS;
-    execFile(path, ["--json", ...args], { timeout, windowsHide: true, maxBuffer: 64 * 1024 * 1024 }, (err, stdout, stderr) => {
+    execFile(path, ["--json", ...args], { timeout, signal: o.signal, windowsHide: true, maxBuffer: 64 * 1024 * 1024 }, (err, stdout, stderr) => {
       if (!err) return resolve(stdout);
       reject(cliError(err.message, stdout, stderr));
     });
@@ -68,9 +68,10 @@ const parse = async (run: RunCli, args: string[]) => JSON.parse(await run(args))
 interface Status { running?: boolean; url?: string | null; message?: string }
 
 /** `status` as VoiceStudio answers it: on stdout, also when it exits non-zero to say it isn't running. */
-async function readStatus(run: RunCli): Promise<Status> {
+async function readStatus(run: RunCli, signal?: AbortSignal): Promise<Status> {
+  const asStatus = (v: unknown): Status => (v && typeof v === "object" ? v : {});
   try {
-    return JSON.parse(await run(["status"]));
+    return asStatus(JSON.parse(await run(["status"], { signal })));
   } catch (err) {
     if (err instanceof CliError) {
       try {
@@ -87,22 +88,26 @@ const said = (s: Status) => (s.message ? ` (${s.message})` : "");
 
 /**
  * VoiceStudio's address, or why there is none. With start, a VoiceStudio that isn't running is started first, which
- * takes minutes from cold; without it, this only reports.
+ * takes minutes from cold; without it, this only reports. When signal fires, the problem is "stopped".
  */
-export async function vsStatus(run: RunCli, o: { start?: boolean } = {}): Promise<{ url: string } | { problem: string }> {
+export async function vsStatus(
+  run: RunCli, o: { start?: boolean; signal?: AbortSignal } = {},
+): Promise<{ url: string } | { problem: string }> {
   let s: Status;
   try {
-    s = await readStatus(run);
+    s = await readStatus(run, o.signal);
   } catch (err) {
+    if (o.signal?.aborted) return { problem: "stopped" };
     return { problem: `VoiceStudio can't be reached: ${(err as Error).message}` };
   }
   const url = urlOf(s);
   if (url) return { url };
   if (!o.start) return { problem: `VoiceStudio isn't running${said(s)}` };
   try {
-    await run(["engines", "list"], { timeoutMs: START_TIMEOUT_MS });
-    s = await readStatus(run);
+    await run(["engines", "list"], { timeoutMs: START_TIMEOUT_MS, signal: o.signal });
+    s = await readStatus(run, o.signal);
   } catch (err) {
+    if (o.signal?.aborted) return { problem: "stopped" };
     return { problem: `VoiceStudio couldn't be started: ${(err as Error).message}` };
   }
   const started = urlOf(s);

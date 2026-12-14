@@ -117,6 +117,24 @@ test("vsStatus with start says why VoiceStudio couldn't be started", async () =>
   assert.match((r2 as { problem: string }).problem, /VoiceStudio isn't running after starting it/);
 });
 
+test("vsStatus reads a null status as not running rather than failing", async () => {
+  const r = await vsStatus(async () => "null");
+  assert.deepEqual(r, { problem: "VoiceStudio isn't running" });
+});
+
+test("vsStatus stops starting VoiceStudio when the edit is stopped", async () => {
+  const stop = new AbortController();
+  let startSignal: AbortSignal | undefined;
+  const run: RunCli = async (args, o) => {
+    if (args[0] === "status") throw cliError("Command failed", NOT_RUNNING, "");
+    startSignal = o?.signal;
+    stop.abort();
+    throw new Error("The operation was aborted");
+  };
+  assert.deepEqual(await vsStatus(run, { start: true, signal: stop.signal }), { problem: "stopped" });
+  assert.equal(startSignal, stop.signal);
+});
+
 test("speakLine posts the text, kittentts and the preset, and saves the WAV", async () => {
   const wav = Buffer.from("RIFF----WAVEfmt fake");
   const f = mockFetch(() => new Response(wav, { status: 200, headers: { "content-type": "audio/wav", "x-audio-duration": "1.4" } }));
