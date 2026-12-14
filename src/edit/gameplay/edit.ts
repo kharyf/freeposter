@@ -72,7 +72,7 @@ export async function makeGameplayEdit(
       if (o.signal?.aborted) throw new Error("stopped");
       const part = join(o.dir, `${e.key}.line-${n}.wav`);
       temp.push(part);
-      const { durationSec } = await speak(status.url, line.text, m.voice, part);
+      const { durationSec } = await speak(status.url, line.text, m.voice, part, { signal: o.signal });
       timed.push({ line, start: at, end: at + durationSec });
       at += durationSec + LINE_GAP;
       o.progress(0.2 * ((n + 1) / m.script.lines.length));

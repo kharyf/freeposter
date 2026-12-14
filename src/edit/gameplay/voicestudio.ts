@@ -86,20 +86,30 @@ export async function kittenReady(run: RunCli): Promise<{ ok: true; license: str
 }
 
 /** One line spoken by KittenTTS in a preset voice, saved as a WAV. */
-export async function speakLine(url: string, text: string, voice: string, outPath: string): Promise<{ path: string; durationSec: number }> {
+export async function speakLine(
+  url: string, text: string, voice: string, outPath: string,
+  o: { signal?: AbortSignal; timeoutMs?: number } = {},
+): Promise<{ path: string; durationSec: number }> {
+  const timeoutMs = o.timeoutMs ?? CLI_TIMEOUT_MS;
+  const timeout = AbortSignal.timeout(timeoutMs);
+  const signal = o.signal ? AbortSignal.any([o.signal, timeout]) : timeout;
   const form = new FormData();
   form.set("text", text);
   form.set("engine", KITTEN_ENGINE);
   form.set("preset_voice", voice);
   let res: Response;
+  let body: ArrayBuffer;
   try {
-    res = await fetch(`${url}/generate`, { method: "POST", body: form });
+    res = await fetch(`${url}/generate`, { method: "POST", body: form, signal });
+    body = await res.arrayBuffer();
   } catch (err) {
+    if (o.signal?.aborted) throw new Error("stopped");
+    if (timeout.aborted) throw new Error(`VoiceStudio didn't answer within ${Math.round(timeoutMs / 1000)} s at ${url}`);
     throw new Error(`VoiceStudio isn't answering at ${url}: ${(err as Error).message}`);
   }
   if (res.status === 422) throw new Error(`${voice} isn't a KittenTTS voice`);
-  if (!res.ok) throw new Error(`VoiceStudio couldn't speak the line (HTTP ${res.status}): ${(await res.text()).slice(0, 300)}`);
-  writeFileSync(outPath, Buffer.from(await res.arrayBuffer()));
+  if (!res.ok) throw new Error(`VoiceStudio couldn't speak the line (HTTP ${res.status}): ${Buffer.from(body).toString("utf8").slice(0, 300)}`);
+  writeFileSync(outPath, Buffer.from(body));
   const durationSec = Number(res.headers.get("x-audio-duration"));
   if (!Number.isFinite(durationSec) || durationSec <= 0) throw new Error("VoiceStudio didn't say how long the line is");
   return { path: outPath, durationSec };

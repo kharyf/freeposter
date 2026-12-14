@@ -2329,3 +2329,112 @@ test("submit_brief takes a Pure Gameplay script and refuses a video for it", asy
     Date.now = realNow;
   }
 });
+
+// ---- Pure Gameplay: retry and redo plan again from the footage, never through WanGP ----
+
+/** A gameplay setup whose footage can be swapped for a re-exported file (new sha, new moment ids). */
+function swappableGameplay() {
+  const state = { sha: "ab" };
+  const written: { instructions?: string }[] = [];
+  const gameplay: CampaignWorkerDeps["gameplay"] = {
+    resolve: async (pointers) => pointers.length ? [{ ...gpFile, sha256: state.sha.repeat(32) }] : "no footage",
+    index: async (f) => ({ version: 1, sha256: f.sha256, durationSec: 9, moments: [0, 1, 2].map((n) => ({ ...gpMoment(n), id: `${f.sha256.slice(0, 2)}-${n}`, file: f.sha256 })), complete: true }),
+    write: async (_d, _c, moments, w) => {
+      written.push({ instructions: w.instructions });
+      return { lines: [{ text: "Stop scrolling and watch.", moment: moments[0].id }, { text: "Try it free today", moment: moments[1].id, emphasis: "Free" }], caption: "Play https://example.com/plan", title: `Play ${written.length}` };
+    },
+  };
+  const s = setup({ gameplay });
+  const id = tableCampaign(s, [tableRow(s, { style: PURE_GAMEPLAY_ID, text: "footage: C:/games/run1.mp4" })]);
+  s.worker.materialize();
+  const [t] = s.cs.tasksOn(id, "2026-11-17");
+  return { s, t, state, written };
+}
+
+test("Retry on a Pure Gameplay video whose edit failed makes a new edit from the footage, never a WanGP video", async () => {
+  const { s, t, written } = swappableGameplay();
+  await s.tick();
+  const first = s.cs.task(t.id)!.editId!;
+  s.store.updateEdit(first, { state: "failed", error: "VoiceStudio isn't running" });
+  await s.tick();
+  assert.equal(s.cs.task(t.id)!.state, "failed");
+  assert.equal(s.worker.retryTask(t.id), null);
+  await s.tick();
+  const again = s.cs.task(t.id)!;
+  assert.equal(again.state, "editing", again.error ?? "");
+  assert.notEqual(again.editId, null);
+  assert.equal(s.store.edit(again.editId!)!.settings.look, "pure-gameplay");
+  assert.deepEqual(s.audio, [], "no WanGP voiceover or music");
+  assert.deepEqual(s.staged, [], "no WanGP production");
+  assert.equal(written.length, 1, "the script still fits the footage, so it isn't written again");
+});
+
+test("Retry after the footage was re-exported writes the script again for the new footage", async () => {
+  const { s, t, state, written } = swappableGameplay();
+  await s.tick();
+  s.store.updateEdit(s.cs.task(t.id)!.editId!, { state: "failed", error: "footage C:/games/run1.mp4 changed since the video was planned" });
+  await s.tick();
+  state.sha = "cd";
+  s.worker.retryTask(t.id);
+  await s.tick();
+  const again = s.cs.task(t.id)!;
+  assert.equal(again.state, "editing", again.error ?? "");
+  assert.equal(written.length, 2);
+  const m = readGameplayManifest(s.store.edit(again.editId!)!.sourcePath);
+  assert.equal(m.footage[0].sha256, "cd".repeat(32));
+  assert.equal(m.script.lines[0].moment, "cd-0");
+});
+
+test("a Pure Gameplay task that reaches the WanGP step fails instead of making a WanGP video", async () => {
+  const { s, t } = swappableGameplay();
+  await s.tick();
+  s.cs.updateTask(t.id, { state: "rendering", editId: null, productionId: null });
+  await s.tick();
+  assert.match(s.cs.task(t.id)!.error ?? "", /never made by WanGP/);
+  assert.deepEqual(s.audio, []);
+});
+
+test("Request changes on a Pure Gameplay video writes it again with the note, and no agent is asked to revise it", async () => {
+  const { s, t, written } = swappableGameplay();
+  await s.tick();
+  // A real edit's output is a video (finishEdit would hand back the source, here the JSON manifest).
+  s.store.updateEdit(s.cs.task(t.id)!.editId!, { state: "ready", outputPath: clips[0], durationSec: 4, progress: 1 });
+  await s.tick();
+  const reviewing = s.cs.task(t.id)!;
+  assert.equal(reviewing.state, "reviewing", reviewing.error ?? "");
+  await s.reviews.tick();
+  const out = await s.reviews.redo(reviewing.reviewId!, { via: "window", reason: null, note: "show the boss fight" });
+  assert.ok(out.ok, out.message);
+  const ev = JSON.parse(s.store.eventByKey(`review.redo:${reviewing.reviewId}`)!.body);
+  assert.equal(ev.handled_by, "freeposter");
+  await s.tick();
+  await s.tick();
+  const redone = s.cs.task(t.id)!;
+  assert.equal(redone.state, "editing", redone.error ?? "");
+  assert.notEqual(redone.editId, reviewing.editId);
+  assert.equal(written.length, 2);
+  assert.match(written[1].instructions ?? "", /Redo: show the boss fight/);
+});
+
+test("an agent's script for footage that changed since is not cut: a new brief goes out for the new footage", async () => {
+  const s = gameplaySetup();
+  let sha = "ab";
+  s.worker.gameplay.resolve = async () => [{ ...gpFile, sha256: sha.repeat(32) }];
+  const id = tableCampaign(s, [tableRow(s, { origin: "agent", style: PURE_GAMEPLAY_ID, model: "claude:claude-opus-5-5", text: "footage: C:/games/run1.mp4" })]);
+  s.worker.materialize();
+  const [t] = s.cs.tasksOn(id, "2026-11-17");
+  await s.tick();
+  const claim = claimBrief(s.cs, t.id, "agent", s.clock.now);
+  assert.ok(claim.ok);
+  const sub = await submitGameplayBrief(s.store, s.cs, t.id, claim.token, agentScript(), s.clock.now);
+  assert.ok(sub.ok, (sub as { error?: string }).error);
+  sha = "cd";
+  await s.tick();
+  await s.tick();
+  const after = s.cs.task(t.id)!;
+  assert.equal(after.state, "awaiting_agent", after.error ?? "");
+  const c = after.choices as unknown as TaskChoices;
+  assert.equal(c.delivery, undefined);
+  assert.equal(c.gameplay!.footage[0].sha256, "cd".repeat(32));
+  assert.equal(after.editId, null);
+});

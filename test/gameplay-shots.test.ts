@@ -57,11 +57,27 @@ test("a moment too short for its piece runs on into the usable footage after it"
   assert.deepEqual([shots[0].srcStart, shots[0].srcEnd], [12, 14.5]);
 });
 
-test("cuts move to a word that starts within 0.25 s", () => {
+test("a cut moves later to a word within 0.25 s while the shot before stays in its own moment", () => {
+  const shots = planShots([line("m-0", 0, 2.7), line("m-5", 2.7, 6)], [footage()], [0, 1.2, 2.9, 4.4]);
+  assert.ok(near(shots[0].outEnd, 2.9));
+  assert.ok(near(shots[0].srcEnd, 2.9));
+  assert.ok(near(shots[1].outStart, 2.9));
+  assert.ok(near(shots[1].srcStart, 15), "the next shot still starts on its own moment");
+  tiles(shots, 6);
+});
+
+test("a cut moves earlier to a word without showing the scene before the next shot", () => {
+  const shots = planShots([line("m-0", 0, 2.9), line("m-5", 2.9, 5.5)], [footage()], [0, 1.2, 2.75, 4.4]);
+  assert.equal(shots.length, 2);
+  assert.ok(near(shots[0].outEnd, 2.75));
+  assert.ok(near(shots[1].srcStart, 15), "it doesn't reach back into m-4's footage");
+  assert.ok(near(shots[1].srcEnd, 17.75), "it plays on longer in its own moment instead");
+  tiles(shots, 5.5);
+});
+
+test("a cut isn't moved when that would carry a shot over its moment's end into the next scene", () => {
   const shots = planShots([line("m-0", 0, 2.9), line("m-5", 2.9, 6)], [footage()], [0, 1.2, 3.05, 4.4]);
-  assert.ok(near(shots[0].outEnd, 3.05));
-  assert.ok(near(shots[1].outStart, 3.05));
-  assert.ok(near(shots[1].srcStart, 15.15), "the next shot's source moves with its cut");
+  assert.ok(near(shots[0].outEnd, 2.9), "m-0 ends at 3 s: 3.05 would show m-1");
   tiles(shots, 6);
 });
 

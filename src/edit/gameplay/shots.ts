@@ -73,7 +73,10 @@ export function planShots(lines: TimedLine[], indexes: FootageIndex[], wordStart
   }
   if (shots.length) shots[shots.length - 1].outEnd = r3(lines[lines.length - 1].end);
 
-  // Move each cut to a word's start within SNAP, when both shots keep enough length and the footage runs that far.
+  // Move each cut to a word's start within SNAP. Only the shots' lengths change, never where a shot starts in its
+  // footage (that's a scene cut or a moment's start), and neither shot may run past the end of the moment it's in.
+  const momentEnd = (file: string, at: number) =>
+    (inFile.get(file) ?? []).find((m) => m.start <= at + 1e-6 && at < m.end - 1e-6)?.end ?? at;
   for (let i = 0; i < shots.length - 1; i++) {
     const a = shots[i], b = shots[i + 1];
     const cut = a.outEnd;
@@ -81,9 +84,10 @@ export function planShots(lines: TimedLine[], indexes: FootageIndex[], wordStart
     if (word === undefined) continue;
     const d = word - cut;
     if (word - a.outStart < MIN_PIECE || b.outEnd - word < MIN_PIECE) continue;
-    if (a.srcEnd + d > (fileLength.get(a.file) ?? Infinity) || b.srcStart + d < 0) continue;
+    if (d > 0 && a.srcEnd + d > momentEnd(a.file, a.srcEnd - 1e-3) + 1e-6) continue;
+    if (d < 0 && b.srcEnd - d > momentEnd(b.file, b.srcEnd - 1e-3) + 1e-6) continue;
     a.outEnd = r3(word); a.srcEnd = r3(a.srcEnd + d);
-    b.outStart = r3(word); b.srcStart = r3(b.srcStart + d);
+    b.outStart = r3(word); b.srcEnd = r3(b.srcEnd - d);
   }
   return shots;
 }

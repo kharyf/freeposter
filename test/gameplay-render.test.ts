@@ -4,7 +4,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { resolveFootage, type FootageFile } from "../src/edit/gameplay/directives.ts";
-import { cardsAss, renderGameplay } from "../src/edit/gameplay/render.ts";
+import { cardsAss, renderGameplay, shotInputs } from "../src/edit/gameplay/render.ts";
 import type { Shot } from "../src/edit/gameplay/shots.ts";
 import { probe } from "../src/media.ts";
 import { buildAss } from "../src/edit/captions.ts";
@@ -83,4 +83,25 @@ test("captions and cards burn in", async () => {
   await renderGameplay({ ...base, captionsAss: captions, cardsAss: cards, outPath: drawn });
   const differs = (y: number) => pixelAt(plain, 1, 540, y).some((c, i) => Math.abs(c - pixelAt(drawn, 1, 540, y)[i]) > 40);
   assert.ok([400, 410, 422, 434, 444].some(differs), "the card is drawn in the upper third");
+});
+
+test("each shot is read from its own seeked input, so out-of-order shots don't hold decoded frames", () => {
+  const f: FootageFile = { path: "C:/g/run.mp4", sha256: "s1", durationSec: 120, width: 1080, height: 1920, hasAudio: true };
+  const args = shotInputs([shot(f, 0, 2, { srcStart: 90, srcEnd: 92 }), shot(f, 2, 4, { srcStart: 10, srcEnd: 12 })], { s1: f });
+  assert.deepEqual(args, ["-ss", "90", "-t", "2", "-i", "C:/g/run.mp4", "-ss", "10", "-t", "2", "-i", "C:/g/run.mp4"]);
+});
+
+test("out-of-order shots show the right part of the footage", async () => {
+  const dir = tmp();
+  // 0-2 s red, 2-4 s blue
+  const a = makeVideo(dir, "red.mp4", ["-f", "lavfi", "-i", "color=c=red:s=720x1280:r=30", "-t", "2", "-c:v", "libx264", "-pix_fmt", "yuv420p"]);
+  const b = makeVideo(dir, "blue.mp4", ["-f", "lavfi", "-i", "color=c=blue:s=720x1280:r=30", "-t", "2", "-c:v", "libx264", "-pix_fmt", "yuv420p"]);
+  const f = await file(makeVideo(dir, "both.mp4", ["-i", a, "-i", b, "-filter_complex", "[0:v][1:v]concat=n=2:v=1[v]", "-map", "[v]", "-c:v", "libx264", "-pix_fmt", "yuv420p"]));
+  const voice = makeVideo(dir, "voice.wav", ["-f", "lavfi", "-i", "sine=frequency=880:sample_rate=24000", "-t", "3", "-ac", "1"]);
+  const out = join(dir, "out.mp4");
+  await renderGameplay({ shots: [shot(f, 0, 1.5, { srcStart: 2.2, srcEnd: 3.7 }), shot(f, 1.5, 3, { srcStart: 0.2, srcEnd: 1.7 })], files: { [f.sha256]: f }, voicePath: voice, captionsAss: null, cardsAss: null, outPath: out });
+  const [r1, , b1] = pixelAt(out, 0.7, 540, 960);
+  const [r2, , b2] = pixelAt(out, 2.2, 540, 960);
+  assert.ok(b1 > 180 && r1 < 80, `blue first, got ${[r1, b1]}`);
+  assert.ok(r2 > 180 && b2 < 80, `red second, got ${[r2, b2]}`);
 });

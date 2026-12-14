@@ -131,6 +131,11 @@ export class ReviewService {
    */
   autoRedo: (r: Review) => string | null = () => null;
   /**
+   * A redo a campaign carries out by itself (the campaign worker answers: a Pure Gameplay video is written and cut
+   * again from its footage), saying what it does; null when it isn't one.
+   */
+  campaignRedo: (r: Review) => string | null = () => null;
+  /**
    * Whether a campaign task is making this video right now (the campaign worker answers). Such a video goes to review
    * only from its campaign, so it can never be approved, and posted, twice.
    */
@@ -560,7 +565,7 @@ export class ReviewService {
     log(r.id, `redo asked (${d.via}${d.reason ? `, ${d.reason}` : ""})`);
     let done: string | null = null;
     try {
-      done = this.autoRedo(decided);
+      done = this.campaignRedo(decided) ?? this.autoRedo(decided);
     } catch (err) {
       log(r.id, `couldn't redo it automatically: ${(err as Error).message}`);
     }

@@ -52,7 +52,7 @@ import { buildGeneratedProduction, writeScript, type Script } from "./script.ts"
 import { writeGameplayScript, type GameplayScript } from "./gameplay-script.ts";
 import { parseDirectives, pointersFor, resolveFootage, type Directives, type FootageFile } from "../edit/gameplay/directives.ts";
 import { indexFootage, usableMoments, type Moment } from "../edit/gameplay/footage-index.ts";
-import { writeGameplayManifest } from "../edit/gameplay/manifest.ts";
+import { readGameplayManifest, writeGameplayManifest } from "../edit/gameplay/manifest.ts";
 import { allowedVoices, pickVoice } from "../edit/gameplay/voices.ts";
 import { PURE_GAMEPLAY_ID } from "../edit/settings.ts";
 import { DAYS, type MakeInstruction, type Pick as ValuePick, type PostInstruction } from "./spec.ts";
@@ -110,6 +110,8 @@ export interface TaskChoices {
   script?: Script;
   /** a Pure Gameplay row's script (its lines also stand in `script`, for the caption, title and analytics) */
   gameplayScript?: GameplayScript;
+  /** a Pure Gameplay video's redo: the user's note, given to its script writer (or its agent) next time */
+  redoNote?: string;
   /** a Pure Gameplay row's footage and voice, fixed when its script was written (or its brief went out) */
   gameplay?: { footage: FootageFile[]; voice: string; brief?: GameplayBrief };
   voiceover?: string;
@@ -288,6 +290,7 @@ export class CampaignWorker {
     this.dir = deps.dir ?? join(dataDir, "campaigns");
     this.reviews.ownedByCampaign = (s) => this.owns(s);
     this.reviews.agentFilm = (r) => this.agentFilmReview(r.id);
+    this.reviews.campaignRedo = (r) => this.gameplayRedoText(r.id);
     // A saved (or restored) table retires the videos its changed rows no longer want. It may run inside the caller's
     // transaction (Autorun's), so it opens none of its own, and its failure never fails the save.
     this.campaigns.onRowsChanged = (id, before, after) => {
@@ -612,6 +615,34 @@ export class CampaignWorker {
     }
   }
 
+  /** Any Pure Gameplay task: a Create row's (FreePoster writes the script) or an Agent row's (its agent does). */
+  private isAnyGameplay(c: TaskChoices): boolean {
+    return this.isGameplayTask(c) || (c.instruction?.kind === "make" && c.instruction.look === PURE_GAMEPLAY_ID);
+  }
+
+  /** What a redo of this review's Pure Gameplay video does (FreePoster does it, no agent revises it); null for others. */
+  private gameplayRedoText(reviewId: number): string | null {
+    const rows = this.store.db.prepare("SELECT id FROM campaign_tasks WHERE review_id = ?").all(reviewId) as { id: number }[];
+    for (const { id } of rows) {
+      const c = this.campaigns.task(id)?.choices as unknown as TaskChoices | undefined;
+      if (!c || !this.isAnyGameplay(c)) continue;
+      return this.isGameplayTask(c) ? "its campaign writes the script again from the footage, with the note, and cuts a new video"
+        : "its campaign sends the agent a new brief for the footage, with the note";
+    }
+    return null;
+  }
+
+  /** A Pure Gameplay video's redo: planned again from its footage (re-indexed if it changed), with the user's note. */
+  private redoGameplay(t: CampaignTask, c: TaskChoices, note: string | null, reason: string | null) {
+    const ask = note?.trim() || (reason && reason !== "none" ? reason : "make a new version");
+    this.setChoices(t.id, {
+      gameplayScript: undefined, script: undefined, gameplay: undefined, delivery: undefined, brief: undefined, lease: undefined,
+      offers: undefined, progress: undefined, redoNote: ask, ...(this.isGameplayTask(c) ? {} : { briefRound: (c.briefRound ?? 1) + 1 }),
+    });
+    this.campaigns.updateTask(t.id, { state: "queued", editId: null, reviewId: null, error: null });
+    log(t, `redo asked: planned again from the footage (${ask})`);
+  }
+
   /** A Create row whose editing style is Pure Gameplay: made from footage, not by WanGP. */
   private isGameplayTask(c: TaskChoices): boolean {
     if (c.instruction?.kind !== "make" || c.instruction.look) return false;
@@ -647,13 +678,16 @@ export class CampaignWorker {
     const prep = await this.prepareGameplay(id);
     if (!prep) return;
     const c = this.choices(id);
-    let script = c.gameplayScript;
+    // A script written before is kept only while every moment it names is still in the footage (a re-exported
+    // recording has new moments, so it's written again).
+    const ids = new Set(prep.moments.map((m) => m.id));
+    let script = c.gameplayScript?.lines.every((l) => ids.has(l.moment)) ? c.gameplayScript : undefined;
     if (!script) {
       if (!this.ai) throw new Error("no AI provider is set up to write the script");
       log({ id }, "writing the gameplay script");
       const targetSec = c.instruction.kind === "make" ? c.instruction.sec ?? undefined : undefined;
       const written = await this.withRowModels(id, c, (model) => this.gameplay.write({ ai: this.ai! }, { hook: c.hook ?? null, angle: c.angle ?? null, cta: c.cta ?? null }, prep.moments,
-        { targetSec, instructions: prep.directives.rest, quoted: prep.directives.quoted, model }));
+        { targetSec, instructions: [prep.directives.rest, c.redoNote ? `Redo: ${c.redoNote}` : ""].filter(Boolean).join("\n"), quoted: prep.directives.quoted, model }));
       if (!written) return;
       if (this.replaced(id)) return; // its row changed while the script was being written
       script = written.value;
@@ -818,6 +852,7 @@ export class CampaignWorker {
 
   /** The voiceover and the music, on the GPU lane when it's free; then the production. */
   private async makeAudio(id: number) {
+    if (this.isGameplayTask(this.choices(id))) return this.fail(id, "a Pure Gameplay video is never made by WanGP; retry it to plan it again from its footage");
     const t = this.campaigns.task(id)!;
     if (t.state !== "rendering" || t.productionId !== null) return;
     const c = this.choices(id);
@@ -921,7 +956,9 @@ export class CampaignWorker {
     };
     this.setChoices(id, { gameplay: { footage: prep.footage, voice: prep.voice, brief: gameplay } });
     const c = this.choices(id);
-    this.sendBrief(this.campaigns.task(id)!, c, buildBrief(this.store, c, GAMEPLAY_LOOK, postAt, this.now()), GAMEPLAY_LOOK.name);
+    const brief = buildBrief(this.store, c, GAMEPLAY_LOOK, postAt, this.now());
+    if (c.redoNote) brief.instructions = [brief.instructions, `Redo: ${c.redoNote}`].filter(Boolean).join("\n");
+    this.sendBrief(this.campaigns.task(id)!, c, brief, GAMEPLAY_LOOK.name);
   }
 
   /** Puts a brief out: told, saved, and the task waits for an agent. */
@@ -1011,6 +1048,15 @@ export class CampaignWorker {
     // A Pure Gameplay script: its manifest is the edit's source, spoken and cut like a Create row's.
     if (d.script) {
       if (!existsSync(d.path)) return this.fail(t.id, `its script's manifest ${d.path} is gone`);
+      // Footage re-exported (or moved) since the brief went out: the script is for frames that aren't there any more.
+      const planned = readGameplayManifest(d.path).footage;
+      const now = await this.gameplay.resolve(planned.map((f) => f.path));
+      if (typeof now === "string" || planned.some((f, i) => now[i]?.sha256 !== f.sha256)) {
+        this.setChoices(t.id, { delivery: undefined, brief: undefined, lease: undefined, gameplay: undefined, offers: undefined, progress: undefined, briefRound: (c.briefRound ?? 1) + 1 });
+        this.campaigns.updateTask(t.id, { state: "queued", editId: null, error: null });
+        log(t, "its footage changed since the brief: a new brief goes out for the footage as it is now");
+        return;
+      }
       const style = styleById(this.store, c.style);
       if (!style) return this.fail(t.id, "the Pure Gameplay style is missing");
       const edit = this.store.createEdit(d.path, d.hash, style.settings);
@@ -1190,6 +1236,8 @@ export class CampaignWorker {
       case "rejected":
         return this.fail(t.id, "you rejected it in review; nothing was posted", false);
       case "redo":
+        // A Pure Gameplay video's redo is planned again from its footage, with the user's note.
+        if (this.isAnyGameplay(c)) return this.redoGameplay(t, c, r.note, r.reason);
         // An agent film's redo is a new film: the agent gets a fresh brief with the user's note.
         if (isAgentFilm(c)) return this.redoFilm(t, c, r.note, r.reason);
         // A photo post's redo: a new caption, and its photos picked again.
@@ -1460,6 +1508,12 @@ export class CampaignWorker {
     } else if (edit?.state === "ready") {
       // Its video is edited and ready: it goes back for approval (a fresh review).
       patch.state = "reviewing";
+      patch.reviewId = null;
+    } else if (this.isGameplayTask(c)) {
+      // A Pure Gameplay Create row: planned again from its footage (its script kept while it still fits). Never WanGP.
+      patch.state = "queued";
+      patch.productionId = null;
+      patch.editId = null;
       patch.reviewId = null;
     } else if (c.instruction.kind === "make" && c.instruction.look) {
       // An agent film: a delivered film still on disk is taken on again; otherwise an agent is asked again, afresh.

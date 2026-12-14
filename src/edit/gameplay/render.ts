@@ -47,10 +47,26 @@ export function cardsAss(cards: { text: string; start: number; end: number }[]):
 
 const isPortrait = (f: Pick<FootageFile, "width" | "height">) => f.width / f.height <= W / H + 0.01;
 
-/** The filter that turns one shot's frames into a 1080x1920 picture. */
+const secs = (t: number) => String(Math.round(t * 1000) / 1000);
+
+/**
+ * The ffmpeg inputs: one per shot, seeked to the shot and only its length long. Sharing one input between shots that
+ * play out of file order would make ffmpeg hold every decoded frame in between (gigabytes for a normal video).
+ */
+export function shotInputs(shots: Shot[], files: Record<string, FootageFile>): string[] {
+  return shots.flatMap((s) => {
+    const f = files[s.file];
+    if (!f) throw new Error(`no footage file for ${s.file.slice(0, 8)}`);
+    return ["-ss", secs(s.srcStart), "-t", secs(s.srcEnd - s.srcStart), "-i", f.path];
+  });
+}
+
+/** The filter that turns one shot's frames (its own input, already cut) into a 1080x1920 picture. */
 function picture(input: string, s: Shot, f: FootageFile, out: string): string {
-  const cut = `${input}trim=start=${s.srcStart}:end=${s.srcEnd},setpts=PTS-STARTPTS`;
-  const finish = `fps=${FPS},setsar=1,format=yuv420p${out}`;
+  const cut = `${input}setpts=PTS-STARTPTS`;
+  // Exactly the shot's planned length (its last frame held if the source runs short), so cuts stay on the voice.
+  const len = (s.outEnd - s.outStart).toFixed(3);
+  const finish = `fps=${FPS},setsar=1,format=yuv420p,tpad=stop_mode=clone:stop_duration=1,trim=duration=${len}${out}`;
   if (isPortrait(f)) return `${cut},scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},${finish}`;
   if (s.wide) {
     const a = `${out.slice(0, -1)}a]`, b = `${out.slice(0, -1)}b]`, bg = `${out.slice(0, -1)}bg]`, fg = `${out.slice(0, -1)}fg]`;
@@ -74,25 +90,19 @@ export async function renderGameplay(o: {
   onProgress?: (f: number) => void;
 }): Promise<{ durationSec: number }> {
   if (!o.shots.length) throw new Error("no shots to render");
-  const shas = [...new Set(o.shots.map((s) => s.file))];
-  const inputs: string[] = [];
-  for (const sha of shas) {
-    const f = o.files[sha];
-    if (!f) throw new Error(`no footage file for ${sha.slice(0, 8)}`);
-    inputs.push("-i", f.path);
-  }
-  const voice = shas.length;
+  const inputs = shotInputs(o.shots, o.files);
+  const voice = o.shots.length;
   inputs.push("-i", o.voicePath);
   const total = o.shots[o.shots.length - 1].outEnd;
   const parts: string[] = [];
   const pairs: string[] = [];
   o.shots.forEach((s, i) => {
-    const k = shas.indexOf(s.file);
     const f = o.files[s.file];
-    parts.push(picture(`[${k}:v]`, s, f, `[v${i}]`));
+    // A shot plays exactly its planned length, so the cuts stay on the voice's timeline.
     const len = (s.outEnd - s.outStart).toFixed(3);
+    parts.push(picture(`[${i}:v]`, s, f, `[v${i}]`));
     parts.push(f.hasAudio
-      ? `[${k}:a]atrim=start=${s.srcStart}:end=${s.srcEnd},asetpts=PTS-STARTPTS,aresample=${RATE},aformat=sample_fmts=fltp:channel_layouts=stereo,apad,atrim=duration=${len}[a${i}]`
+      ? `[${i}:a]asetpts=PTS-STARTPTS,aresample=${RATE},aformat=sample_fmts=fltp:channel_layouts=stereo,apad,atrim=duration=${len}[a${i}]`
       : `anullsrc=r=${RATE}:cl=stereo,atrim=duration=${len},aformat=sample_fmts=fltp[a${i}]`);
     pairs.push(`[v${i}][a${i}]`);
   });

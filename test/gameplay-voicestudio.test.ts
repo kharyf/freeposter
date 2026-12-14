@@ -95,3 +95,25 @@ test("speakLine names VoiceStudio when it doesn't answer", async () => {
     await assert.rejects(speakLine("http://127.0.0.1:3900", "Hi.", "expr-voice-2-f", join(tmp(), "a.wav")), /VoiceStudio isn't answering at http:\/\/127\.0\.0\.1:3900/);
   } finally { f.restore(); }
 });
+
+/** A VoiceStudio that takes the request and never answers (until the request is aborted). */
+const stalled = () => mockFetch((_url, init) => new Promise<Response>((_res, rej) => {
+  init.signal?.addEventListener("abort", () => rej(init.signal!.reason), { once: true });
+}));
+
+test("speakLine gives up on a VoiceStudio that stops answering, naming it", async () => {
+  const f = stalled();
+  try {
+    await assert.rejects(speakLine("http://127.0.0.1:3900", "Hi.", "expr-voice-2-f", join(tmp(), "a.wav"), { timeoutMs: 50 }), /VoiceStudio didn't answer within/);
+  } finally { f.restore(); }
+});
+
+test("speakLine stops when FreePoster stops", async () => {
+  const f = stalled();
+  const stop = new AbortController();
+  try {
+    const p = speakLine("http://127.0.0.1:3900", "Hi.", "expr-voice-2-f", join(tmp(), "a.wav"), { signal: stop.signal });
+    stop.abort();
+    await assert.rejects(p, /stopped/);
+  } finally { f.restore(); }
+});
