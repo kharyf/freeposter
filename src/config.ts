@@ -164,8 +164,8 @@ function build() {
       bucket: setting("R2_BUCKET"),
       publicUrl: normalizeR2Public(setting("R2_PUBLIC_URL")),
     },
-    /** PhonePoster's folder; default: the PhonePoster checkout beside this one */
-    phonePosterDir: setting("PHONEPOSTER_DIR", resolve(codeDir, "..", "PhonePoster")),
+    /** PhonePoster's folder; empty = looked for (phoneposter.ts) */
+    phonePosterDir: setting("PHONEPOSTER_DIR"),
     /** the sound library folder chosen in Setup; blank = no sounds to pick from */
     soundsDir: setting("SOUNDS_DIR"),
     xMaxChars: Number(setting("X_MAX_CHARS", "280")),

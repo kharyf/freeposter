@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { phonePosterArgs, postViaPhonePoster, visibilityOf, type PhonePosterExec, type PhonePosterRequest } from "../src/phoneposter.ts";
+import { findPhonePoster, phonePosterArgs, postViaPhonePoster, visibilityOf, type PhonePosterExec, type PhonePosterRequest } from "../src/phoneposter.ts";
 import { tmp } from "./helpers.ts";
 
 /** A PhonePoster folder with its CLI in place (never run: the exec is faked). */
@@ -90,6 +90,22 @@ test("a missing PhonePoster folder is rejected without running anything", async 
   const { exec, calls } = answering(POSTED);
   const r = await postViaPhonePoster(req(), exec, join(tmp(), "nowhere"));
   assert.equal(r.outcome, "rejected");
+  assert.match(r.error!, /PHONEPOSTER_DIR/);
+  assert.equal(calls.length, 0);
+});
+
+test("findPhonePoster picks the first folder with PhonePoster's CLI, so the installed app finds C:\\src\\PhonePoster", () => {
+  const installedSibling = join(tmp(), "resources", "PhonePoster");
+  const checkout = ppDir();
+  assert.equal(findPhonePoster([installedSibling, "", checkout]), checkout);
+  assert.equal(findPhonePoster([installedSibling]), "");
+});
+
+test("with no folder found, the rejection says where it looked", async () => {
+  const { exec, calls } = answering(POSTED);
+  const r = await postViaPhonePoster(req(), exec, "");
+  assert.equal(r.outcome, "rejected");
+  assert.match(r.error!, /PhonePoster wasn't found/);
   assert.match(r.error!, /PHONEPOSTER_DIR/);
   assert.equal(calls.length, 0);
 });

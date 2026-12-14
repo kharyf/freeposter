@@ -2,8 +2,8 @@
 // a campaign with Use PhonePoster on hands every post to `phoneposter post … --json` and reads its one-line answer.
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { join } from "node:path";
-import { config } from "./config.ts";
+import { join, resolve } from "node:path";
+import { codeDir, config } from "./config.ts";
 import type { Platform } from "./types.ts";
 
 export type PhonePosterExec = (cmd: string, args: string[], opts: { cwd: string; timeoutMs: number }) =>
@@ -55,6 +55,20 @@ export function visibilityOf(privacyLevel: string | undefined): PhonePosterReque
   }
 }
 
+/**
+ * Where PhonePoster usually is: the checkout beside this one (the dev app), then C:\src and the home folder. The
+ * installed app's code sits in its resources folder, so "beside this one" is never right there.
+ */
+const PLACES = () => [resolve(codeDir, "..", "PhonePoster"), "C:\\src\\PhonePoster", join(process.env.USERPROFILE ?? "", "PhonePoster")];
+
+/** The first of these folders with PhonePoster's CLI in it; "" if none. */
+export function findPhonePoster(candidates = PLACES()): string {
+  return candidates.find((dir) => dir && existsSync(join(dir, "src", "cli.ts"))) ?? "";
+}
+
+/** PHONEPOSTER_DIR when it is set, else looked for. */
+export const phonePosterDir = () => config.phonePosterDir || findPhonePoster();
+
 const result = (outcome: PhonePosterResult["outcome"], error: string): PhonePosterResult =>
   ({ outcome, jobId: null, url: null, urlError: null, error, retryable: false, blockingJobId: null });
 
@@ -64,7 +78,10 @@ const result = (outcome: PhonePosterResult["outcome"], error: string): PhonePost
  * retryable failure: asking again with the same ref is answered from PhonePoster's own ledger (posted, or unknown if
  * Post was tapped) or waits for the phone, so it can never post twice.
  */
-export async function postViaPhonePoster(r: PhonePosterRequest, exec: PhonePosterExec = runNode, dir = config.phonePosterDir): Promise<PhonePosterResult> {
+export async function postViaPhonePoster(r: PhonePosterRequest, exec: PhonePosterExec = runNode, dir = phonePosterDir()): Promise<PhonePosterResult> {
+  if (!dir) {
+    return result("rejected", `PhonePoster wasn't found (looked in ${PLACES().filter(Boolean).join(", ")}); set PHONEPOSTER_DIR to its folder`);
+  }
   if (!existsSync(join(dir, "src", "cli.ts"))) {
     return result("rejected", `PhonePoster isn't at ${dir}; set PHONEPOSTER_DIR to its folder`);
   }
