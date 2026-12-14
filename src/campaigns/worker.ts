@@ -290,7 +290,7 @@ export class CampaignWorker {
     this.dir = deps.dir ?? join(dataDir, "campaigns");
     this.reviews.ownedByCampaign = (s) => this.owns(s);
     this.reviews.agentFilm = (r) => this.agentFilmReview(r.id);
-    this.reviews.campaignRedo = (r) => this.gameplayRedoText(r.id);
+    this.reviews.campaignRedo = (r) => this.campaignRedoText(r.id);
     // A saved (or restored) table retires the videos its changed rows no longer want. It may run inside the caller's
     // transaction (Autorun's), so it opens none of its own, and its failure never fails the save.
     this.campaigns.onRowsChanged = (id, before, after) => {
@@ -620,14 +620,20 @@ export class CampaignWorker {
     return this.isGameplayTask(c) || (c.instruction?.kind === "make" && c.instruction.look === PURE_GAMEPLAY_ID);
   }
 
-  /** What a redo of this review's Pure Gameplay video does (FreePoster does it, no agent revises it); null for others. */
-  private gameplayRedoText(reviewId: number): string | null {
+  /**
+   * What a redo of this review's campaign video does when FreePoster makes it itself (followReview), so no agent is
+   * asked to revise it: a Pure Gameplay video, or a photo task's video (a Slideshow row with a sound). Null for others.
+   */
+  private campaignRedoText(reviewId: number): string | null {
     const rows = this.store.db.prepare("SELECT id FROM campaign_tasks WHERE review_id = ?").all(reviewId) as { id: number }[];
     for (const { id } of rows) {
       const c = this.campaigns.task(id)?.choices as unknown as TaskChoices | undefined;
-      if (!c || !this.isAnyGameplay(c)) continue;
-      return this.isGameplayTask(c) ? "its campaign writes the script again from the footage, with the note, and cuts a new video"
-        : "its campaign sends the agent a new brief for the footage, with the note";
+      if (!c) continue;
+      if (this.isAnyGameplay(c)) {
+        return this.isGameplayTask(c) ? "its campaign writes the script again from the footage, with the note, and cuts a new video"
+          : "its campaign sends the agent a new brief for the footage, with the note";
+      }
+      if (c.photos) return "its campaign picks the photos and writes the caption again";
     }
     return null;
   }

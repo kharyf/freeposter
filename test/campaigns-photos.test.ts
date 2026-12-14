@@ -300,6 +300,22 @@ test("redo makes a new subject and new images", async () => {
   assert.equal((again.choices as any).subject, "subject 2");
 });
 
+test("a slideshow video's redo is FreePoster's to make: no agent is asked for it", async () => {
+  const s = await drawSetup();
+  s.campaign({ photoStyle: s.style.id, sec: 7, sound: "pop", instructions: "flowers" });
+  await s.tick();
+  await s.tick();
+  await s.reviews.tick();
+  const reviewId = s.cs.task(s.only().id)!.reviewId!;
+  assert.equal(s.reviews.reviews.get(reviewId)!.subjectKind, "file", "a slideshow is reviewed as a video file");
+  const out = await s.reviews.redo(reviewId, { via: "window", reason: null, note: "try another" });
+  assert.ok(out.ok, out.message);
+  const ev = JSON.parse(s.store.eventByKey(`review.redo:${reviewId}`)!.body);
+  assert.equal(ev.handled_by, "freeposter");
+  assert.match(ev.summary, /FreePoster is redoing it itself/);
+  assert.deepEqual(s.reviews.agentTodo().map((r) => r.id), [], "it never shows as waiting for an agent");
+});
+
 test("a Slideshow row with a sound posts a video, and its caption is written for one", async () => {
   const s = await drawSetup();
   s.campaign({ photoStyle: s.style.id, sec: 7, sound: "pop", instructions: "A random dessert or flower" });
