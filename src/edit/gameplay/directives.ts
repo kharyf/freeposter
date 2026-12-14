@@ -1,5 +1,5 @@
 // What a campaign row (or its campaign's Autorun instructions) tells Pure Gameplay: where the gameplay footage is
-// ("footage: <path>" lines, a file or a folder), which voice speaks ("voice: <preset>"), and lines to speak word for
+// ("footage: <path>" lines, a file or a folder, searched with its subfolders), which voice speaks ("voice: <preset>"), and lines to speak word for
 // word (anything in quotes). The footage is read here: each file probed and fixed by its sha256.
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { extname, join } from "node:path";
@@ -62,6 +62,17 @@ async function cachedHash(path: string, hash: (p: string) => Promise<string>): P
   return sha;
 }
 
+/** The video files in a folder and every folder below it. */
+function videosUnder(dir: string): string[] {
+  const found: string[] = [];
+  for (const e of readdirSync(dir, { withFileTypes: true })) {
+    const path = join(dir, e.name);
+    if (e.isDirectory()) found.push(...videosUnder(path));
+    else if (e.isFile() && VIDEO_EXTS.has(extname(e.name).toLowerCase())) found.push(path);
+  }
+  return found;
+}
+
 /** The footage files the pointers name, probed and hashed; or why there's nothing to use. */
 export async function resolveFootage(pointers: string[], o: { hash?: (path: string) => Promise<string> } = {}): Promise<FootageFile[] | string> {
   if (!pointers.length) return 'no footage: add a line "footage: <path>" to the row or the campaign\'s Autorun instructions';
@@ -70,10 +81,7 @@ export async function resolveFootage(pointers: string[], o: { hash?: (path: stri
   for (const p of pointers) {
     if (!existsSync(p)) return `footage ${p} doesn't exist`;
     if (statSync(p).isDirectory()) {
-      const videos = readdirSync(p, { withFileTypes: true })
-        .filter((e) => e.isFile() && VIDEO_EXTS.has(extname(e.name).toLowerCase()))
-        .map((e) => join(p, e.name))
-        .sort();
+      const videos = videosUnder(p).sort();
       if (!videos.length) return `${p} holds no video files`;
       paths.push(...videos);
     } else paths.push(p);
