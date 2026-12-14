@@ -28,7 +28,7 @@ import { compareLabels, scoreVideos } from "../analytics/score.ts";
 import { AnalyticsStore } from "../analytics/store.ts";
 import { dataDir } from "../config.ts";
 import type { Store } from "../db.ts";
-import { isPhotoStyle, styleById } from "../edit/styles.ts";
+import { campaignOnly, isPhotoStyle, styleById } from "../edit/styles.ts";
 import { isPhotoProfile, PHOTO_PLATFORM_NAMES, photoSetFrom, type PhotoSet } from "../photos.ts";
 import type { PhotoStyleJobs } from "../photo-styles/jobs.ts";
 import { listPhotoStyles } from "../photo-styles/store.ts";
@@ -49,6 +49,11 @@ import { CLAUDE_LEAD_HOURS, MAX_BRIEF_OFFERS, REVIEW_BUFFER_MINUTES, buildBrief,
 import { AGENT_NAME, agentFor } from "./launcher.ts";
 import { lookByKey, type Look } from "./looks.ts";
 import { buildGeneratedProduction, writeScript, type Script } from "./script.ts";
+import { writeGameplayScript, type GameplayScript } from "./gameplay-script.ts";
+import { parseDirectives, pointersFor, resolveFootage, type Directives, type FootageFile } from "../edit/gameplay/directives.ts";
+import { indexFootage, usableMoments, type Moment } from "../edit/gameplay/footage-index.ts";
+import { writeGameplayManifest } from "../edit/gameplay/manifest.ts";
+import { pickVoice } from "../edit/gameplay/voices.ts";
 import { DAYS, type MakeInstruction, type Pick as ValuePick, type PostInstruction } from "./spec.ts";
 import { CampaignStore, campaignTaskFor, driveFileTaken, mayPostUnseen, postNames, type Campaign, type CampaignTask, type LibraryEntry, type LibraryKind, type TaskState } from "./store.ts";
 
@@ -80,6 +85,8 @@ export interface CampaignWorkerDeps {
   drawImage?: (prompt: string, outPath: string, o: { signal: AbortSignal }) => Promise<{ seed: number }>;
   /** the GPU lane a drawing waits for (the production worker's); default: none, it runs at once */
   gpu?: <T>(fn: () => Promise<T>, o: { signal: AbortSignal }) => Promise<T>;
+  /** Pure Gameplay's footage, index and script writer (stand-ins in tests) */
+  gameplay?: { resolve?: typeof resolveFootage; index?: typeof indexFootage; write?: typeof writeGameplayScript };
 }
 
 /** A task's resolved instruction, frozen when it was made. */
@@ -100,6 +107,10 @@ export interface TaskChoices {
   /** a video made to keep (make with no post): its library name */
   libraryName?: string;
   script?: Script;
+  /** a Pure Gameplay row's script (its lines also stand in `script`, for the caption, title and analytics) */
+  gameplayScript?: GameplayScript;
+  /** a Pure Gameplay row's footage and voice, fixed when its script was written */
+  gameplay?: { footage: FootageFile[]; voice: string };
   voiceover?: string;
   music?: string;
   /** a post line: the kept task whose video it posts */
@@ -242,6 +253,7 @@ export class CampaignWorker {
   photoStyles: Pick<PhotoStyleJobs, "renderFile"> | null;
   draw: NonNullable<CampaignWorkerDeps["drawImage"]>;
   gpu: NonNullable<CampaignWorkerDeps["gpu"]>;
+  gameplay: Required<NonNullable<CampaignWorkerDeps["gameplay"]>>;
   /** long steps (the script, the audio) running in this process, by task id */
   work = new Map<number, Promise<void>>();
   running: Promise<void> | undefined;
@@ -271,6 +283,7 @@ export class CampaignWorker {
     this.photoStyles = deps.photoStyles ?? null;
     this.draw = deps.drawImage ?? ((prompt, out, o) => drawImage(prompt, out, o));
     this.gpu = deps.gpu ?? ((fn) => fn());
+    this.gameplay = { resolve: deps.gameplay?.resolve ?? resolveFootage, index: deps.gameplay?.index ?? indexFootage, write: deps.gameplay?.write ?? writeGameplayScript };
     this.dir = deps.dir ?? join(dataDir, "campaigns");
     this.reviews.ownedByCampaign = (s) => this.owns(s);
     this.reviews.agentFilm = (r) => this.agentFilmReview(r.id);
@@ -574,8 +587,99 @@ export class CampaignWorker {
     this.campaigns.updateTask(id, { choices: { ...this.choices(id), ...patch } as unknown as Record<string, unknown> });
   }
 
+  /**
+   * Writes with the row's model; when it fails, with the row's secondary model (if any). Only when that fails too (or
+   * there is none) does it throw, with both reasons. Null: the AI budget is spent, and the task waits for tomorrow's.
+   */
+  private async withRowModels<T>(id: number, c: TaskChoices, write: (model: string | undefined) => Promise<T>): Promise<{ value: T; note?: string } | null> {
+    const model = c.instruction.kind === "make" ? c.instruction.model : undefined;
+    const secondary = c.instruction.kind === "make" ? c.instruction.secondaryModel : undefined;
+    const overBudget = (err: unknown) => err instanceof OverBudget || (err as Error)?.name === "OverBudget";
+    try {
+      return { value: await write(model) };
+    } catch (err) {
+      if (overBudget(err)) { this.waitForBudget(id); return null; }
+      if (!secondary || secondary === model) throw err;
+      const first = (err as Error).message;
+      log({ id }, `${model} failed (${first}); writing the script with ${secondary}`);
+      try {
+        return { value: await write(secondary), note: `${model} failed (${first}); ${secondary} wrote the script` };
+      } catch (err2) {
+        if (overBudget(err2)) { this.waitForBudget(id); return null; }
+        throw new Error(`${first}; the secondary model ${secondary} failed too: ${(err2 as Error).message}`);
+      }
+    }
+  }
+
+  /** A Create row whose editing style is Pure Gameplay: made from footage, not by WanGP. */
+  private isGameplayTask(c: TaskChoices): boolean {
+    if (c.instruction?.kind !== "make" || c.instruction.look) return false;
+    const style = styleById(this.store, c.style);
+    return Boolean(style && campaignOnly(style));
+  }
+
+  /**
+   * A Pure Gameplay task's footage (from its row's "footage:" lines, else its campaign's Autorun instructions), voice
+   * (its "voice:" line, else the Autorun one, else the default; it must be allowed) and usable moments, each file
+   * indexed once. Null: the task failed, with why.
+   */
+  private async prepareGameplay(id: number): Promise<{ footage: FootageFile[]; voice: string; moments: Moment[]; directives: Directives } | null> {
+    const t = this.campaigns.task(id)!;
+    const c = this.choices(id);
+    const text = c.instruction.kind === "make" ? c.instruction.instructions ?? "" : "";
+    const autorun = this.campaigns.campaign(t.campaignId)?.autorunInstructions ?? "";
+    const directives = parseDirectives(text);
+    let voice: string;
+    try { voice = pickVoice(this.store, directives.voice ?? parseDirectives(autorun).voice); } catch (err) { this.fail(id, (err as Error).message); return null; }
+    const footage = await this.gameplay.resolve(pointersFor(text, autorun));
+    if (typeof footage === "string") { this.fail(id, footage); return null; }
+    log({ id }, `indexing ${footage.length} footage ${footage.length === 1 ? "file" : "files"}`);
+    const indexes = [];
+    for (const f of footage) indexes.push(await this.gameplay.index(f));
+    const moments = usableMoments(indexes);
+    if (!moments.length) { this.fail(id, "no usable gameplay in the footage"); return null; }
+    return { footage, voice, moments, directives };
+  }
+
+  /** A Pure Gameplay Create row: footage indexed, script written from it, then its edit speaks and cuts it. */
+  private async makeGameplay(id: number) {
+    const prep = await this.prepareGameplay(id);
+    if (!prep) return;
+    const c = this.choices(id);
+    let script = c.gameplayScript;
+    if (!script) {
+      if (!this.ai) throw new Error("no AI provider is set up to write the script");
+      log({ id }, "writing the gameplay script");
+      const targetSec = c.instruction.kind === "make" ? c.instruction.sec ?? undefined : undefined;
+      const written = await this.withRowModels(id, c, (model) => this.gameplay.write({ ai: this.ai! }, { hook: c.hook ?? null, angle: c.angle ?? null, cta: c.cta ?? null }, prep.moments,
+        { targetSec, instructions: prep.directives.rest, quoted: prep.directives.quoted, model }));
+      if (!written) return;
+      if (this.replaced(id)) return; // its row changed while the script was being written
+      script = written.value;
+      this.setChoices(id, {
+        gameplayScript: script,
+        script: { lines: script.lines.map((l) => l.text), shots: [], caption: script.caption, title: script.title, musicPrompt: "" },
+        ...(written.note ? { notes: [...(this.choices(id).notes ?? []), written.note] } : {}),
+      });
+    }
+    await this.startGameplayEdit(id, { footage: prep.footage, voice: prep.voice }, script);
+  }
+
+  /** The Pure Gameplay edit of a written script. */
+  private async startGameplayEdit(id: number, g: { footage: FootageFile[]; voice: string }, script: GameplayScript) {
+    const style = styleById(this.store, this.choices(id).style);
+    if (!style) return this.fail(id, "the Pure Gameplay style is missing");
+    const source = writeGameplayManifest({ kind: "pure-gameplay", footage: g.footage, script, voice: g.voice });
+    if (this.replaced(id)) return;
+    const edit = this.store.createEdit(source.path, source.sha256, style.settings);
+    this.setChoices(id, { gameplay: g });
+    this.campaigns.updateTask(id, { state: "editing", editId: edit.id });
+    log({ id }, `edit ${edit.id} (Pure Gameplay, ${g.voice})`);
+  }
+
   private async makeScript(id: number) {
     const c = this.choices(id);
+    if (this.isGameplayTask(c)) return this.makeGameplay(id);
     if (!c.script) {
       // A Slideshow row that can't post (no image tagged, or its Photo Style deleted) fails before any AI is spent on its caption.
       const unusable = this.isPhotoStyleTask(c) ? this.photoStyleProblem(c) : this.isPhotoTask(c) ? this.taggedImages(c) : [];
@@ -590,30 +694,12 @@ export class CampaignWorker {
       const instructions = photo
         ? [c.instruction.kind === "make" && c.instruction.sound ? SLIDESHOW_VIDEO_NOTE : PHOTO_SCRIPT_NOTE, given?.replace(/(^|[\s(,;])@([a-z0-9][a-z0-9-]{0,31})/gi, "$1$2")].filter(Boolean).join("\n")
         : given;
-      // The row's model, when it chose one, is asked; when it fails, the row's secondary model (if any) is asked
-      // instead. Only when that fails too (or there is none) does the task fail, with the reasons.
-      const model = c.instruction.kind === "make" ? c.instruction.model : undefined;
-      const secondary = c.instruction.kind === "make" ? c.instruction.secondaryModel : undefined;
-      const overBudget = (err: unknown) => err instanceof OverBudget || (err as Error)?.name === "OverBudget";
       // A Photo Style row's script also says what to draw, unlike the campaign's recent subjects.
       const subject = this.isPhotoStyleTask(c) ? { subject: { recent: this.campaigns.recentSubjects(this.campaigns.task(id)!.campaignId, RECENT_SUBJECTS) } } : {};
-      const write = (m: string | undefined) => this.write({ ai: this.ai! }, { hook: c.hook ?? null, angle: c.angle ?? null, cta: c.cta ?? null }, targetSec, instructions, m, subject);
-      let note: string | undefined;
-      try {
-        script = await write(model);
-      } catch (err) {
-        if (overBudget(err)) return this.waitForBudget(id);
-        if (!secondary || secondary === model) throw err;
-        const first = (err as Error).message;
-        log({ id }, `${model} failed (${first}); writing the script with ${secondary}`);
-        try {
-          script = await write(secondary);
-        } catch (err2) {
-          if (overBudget(err2)) return this.waitForBudget(id);
-          throw new Error(`${first}; the secondary model ${secondary} failed too: ${(err2 as Error).message}`);
-        }
-        note = `${model} failed (${first}); ${secondary} wrote the script`;
-      }
+      const written = await this.withRowModels(id, c, (m) => this.write({ ai: this.ai! }, { hook: c.hook ?? null, angle: c.angle ?? null, cta: c.cta ?? null }, targetSec, instructions, m, subject));
+      if (!written) return;
+      script = written.value;
+      const note = written.note;
       if (this.replaced(id)) return; // its row changed while the script was being written
       this.setChoices(id, { script, ...(note ? { notes: [...(this.choices(id).notes ?? []), note] } : {}) });
     }

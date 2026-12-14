@@ -9,7 +9,6 @@ import type { FootageFile } from "./directives.ts";
 
 export interface GameplayManifest { kind: "pure-gameplay"; footage: FootageFile[]; script: GameplayScript; voice: string }
 
-
 export function writeGameplayManifest(m: GameplayManifest): { path: string; sha256: string } {
   const body = JSON.stringify(m);
   const sha256 = createHash("sha256").update(body).digest("hex");

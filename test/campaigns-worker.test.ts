@@ -13,7 +13,11 @@ import type { Script, writeScript } from "../src/campaigns/script.ts";
 import { DAYS, type CompiledCampaign, type Day, type MakeInstruction, type PostInstruction } from "../src/campaigns/spec.ts";
 import { ROW_INSTRUCTION_BASE, type Row } from "../src/campaigns/rows.ts";
 import { CampaignStore, filesHeldBy } from "../src/campaigns/store.ts";
-import { CampaignWorker, localAt } from "../src/campaigns/worker.ts";
+import { CampaignWorker, localAt, type CampaignWorkerDeps, type TaskChoices } from "../src/campaigns/worker.ts";
+import type { FootageFile } from "../src/edit/gameplay/directives.ts";
+import type { Moment } from "../src/edit/gameplay/footage-index.ts";
+import { readGameplayManifest } from "../src/edit/gameplay/manifest.ts";
+import { PURE_GAMEPLAY_ID } from "../src/edit/settings.ts";
 import { publishers } from "../src/platforms/index.ts";
 import type { ProductionSpec } from "../src/produce/spec.ts";
 import { ProductionStore } from "../src/produce/store.ts";
@@ -37,7 +41,7 @@ const TUE = at(2026, 11, 17, 8);
 
 const emptyDays = () => Object.fromEntries(DAYS.map((d) => [d, []])) as unknown as CompiledCampaign["days"];
 
-function setup(opts: { cap?: number; defaults?: string[]; writeScript?: typeof writeScript } = {}) {
+function setup(opts: { cap?: number; defaults?: string[]; writeScript?: typeof writeScript; gameplay?: CampaignWorkerDeps["gameplay"] } = {}) {
   const store = newStore();
   store.upsertAccount(account("x"));
   const cs = new CampaignStore(store);
@@ -82,6 +86,7 @@ function setup(opts: { cap?: number; defaults?: string[]; writeScript?: typeof w
     speech: async (text) => { audio.push(`speech:${text}`); return clips[0]; },
     music: async (prompt, sec) => { audio.push(`music:${prompt}:${sec}`); return clips[0]; },
     ...(opts.writeScript ? { writeScript: opts.writeScript } : {}),
+    ...(opts.gameplay ? { gameplay: opts.gameplay } : {}),
     dir: tmp(),
   });
   const make = (count: number, post: MakeInstruction["post"], extra: Partial<MakeInstruction> = {}): MakeInstruction => ({
@@ -2166,4 +2171,81 @@ test("a None pick leaves that choice empty and isn't a problem", () => {
   assert.equal(t.choices.hook ?? null, null);
   assert.equal(t.choices.angle ?? null, null);
   assert.equal(t.choices.cta ?? null, null);
+});
+
+// ---- Pure Gameplay rows ----
+
+const gpMoment = (n: number, usable = true): Moment => ({ id: `ab-${n}`, file: "ab", start: n * 3, end: n * 3 + 3, what: `move ${n}`, tags: ["jump"], intensity: 3, usable, focusX: 0.5, wide: false });
+const gpFile: FootageFile = { path: "C:/games/run1.mp4", sha256: "ab".repeat(32), durationSec: 9, width: 1080, height: 1920, hasAudio: true };
+function gameplaySetup(o: { usable?: boolean } = {}) {
+  const resolved: string[][] = [];
+  const written: { quoted: string[]; instructions?: string }[] = [];
+  const gameplay: CampaignWorkerDeps["gameplay"] = {
+    resolve: async (pointers) => { resolved.push(pointers); return pointers.length ? [gpFile] : "no footage: add a line \"footage: <path>\" to the row or the campaign's Autorun instructions"; },
+    index: async (f) => ({ version: 1, sha256: f.sha256, durationSec: 9, moments: [0, 1, 2].map((n) => gpMoment(n, o.usable ?? true)), complete: true }),
+    write: async (_deps, _choice, _moments, w) => {
+      written.push({ quoted: w.quoted, instructions: w.instructions });
+      return { lines: [{ text: "Stop scrolling and watch.", moment: "ab-0" }, { text: "Try it free today", moment: "ab-1", emphasis: "Free" }], caption: "Play https://example.com/plan", title: "Play" };
+    },
+  };
+  const s = setup({ gameplay });
+  return { ...s, resolved, written };
+}
+
+test("a Pure Gameplay Create row is made from its footage: no WanGP voice, music or production", async () => {
+  const s = gameplaySetup();
+  const id = tableCampaign(s, [tableRow(s, { style: PURE_GAMEPLAY_ID, text: 'footage: C:/games/run1.mp4\nvoice: expr-voice-2-f\nSay "Stop scrolling and watch."' })]);
+  s.worker.materialize();
+  const [t] = s.cs.tasksOn(id, "2026-11-17");
+  await s.tick();
+  const done = s.cs.task(t.id)!;
+  assert.equal(done.state, "editing", done.error ?? "");
+  const edit = s.store.edit(done.editId!)!;
+  assert.equal(edit.settings.look, "pure-gameplay");
+  assert.equal(readGameplayManifest(edit.sourcePath).voice, "expr-voice-2-f");
+  assert.deepEqual(s.audio, [], "no WanGP voiceover or music");
+  assert.deepEqual(s.staged, [], "no production");
+  assert.deepEqual(s.resolved, [["C:/games/run1.mp4"]]);
+  assert.deepEqual(s.written[0].quoted, ["Stop scrolling and watch."]);
+  assert.doesNotMatch(s.written[0].instructions ?? "", /footage:|voice:/);
+  const c = done.choices as unknown as TaskChoices;
+  assert.equal(c.script!.caption, "Play https://example.com/plan");
+});
+
+test("a Pure Gameplay row with no footage line uses the campaign's Autorun instructions", async () => {
+  const s = gameplaySetup();
+  const id = tableCampaign(s, [tableRow(s, { style: PURE_GAMEPLAY_ID, text: "Show the boss" })]);
+  s.cs.setAutorunInstructions(id, "Use the clips folder for gameplay rows.\nfootage: D:/clips");
+  s.worker.materialize();
+  await s.tick();
+  assert.deepEqual(s.resolved, [["D:/clips"]]);
+});
+
+test("a Pure Gameplay row with no footage anywhere fails saying where to put it", async () => {
+  const s = gameplaySetup();
+  const id = tableCampaign(s, [tableRow(s, { style: PURE_GAMEPLAY_ID, text: "Show the boss" })]);
+  s.worker.materialize();
+  const [t] = s.cs.tasksOn(id, "2026-11-17");
+  await s.tick();
+  assert.equal(s.cs.task(t.id)!.state, "failed");
+  assert.match(s.cs.task(t.id)!.error ?? "", /no footage: add a line "footage: <path>"/);
+});
+
+test("footage with nothing usable fails before any script is written", async () => {
+  const s = gameplaySetup({ usable: false });
+  const id = tableCampaign(s, [tableRow(s, { style: PURE_GAMEPLAY_ID, text: "footage: C:/games/run1.mp4" })]);
+  s.worker.materialize();
+  const [t] = s.cs.tasksOn(id, "2026-11-17");
+  await s.tick();
+  assert.equal(s.cs.task(t.id)!.error, "no usable gameplay in the footage");
+  assert.deepEqual(s.written, []);
+});
+
+test("a Pure Gameplay row naming a voice that isn't allowed fails naming the allowed ones", async () => {
+  const s = gameplaySetup();
+  const id = tableCampaign(s, [tableRow(s, { style: PURE_GAMEPLAY_ID, text: "footage: C:/games/run1.mp4\nvoice: Tyrell" })]);
+  s.worker.materialize();
+  const [t] = s.cs.tasksOn(id, "2026-11-17");
+  await s.tick();
+  assert.match(s.cs.task(t.id)!.error ?? "", /voice Tyrell isn't one Pure Gameplay may use; allowed: expr-voice-2-f/);
 });

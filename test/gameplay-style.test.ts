@@ -91,3 +91,12 @@ test("its thumbnail is drawn", () => {
   assert.equal(t.type, "image/svg+xml");
   assert.match(String(t.body), /<svg/);
 });
+
+test("agents are told how to use Pure Gameplay", async () => {
+  const { GUIDES } = await import("../src/api/guides.ts");
+  assert.match(GUIDES.campaigns, /Pure Gameplay/);
+  assert.match(GUIDES.campaigns, /footage: <path>/);
+  assert.match(GUIDES.campaigns, /voice: <preset>/);
+  assert.match(GUIDES.campaigns, /word for word/);
+  assert.match(GUIDES.rules, /Pure Gameplay is only made from a campaign row/);
+});
