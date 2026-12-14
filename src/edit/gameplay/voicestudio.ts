@@ -1,19 +1,36 @@
 // VoiceStudio, for Pure Gameplay's voice. Speech is always KittenTTS (Apache-2.0): never VoiceStudio's active engine,
 // whose default (OmniVoice) is licensed for non-commercial use only. The CLI answers questions (is it running, which
-// presets, which license) and starts the app when it isn't running; the local HTTP API speaks, because `speak` only
-// takes saved voices and KittenTTS's voices are its built-in presets.
+// presets, which license); `status` only reports, but a command that needs the backend starts it in the background.
+// The local HTTP API speaks, because `speak` only takes saved voices and KittenTTS's voices are its built-in presets.
 import { execFile } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Store } from "../../db.ts";
 
-/** Runs the VoiceStudio CLI with --json: stdout on success, VoiceStudio's own error message on failure. */
-export type RunCli = (args: string[]) => Promise<string>;
+/** Runs the VoiceStudio CLI with --json: stdout on success, a CliError with VoiceStudio's own message on failure. */
+export type RunCli = (args: string[], o?: { timeoutMs?: number }) => Promise<string>;
 
 export const KITTEN_ENGINE = "kittentts";
 export const KITTEN_MODEL = "KittenML/kitten-tts-mini-0.8";
 const CLI_PATH_PREF = "gameplay.cliPath";
 const CLI_TIMEOUT_MS = 120_000;
+/** A cold start loads VoiceStudio's models: 139 s on an RTX 3060 Ti, longer than any ordinary call. */
+const START_TIMEOUT_MS = 300_000;
+
+/** A failed CLI call. stdout is kept: `status` answers "not running" there, with exit code 3. */
+export class CliError extends Error {
+  readonly stdout: string;
+  constructor(message: string, stdout: string) { super(message); this.stdout = stdout; }
+}
+
+/** The CliError for a failed call: VoiceStudio's message from stderr's JSON, else stdout's, else Node's. */
+export function cliError(nodeMessage: string, stdout: string, stderr: string): CliError {
+  const json = (s: string) => { try { return JSON.parse(s); } catch { return undefined; } };
+  const fromErr = json(stderr)?.error?.message;
+  const fromOut = json(stdout)?.message;
+  const message = typeof fromErr === "string" ? fromErr : typeof fromOut === "string" ? fromOut : nodeMessage;
+  return new CliError(message, stdout);
+}
 
 /** Where the CLI is: the path set in Setup, else where VoiceStudio's installer puts it. */
 export function cliPath(store: Store): string {
@@ -23,12 +40,11 @@ export function cliPath(store: Store): string {
 }
 
 export function runCli(path: string): RunCli {
-  return (args) => new Promise((resolve, reject) => {
-    execFile(path, ["--json", ...args], { timeout: CLI_TIMEOUT_MS, windowsHide: true, maxBuffer: 64 * 1024 * 1024 }, (err, stdout, stderr) => {
+  return (args, o = {}) => new Promise((resolve, reject) => {
+    const timeout = o.timeoutMs ?? CLI_TIMEOUT_MS;
+    execFile(path, ["--json", ...args], { timeout, windowsHide: true, maxBuffer: 64 * 1024 * 1024 }, (err, stdout, stderr) => {
       if (!err) return resolve(stdout);
-      let message = err.message;
-      try { message = JSON.parse(stderr).error?.message ?? message; } catch {}
-      reject(new Error(message));
+      reject(cliError(err.message, stdout, stderr));
     });
   });
 }
@@ -49,15 +65,48 @@ export function licenseProblem(info: LicenseInfo): string | null {
 
 const parse = async (run: RunCli, args: string[]) => JSON.parse(await run(args));
 
-/** VoiceStudio's address (asking starts it when it isn't running), or why it can't be reached. */
-export async function vsStatus(run: RunCli): Promise<{ url: string } | { problem: string }> {
+interface Status { running?: boolean; url?: string | null; message?: string }
+
+/** `status` as VoiceStudio answers it: on stdout, also when it exits non-zero to say it isn't running. */
+async function readStatus(run: RunCli): Promise<Status> {
   try {
-    const s = await parse(run, ["status"]);
-    if (s?.running && typeof s.url === "string" && s.url) return { url: s.url.replace(/\/+$/, "") };
-    return { problem: `VoiceStudio isn't running${s?.message ? ` (${s.message})` : ""}` };
+    return JSON.parse(await run(["status"]));
+  } catch (err) {
+    if (err instanceof CliError) {
+      try {
+        const s = JSON.parse(err.stdout);
+        if (s && typeof s.running === "boolean") return s;
+      } catch {}
+    }
+    throw err;
+  }
+}
+
+const urlOf = (s: Status) => (s.running && typeof s.url === "string" && s.url ? s.url.replace(/\/+$/, "") : null);
+const said = (s: Status) => (s.message ? ` (${s.message})` : "");
+
+/**
+ * VoiceStudio's address, or why there is none. With start, a VoiceStudio that isn't running is started first, which
+ * takes minutes from cold; without it, this only reports.
+ */
+export async function vsStatus(run: RunCli, o: { start?: boolean } = {}): Promise<{ url: string } | { problem: string }> {
+  let s: Status;
+  try {
+    s = await readStatus(run);
   } catch (err) {
     return { problem: `VoiceStudio can't be reached: ${(err as Error).message}` };
   }
+  const url = urlOf(s);
+  if (url) return { url };
+  if (!o.start) return { problem: `VoiceStudio isn't running${said(s)}` };
+  try {
+    await run(["engines", "list"], { timeoutMs: START_TIMEOUT_MS });
+    s = await readStatus(run);
+  } catch (err) {
+    return { problem: `VoiceStudio couldn't be started: ${(err as Error).message}` };
+  }
+  const started = urlOf(s);
+  return started ? { url: started } : { problem: `VoiceStudio isn't running after starting it${said(s)}` };
 }
 
 /** KittenTTS's built-in voices, as VoiceStudio lists them. */

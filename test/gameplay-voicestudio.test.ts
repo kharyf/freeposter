@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { kittenPresets, kittenReady, licenseProblem, speakLine, vsStatus, type RunCli } from "../src/edit/gameplay/voicestudio.ts";
+import { cliError, kittenPresets, kittenReady, licenseProblem, speakLine, vsStatus, type RunCli } from "../src/edit/gameplay/voicestudio.ts";
 import { mockFetch, tmp } from "./helpers.ts";
 
 const FIX = join(import.meta.dirname, "fixtures", "voicestudio");
@@ -62,6 +62,59 @@ test("vsStatus names VoiceStudio when it isn't running", async () => {
 test("vsStatus names VoiceStudio when its CLI can't run", async () => {
   const r = await vsStatus(async () => { throw new Error("spawn voicestudio.exe ENOENT"); });
   assert.match((r as { problem: string }).problem, /VoiceStudio.*ENOENT/);
+});
+
+const NOT_RUNNING = readFileSync(join(FIX, "status-not-running-exit3.json"), "utf8");
+const RUNNING = readFileSync(join(FIX, "status.json"), "utf8");
+
+/** A CLI that isn't running until `engines list` starts it; `status` then exits 3 like VoiceStudio 0.6.1 does. */
+function coldRun(o: { startFails?: string; staysDown?: boolean } = {}) {
+  const calls: { args: string[]; timeoutMs?: number }[] = [];
+  let up = false;
+  const run: RunCli = async (args, opts) => {
+    calls.push({ args, timeoutMs: opts?.timeoutMs });
+    if (args[0] === "status") {
+      if (up) return RUNNING;
+      throw cliError("Command failed: voicestudio.exe --json status", NOT_RUNNING, "");
+    }
+    if (args.join(" ") === "engines list") {
+      if (o.startFails) throw cliError("Command failed", "", JSON.stringify({ error: { message: o.startFails } }));
+      up = !o.staysDown;
+      return "{}";
+    }
+    throw new Error(`unexpected ${args.join(" ")}`);
+  };
+  return { run, calls };
+}
+
+test("cliError takes VoiceStudio's message from stderr, then stdout, then Node, and keeps stdout", () => {
+  const e1 = cliError("Command failed", "{}", JSON.stringify({ error: { message: "no such voice" } }));
+  assert.equal(e1.message, "no such voice");
+  const e2 = cliError("Command failed", NOT_RUNNING, "");
+  assert.equal(e2.message, "VoiceStudio is not running.");
+  assert.equal(e2.stdout, NOT_RUNNING);
+  assert.equal(cliError("Command failed", "", "boom").message, "Command failed");
+});
+
+test("vsStatus reads an exit-3 status as not running, and doesn't start VoiceStudio unless asked", async () => {
+  const { run, calls } = coldRun();
+  const r = await vsStatus(run);
+  assert.match((r as { problem: string }).problem, /VoiceStudio isn't running \(VoiceStudio is not running\.\)/);
+  assert.deepEqual(calls.map((c) => c.args.join(" ")), ["status"]);
+});
+
+test("vsStatus with start starts VoiceStudio, waiting longer than a normal call, then gives its url", async () => {
+  const { run, calls } = coldRun();
+  assert.deepEqual(await vsStatus(run, { start: true }), { url: "http://127.0.0.1:3900" });
+  assert.deepEqual(calls.map((c) => c.args.join(" ")), ["status", "engines list", "status"]);
+  assert.ok((calls[1].timeoutMs ?? 0) >= 300_000);
+});
+
+test("vsStatus with start says why VoiceStudio couldn't be started", async () => {
+  const r = await vsStatus(coldRun({ startFails: "the backend crashed" }).run, { start: true });
+  assert.match((r as { problem: string }).problem, /VoiceStudio couldn't be started: the backend crashed/);
+  const r2 = await vsStatus(coldRun({ staysDown: true }).run, { start: true });
+  assert.match((r2 as { problem: string }).problem, /VoiceStudio isn't running after starting it/);
 });
 
 test("speakLine posts the text, kittentts and the preset, and saves the WAV", async () => {

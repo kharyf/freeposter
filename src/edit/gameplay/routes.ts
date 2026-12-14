@@ -53,7 +53,7 @@ export function registerGameplayRoutes(app: FastifyInstance, store: Store, deps:
     if (refused) return reply.code(403).send({ error: refused });
     const voice = req.body?.voice;
     if (typeof voice !== "string" || !voice) return reply.code(400).send({ error: "voice is required" });
-    const status = await vsStatus(run());
+    const status = await vsStatus(run(), { start: true });
     if (!("url" in status)) return reply.code(503).send({ error: status.problem });
     const dir = mkdtempSync(join(tmpdir(), "freeposter-voice-"));
     try {

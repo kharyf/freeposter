@@ -54,7 +54,7 @@ export async function makeGameplayEdit(
     if (!existsSync(f.path)) throw new Error(`footage ${f.path} is gone`);
     if (await hashFile(f.path) !== f.sha256) throw new Error(`footage ${f.path} changed since the video was planned`);
   }
-  const status = await vsStatus(deps.run);
+  const status = await vsStatus(deps.run, { start: true });
   if (!("url" in status)) throw new Error(status.problem);
   const ready = await kittenReady(deps.run);
   if (!ready.ok) throw new Error(ready.problem);
