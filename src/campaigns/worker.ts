@@ -1,7 +1,8 @@
 // Runs confirmed campaigns, with plain code only (the one AI call is the script writer's). Every tick:
 //  - materialize: today's instructions of every runnable campaign become tasks, one per copy (local calendar day;
-//    a day the app was closed is never back-filled; a Lemo film (Agent or Create row) or a Photo Style row is made ahead, on the
-//    next two days, once its slot is within CLAUDE_LEAD_HOURS, so Claude or WanGP has that long to make it). Only a time still ahead is made today: one already come (this
+//    a day the app was closed is never back-filled; every line with a post time is made ahead, on the next two days,
+//    once its slot is within CLAUDE_LEAD_HOURS, so it has that long to be made and reviewed; a Drive line takes its held
+//    file then). Only a time still ahead is made today: one already come (this
 //    minute or earlier, as when a line is added late) is next week's. Each task keeps a snapshot of the instruction it came from and
 //    the hook / angle / CTA it was given, so editing the campaign never changes a task already made, except that a
 //    row's new post time moves its videos not yet out (retime.ts).
@@ -326,20 +327,18 @@ export class CampaignWorker {
     const key = dayKey(date.getTime());
     const dayIndex = date.getDay();
     const best = new Map<LibraryKind, number[]>();
-    // A Lemo film (Agent row or Create row) or a Photo Style row (a WanGP drawing, then the style's render) is made
-    // ahead too: the next two local days, for slots within CLAUDE_LEAD_HOURS.
+    // Every line with a post time is made ahead too: the next two local days, for slots within CLAUDE_LEAD_HOURS.
     const ahead = [1, 2].map((n) => {
       const k = addDays(key, n);
       const [y, m, d] = parseDay(k);
       return { key: k, dayIndex: new Date(y, m - 1, d, 12).getDay() };
     });
-    const early = (ins: MakeInstruction | PostInstruction) => ins.kind === "make" && (!!ins.look || !!ins.photoStyle);
     let made = 0;
     for (const c of this.campaigns.campaigns()) {
       if (!this.campaigns.isRunnable(c) || !c.compiled) continue;
       try {
         made += this.materializeCampaign(c, key, dayIndex, best, date.getTime());
-        for (const a of ahead) made += this.materializeCampaign(c, a.key, a.dayIndex, best, date.getTime(), early);
+        for (const a of ahead) made += this.materializeCampaign(c, a.key, a.dayIndex, best, date.getTime(), true);
       } catch (err) {
         console.error(`campaign ${c.id}: couldn't make today's tasks: ${(err as Error).message}`);
       }
@@ -347,7 +346,7 @@ export class CampaignWorker {
     return made;
   }
 
-  private materializeCampaign(c: Campaign, key: string, dayIndex: number, best: Map<LibraryKind, number[]>, now: number, only?: (ins: MakeInstruction | PostInstruction) => boolean): number {
+  private materializeCampaign(c: Campaign, key: string, dayIndex: number, best: Map<LibraryKind, number[]>, now: number, ahead = false): number {
     const instructions = c.compiled!.days[DAYS[dayIndex]] ?? [];
     if (!instructions.length) return 0;
     let existing = this.campaigns.tasksOn(c.id, key);
@@ -376,7 +375,6 @@ export class CampaignWorker {
     });
     let made = 0;
     instructions.forEach((ins, index) => {
-      if (only && !only(ins)) return;
       // An Agent row whose look has left the catalogue (hidden by a sync, or never synced) doesn't run: the table
       // says so, and no task is made (nor a failure sent) until the look is back.
       if (ins.kind === "make" && ins.look && ins.look !== PURE_GAMEPLAY_ID) {
@@ -392,7 +390,8 @@ export class CampaignWorker {
         // today. A video to keep has no time, so it's always made.
         const hhmm = lineTime(ins, copy, c.defaultPostTimes);
         if (hhmm !== null && localAt(key, hhmm) <= now) continue;
-        if (only && (hhmm === null || localAt(key, hhmm) - now > CLAUDE_LEAD_HOURS * HOUR)) continue;
+        // A later day's slot is made once it's within CLAUDE_LEAD_HOURS; a video to keep (no time) only on its day.
+        if (ahead && (hhmm === null || localAt(key, hhmm) - now > CLAUDE_LEAD_HOURS * HOUR)) continue;
         const { choices, error } = this.resolve(c, ins, copy, DAY_LABELS[dayIndex], ctx, keepNo.get(`${index}:${copy}`) ?? copy + 1);
         const id = this.campaigns.addTask({
           campaignId: c.id, date: key, dayIndex, instructionIndex, copy, kind: ins.kind, choices: choices as unknown as Record<string, unknown>,

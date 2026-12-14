@@ -145,14 +145,15 @@ test("a row's new time moves an open brief: its post time, and an Agent row's de
   assert.equal(b.brief.deadline, scriptedDeadline, "a Create row's Lemo film stays due within a day");
 });
 
-test("a planned note says when it's made: on its day, or up to 48 hours ahead for a Create Lemo row", () => {
+test("a planned note says every video is made up to 48 hours before its time", () => {
   const { store, cs } = setup([row(), row({ id: 2, style: "lemo:a", model: "claude:claude-opus-5-5", time: "10:00" })]);
   syncLooks(store, "lemo-opuscar", [{ key: "lemo:a", name: "A", description: "d", needsImageGen: false, libraryVersion: "1" }]);
   const from = dayFromNow(3), to = from + DAY;
   const plan = campaignPlan(store, cs, from, to);
   const plain = plan.find((e) => new Date(e.at).getHours() === 9)!;
   const lemo = plan.find((e) => new Date(e.at).getHours() === 10)!;
-  assert.match(plain.note ?? "", /made on its day/);
-  assert.doesNotMatch(lemo.note ?? "", /made on its day/);
-  assert.match(lemo.note ?? "", /48 hours/);
+  for (const e of [plain, lemo]) {
+    assert.match(e.note ?? "", /made up to 48 hours before its time/);
+    assert.doesNotMatch(e.note ?? "", /made on its day/);
+  }
 });

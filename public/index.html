@@ -2945,7 +2945,7 @@ const plannedItem = (e) => `
     <div class="post planned">
       <div><span class="when-at">${upcomingWhen(e.at)}</span> <span class="muted">· ${esc(e.name)}</span>
         <span class="badge">${esc(e.status === "planned" ? "Planned" : e.status)}</span></div>
-      <div class="muted" style="margin-top:4px">Campaign <a href="#" class="link" data-open-tab="campaigns">${esc(e.campaign.name)}</a>${e.style ? ` · ${esc(e.style)}` : ""}${e.set ? ` · ${esc(e.set)}` : ""}${e.status === "planned" ? " · made on its day, then waits for your review" : ""}</div>
+      <div class="muted" style="margin-top:4px">Campaign <a href="#" class="link" data-open-tab="campaigns">${esc(e.campaign.name)}</a>${e.style ? ` · ${esc(e.style)}` : ""}${e.set ? ` · ${esc(e.set)}` : ""}${e.status === "planned" ? " · made up to 48 hours before its time, then waits for your review" : ""}</div>
     </div>`;
 
 function renderUpcoming(posts, planned = []) {
@@ -3569,9 +3569,9 @@ function entryKind(e) {
   return "";
 }
 
-/** "Basic · PersonalBrand", "RAW · PersonalBrand", or where a post from this window went. */
+/** A campaign's name, "Basic · PersonalBrand", "RAW · PersonalBrand", or where a post from this window went. */
 function entrySettings(e) {
-  if (e.source === "campaign") return [`Campaign ${e.campaign.name}`, e.style].filter(Boolean).join(" · ");
+  if (e.source === "campaign") return e.campaign.name;
   if (e.source !== "drive") return e.source === "review" ? "asked by an agent" : "posted from this window";
   return [e.raw ? "RAW" : e.style, e.set].filter(Boolean).join(" · ");
 }

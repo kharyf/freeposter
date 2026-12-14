@@ -169,9 +169,9 @@ test("DST spring-forward day still gets exactly one set of tasks", () => {
   const id = s.campaign({ sat: [s.make(1, { at: "default" })], sun: [s.make(2, { at: "02:30" })] });
   // 14 March 2027: clocks jump from 02:00 to 03:00 in New York.
   s.clock.now = at(2027, 3, 13, 8, 0); // before Saturday's 09:00 (a time already passed would be next week's)
-  assert.equal(s.worker.materialize(), 1);
+  assert.equal(s.worker.materialize(), 3, "Saturday's, and Sunday's made 48 hours ahead");
   s.clock.now = at(2027, 3, 14, 0, 30);
-  assert.equal(s.worker.materialize(), 2);
+  assert.equal(s.worker.materialize(), 0);
   s.clock.now = at(2027, 3, 14, 1, 59);
   assert.equal(s.worker.materialize(), 0);
   s.clock.now = at(2027, 3, 14, 3, 1);
@@ -371,14 +371,17 @@ test("kill switch stops scheduling but lets renders finish", async () => {
 
 test("editing the text mid-render: in-flight tasks finish, no new tasks until confirmed", async () => {
   const s = setup();
-  const id = s.campaign({ tue: [s.make(1, { at: "10:00" })], wed: [s.make(1, { at: "default" })] });
+  // Thursday's 09:00 is 49 hours away on Tuesday at 08:00, so it isn't made ahead yet.
+  const id = s.campaign({ tue: [s.make(1, { at: "10:00" })], thu: [s.make(1, { at: "default" })] });
   s.worker.materialize();
   const [t] = s.cs.tasksOn(id, "2026-11-17");
   await s.tick();
   assert.equal(s.cs.task(t.id)!.state, "rendering");
   const compiled = s.cs.campaign(id)!.compiled!;
   s.cs.setText(id, "something else entirely");
-  assert.equal(s.worker.materialize(new Date(at(2026, 11, 18, 8))), 0, "not runnable: Wednesday would get nothing");
+  s.clock.now = at(2026, 11, 18, 8);
+  assert.equal(s.worker.materialize(), 0, "not runnable: Thursday's video, now within 48 hours, isn't made");
+  s.clock.now = TUE;
   // The new text moves Tuesday's video to 21:00 and is confirmed while the old task is still rendering.
   const changed = structuredClone(compiled);
   (changed.days.tue[0] as MakeInstruction).post = { at: "21:00" };
@@ -396,7 +399,8 @@ test("editing the text mid-render: in-flight tasks finish, no new tasks until co
   assert.equal(done.state, "scheduled", "the in-flight task still posts");
   assert.equal(s.store.post(done.postId!)!.scheduledAt, at(2026, 11, 17, 10), "at the time it was made with, not the new one");
   s.clock.now = at(2026, 11, 18, 8);
-  assert.equal(s.worker.materialize(), 1, "confirmed again: Wednesday's tasks are made");
+  assert.equal(s.worker.materialize(), 1, "confirmed again: Thursday's task is made");
+  assert.equal(s.cs.tasksOn(id, "2026-11-19").length, 1);
 });
 
 test("one failed task doesn't stop the others; it fails with a notification", async () => {
@@ -1726,13 +1730,13 @@ test("a Create + Lemo row's task is made 48 hours ahead, not before", () => {
   const id = tableCampaign(s, [
     tableRow(s, { id: 1, origin: "create", style: LOOK.key, model: "claude:claude-opus-5-5", days: ["thu"], time: "09:00" }), // 47 h
     tableRow(s, { id: 2, origin: "create", style: LOOK.key, model: "claude:claude-opus-5-5", days: ["thu"], time: "11:00" }), // 49 h
-    tableRow(s, { id: 3, days: ["thu"], time: "09:00" }), // FreePoster style: made on the day
+    tableRow(s, { id: 3, days: ["thu"], time: "09:00" }), // FreePoster style: made 48 hours ahead too
   ]);
   s.worker.materialize();
-  assert.deepEqual(s.cs.tasksOn(id, "2026-11-19").map((t) => t.instructionIndex), [ROW_INSTRUCTION_BASE + 1]);
+  assert.deepEqual(s.cs.tasksOn(id, "2026-11-19").map((t) => t.instructionIndex).sort(), [ROW_INSTRUCTION_BASE + 1, ROW_INSTRUCTION_BASE + 3]);
   s.clock.now = at(2026, 11, 17, 11, 1);
   s.worker.materialize();
-  assert.deepEqual(s.cs.tasksOn(id, "2026-11-19").map((t) => t.instructionIndex).sort(), [ROW_INSTRUCTION_BASE + 1, ROW_INSTRUCTION_BASE + 2]);
+  assert.deepEqual(s.cs.tasksOn(id, "2026-11-19").map((t) => t.instructionIndex).sort(), [ROW_INSTRUCTION_BASE + 1, ROW_INSTRUCTION_BASE + 2, ROW_INSTRUCTION_BASE + 3]);
   assert.equal(s.worker.materialize(), 0, "made once");
 });
 
@@ -1742,7 +1746,22 @@ test("a Photo Style row's task is made 48 hours ahead, not before", () => {
   const id = tableCampaign(s, [
     tableRow(s, { id: 1, style: "slideshow", photoStyle: "ps_bubble", sec: 8, days: ["thu"], time: "09:00" }), // 47 h
     tableRow(s, { id: 2, style: "slideshow", photoStyle: "ps_bubble", sec: 8, days: ["thu"], time: "11:00" }), // 49 h
-    tableRow(s, { id: 3, style: "slideshow", sec: 3, days: ["thu"], time: "09:00" }), // tagged images: made on the day
+    tableRow(s, { id: 3, style: "slideshow", sec: 3, days: ["thu"], time: "09:00" }), // tagged images: made 48 hours ahead too
+  ]);
+  s.worker.materialize();
+  assert.deepEqual(s.cs.tasksOn(id, "2026-11-19").map((t) => t.instructionIndex).sort(), [ROW_INSTRUCTION_BASE + 1, ROW_INSTRUCTION_BASE + 3]);
+  s.clock.now = at(2026, 11, 17, 11, 1);
+  s.worker.materialize();
+  assert.deepEqual(s.cs.tasksOn(id, "2026-11-19").map((t) => t.instructionIndex).sort(), [ROW_INSTRUCTION_BASE + 1, ROW_INSTRUCTION_BASE + 2, ROW_INSTRUCTION_BASE + 3]);
+  assert.equal(s.worker.materialize(), 0, "made once");
+});
+
+test("a FreePoster-style row's task is made 48 hours ahead, not before", () => {
+  const s = setup();
+  s.clock.now = at(2026, 11, 17, 10); // Tue 10:00
+  const id = tableCampaign(s, [
+    tableRow(s, { id: 1, days: ["thu"], time: "09:00" }), // 47 h
+    tableRow(s, { id: 2, days: ["thu"], time: "11:00" }), // 49 h
   ]);
   s.worker.materialize();
   assert.deepEqual(s.cs.tasksOn(id, "2026-11-19").map((t) => t.instructionIndex), [ROW_INSTRUCTION_BASE + 1]);
@@ -1750,6 +1769,39 @@ test("a Photo Style row's task is made 48 hours ahead, not before", () => {
   s.worker.materialize();
   assert.deepEqual(s.cs.tasksOn(id, "2026-11-19").map((t) => t.instructionIndex).sort(), [ROW_INSTRUCTION_BASE + 1, ROW_INSTRUCTION_BASE + 2]);
   assert.equal(s.worker.materialize(), 0, "made once");
+});
+
+test("a Drive row's task is made 48 hours ahead and takes its held file at once", async () => {
+  const s = setup();
+  s.clock.now = at(2026, 11, 17, 10); // Tue 10:00
+  const id = tableCampaign(s, [
+    tableRow(s, { id: 1, origin: "drive", text: "Launch", days: ["thu"], time: "09:00" }), // 47 h
+    tableRow(s, { id: 2, origin: "drive", text: "Later", days: ["thu"], time: "11:00" }), // 49 h
+  ]);
+  s.store.upsertDriveFile("f1", {
+    name: "Launch_RAW.mp4", state: "held", size: 1, sourcePath: clips[5], sha256: await hashFile(clips[5]), caption: "Launch day", title: "Launch",
+    uploadedAt: s.clock.now - 3_600_000, choice: { name: "Launch", styleId: null, setId: 1, raw: true, latest: s.clock.now + 4 * 86_400_000 }, heldBy: id, note: "held by campaign Table",
+  });
+  s.worker.materialize();
+  const made = s.cs.tasksOn(id, "2026-11-19");
+  assert.deepEqual(made.map((t) => [t.instructionIndex, t.kind]), [[ROW_INSTRUCTION_BASE + 1, "post"]]);
+  await s.tick();
+  const t = s.cs.task(made[0].id)!;
+  assert.equal((t.choices as any).driveId, "f1", t.error ?? "");
+});
+
+test("a Drive row made ahead with no file yet is missed only after its own day ends", async () => {
+  const s = setup();
+  s.clock.now = at(2026, 11, 17, 10); // Tue 10:00
+  const id = tableCampaign(s, [tableRow(s, { id: 1, origin: "drive", text: "Launch", days: ["thu"], time: "09:00" })]);
+  s.worker.materialize();
+  const [t] = s.cs.tasksOn(id, "2026-11-19");
+  s.clock.now = at(2026, 11, 18) + 1000; // Wed, just past the end of the day it was made
+  await s.tick();
+  assert.notEqual(s.cs.task(t.id)!.state, "missed");
+  s.clock.now = at(2026, 11, 20) + 1000; // Fri: its own day (Thu) is over
+  await s.tick();
+  assert.equal(s.cs.task(t.id)!.state, "missed");
 });
 
 test("an early Lemo task is scripted and its brief goes out at once", async () => {
