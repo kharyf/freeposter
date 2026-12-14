@@ -69,6 +69,22 @@ test("a wide moment is letterboxed over a blurred copy of itself", async () => {
   assert.equal(p.height, 1920);
 });
 
+test("portrait footage is zoomed out: shown whole in a centred window over a blurred copy", async () => {
+  const dir = tmp();
+  // A tall phone recording (narrower than 9:16) with a red band along its top edge, which filling the frame crops off.
+  const tall = await file(makeVideo(dir, "tall.mp4", [
+    "-f", "lavfi", "-i", "color=c=blue:s=900x1800:r=30,drawbox=x=0:y=0:w=900:h=100:color=red:t=fill", "-t", "2", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+  ]));
+  const voice = makeVideo(dir, "voice.wav", ["-f", "lavfi", "-i", "sine=frequency=880:sample_rate=24000", "-t", "1.5", "-ac", "1"]);
+  const out = join(dir, "out.mp4");
+  await renderGameplay({ shots: [shot(tall, 0, 1.5, { srcStart: 0.2, srcEnd: 1.7 })], files: { [tall.sha256]: tall }, voicePath: voice, captionsAss: null, cardsAss: null, outPath: out });
+  // The window is 1700 high, centred: its top is at y=110, and the band fills its first ~94 rows.
+  const [r1, g1, b1] = pixelAt(out, 0.5, 540, 150);
+  assert.ok(r1 > 180 && g1 < 80 && b1 < 80, `the footage's top band shows, got ${[r1, g1, b1]}`);
+  const [r2, , b2] = pixelAt(out, 0.5, 540, 30);
+  assert.ok(b2 > r2, `above the window is the blurred copy, not the band, got ${[r2, b2]}`);
+});
+
 test("captions and cards burn in", async () => {
   const dir = tmp();
   const tall = await file(verticalSilent(dir, 3));

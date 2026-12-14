@@ -1,6 +1,6 @@
-// Draws a Pure Gameplay video: the planned shots of gameplay cut together at 1080x1920, 30 fps (portrait footage
-// fills the frame; landscape is cropped around the action, or letterboxed over a blurred copy when the action is too
-// wide), each shot's own game sound 18 dB under the voice, captions in the lower third and cards up top.
+// Draws a Pure Gameplay video: the planned shots of gameplay cut together at 1080x1920, 30 fps, each zoomed out to
+// a centred window over a blurred copy of itself (portrait footage shown whole; landscape cropped around the action,
+// or letterboxed when the action is too wide), each shot's own game sound 18 dB under the voice, captions in the lower third and cards up top.
 import { mkdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { filterPath } from "../transcribe.ts";
@@ -61,21 +61,34 @@ export function shotInputs(shots: Shot[], files: Record<string, FootageFile>): s
   });
 }
 
-/** The filter that turns one shot's frames (its own input, already cut) into a 1080x1920 picture. */
+/** How much of the frame the footage fills: every shot is zoomed out to a centred window this size. */
+export const FIT = 0.885;
+const even = (n: number) => Math.round(n / 2) * 2;
+const FW = even(W * FIT);
+const FH = even(H * FIT);
+
+/**
+ * The filter that turns one shot's frames (its own input, already cut) into a 1080x1920 picture: the footage in a
+ * centred FW x FH window over a blurred copy of itself filling the frame.
+ */
 function picture(input: string, s: Shot, f: FootageFile, out: string): string {
   const cut = `${input}setpts=PTS-STARTPTS`;
   // Exactly the shot's planned length (its last frame held if the source runs short), so cuts stay on the voice.
   const len = (s.outEnd - s.outStart).toFixed(3);
   const finish = `fps=${FPS},setsar=1,format=yuv420p,tpad=stop_mode=clone:stop_duration=1,trim=duration=${len}${out}`;
-  if (isPortrait(f)) return `${cut},scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},${finish}`;
-  if (s.wide) {
-    const a = `${out.slice(0, -1)}a]`, b = `${out.slice(0, -1)}b]`, bg = `${out.slice(0, -1)}bg]`, fg = `${out.slice(0, -1)}fg]`;
-    return `${cut},split${a}${b};${a}scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},boxblur=24:2${bg};`
-      + `${b}scale=${W}:-2${fg};${bg}${fg}overlay=(W-w)/2:(H-h)/2,${finish}`;
+  let window: string;
+  if (isPortrait(f) || s.wide) {
+    // Portrait footage shown whole; a wide moment letterboxed, as the action spans too much of the frame to crop.
+    window = `scale=${FW}:${FH}:force_original_aspect_ratio=decrease`;
+  } else {
+    // Landscape: as tall as the window, cropped around the action.
+    const scaledW = even((f.width * FH) / f.height);
+    const x = Math.round(Math.min(Math.max(s.focusX * scaledW - FW / 2, 0), scaledW - FW));
+    window = `scale=${scaledW}:${FH},crop=${FW}:${FH}:${x}:0`;
   }
-  const scaledW = Math.round((f.width * H) / f.height / 2) * 2;
-  const x = Math.round(Math.min(Math.max(s.focusX * scaledW - W / 2, 0), scaledW - W));
-  return `${cut},scale=${scaledW}:${H},crop=${W}:${H}:${x}:0,${finish}`;
+  const a = `${out.slice(0, -1)}a]`, b = `${out.slice(0, -1)}b]`, bg = `${out.slice(0, -1)}bg]`, fg = `${out.slice(0, -1)}fg]`;
+  return `${cut},split${a}${b};${a}scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},boxblur=24:2${bg};`
+    + `${b}${window}${fg};${bg}${fg}overlay=(W-w)/2:(H-h)/2,${finish}`;
 }
 
 export async function renderGameplay(o: {
