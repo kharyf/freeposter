@@ -10,8 +10,11 @@ import { resolveResources, type ResourceRef } from "../resources/use.ts";
 import type { ResourceStore } from "../resources/store.ts";
 import { CAMPAIGN_ONLY_PROBLEM, isPureGameplay, isSlideshow, type EditSettings, type ResourceUse } from "./settings.ts";
 
-/** A slideshow made without a video has this stand-in for one; it's never uploaded or probed. */
-export const isManifestSource = (path: string): boolean => path.endsWith(".slideshow.json");
+/**
+ * A slideshow made without a video, and every Pure Gameplay edit, has a manifest standing in for its source video;
+ * it's never uploaded or probed.
+ */
+export const isManifestSource = (path: string): boolean => path.endsWith(".slideshow.json") || path.endsWith(".gameplay.json");
 
 export interface EditRequest {
   /** null only for a slideshow */

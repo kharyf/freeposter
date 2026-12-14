@@ -21,7 +21,9 @@ import { fancyTemplates } from "./fancy/templates.ts";
 import { planFaceTrack, type FaceKey } from "./reframe.ts";
 import { planSegments, renderEdit } from "./render.ts";
 import { applyExtras, extrasOf, hasMediaExtras } from "./extras.ts";
-import { isFancy, isSlideshow } from "./settings.ts";
+import { isFancy, isPureGameplay, isSlideshow } from "./settings.ts";
+import { makeGameplayEdit } from "./gameplay/edit.ts";
+import { cliPath, runCli, type RunCli, type speakLine } from "./gameplay/voicestudio.ts";
 import { isManifestSource } from "./create.ts";
 import { buildAss } from "./captions.ts";
 import { cachedSlideshowPlan, DEFAULT_SLIDE, MAX_SLIDES, planSlideshow, SLIDESHOW_PLAN_VERSION, type SlideAsset } from "./slideshow/plan.ts";
@@ -44,6 +46,8 @@ export interface EditWorkerOptions {
   };
   /** replaces the AI that plans a Slideshow (tests) */
   slideshow?: { ask?: <T>(q: Question) => Promise<T> };
+  /** replaces VoiceStudio and the footage's vision model for Pure Gameplay (tests) */
+  gameplay?: { run?: RunCli; speak?: typeof speakLine; ask?: <T>(q: Question) => Promise<T> };
 }
 
 const shortHash = (x: unknown) => createHash("sha256").update(JSON.stringify(x)).digest("hex").slice(0, 8);
@@ -63,6 +67,7 @@ export class EditWorker {
   findLyrics: FindLyrics;
   fancy: NonNullable<EditWorkerOptions["fancy"]>;
   slideshow: NonNullable<EditWorkerOptions["slideshow"]>;
+  gameplay: NonNullable<EditWorkerOptions["gameplay"]>;
   /** cancels a running Fancy edit's graphics and render when the worker stops */
   cancel = new AbortController();
   timer: NodeJS.Timeout | undefined;
@@ -77,6 +82,7 @@ export class EditWorker {
     this.findLyrics = opts.findLyrics ?? findLyricsWithAi;
     this.fancy = opts.fancy ?? {};
     this.slideshow = opts.slideshow ?? {};
+    this.gameplay = opts.gameplay ?? {};
     store.requeueInterruptedEdits();
   }
 
@@ -137,6 +143,8 @@ export class EditWorker {
     try {
       // A slideshow may have no video to hear, so it does its own listening.
       if (isSlideshow(edit.settings)) return await this.processSlideshow(edit);
+      // Pure Gameplay's source is a manifest: it speaks and listens to its own voice.
+      if (isPureGameplay(edit.settings)) return await this.processGameplay(edit);
       log(edit, "transcribing");
       const transcript = await this.speechFor(edit);
       this.store.updateEdit(edit.id, { state: "editing", transcriptPath: join(this.dir, `${edit.sha256}.words.json`) });
@@ -204,6 +212,20 @@ export class EditWorker {
     this.store.updateEdit(edit.id, { state: "failed", error: (err as Error).message });
     queueEvent(this.store, "edit.failed", `edit.failed:${edit.id}:${Date.now()}`, { edit_id: edit.id, error: (err as Error).message },
       `Edit ${edit.id} failed: ${(err as Error).message}`);
+  }
+
+  /** The Pure Gameplay look: speak the script, time it, cut the planned footage to it (gameplay/edit.ts). */
+  private async processGameplay(edit: Edit) {
+    this.store.updateEdit(edit.id, { state: "editing" });
+    let last = 0;
+    const progress = (f: number) => {
+      if (f - last >= 0.02) { last = f; this.store.updateEdit(edit.id, { progress: f }); }
+    };
+    log(edit, "speaking and cutting gameplay");
+    const run = this.gameplay.run ?? runCli(cliPath(this.store));
+    const r = await makeGameplayEdit(edit, { run, speak: this.gameplay.speak, ask: this.gameplay.ask, transcribe: this.transcribe }, { dir: this.dir, signal: this.cancel.signal, progress });
+    this.store.updateEdit(edit.id, { state: "ready", progress: 1, outputPath: r.outputPath, durationSec: r.durationSec, error: null, transcriptPath: r.transcriptPath, notes: [] });
+    this.announceReady(edit, r.durationSec);
   }
 
   /**
