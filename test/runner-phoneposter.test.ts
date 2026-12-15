@@ -109,6 +109,16 @@ test("paused waits five minutes without using an attempt", async () => {
   assert.match(j.error!, /zz99/);
 });
 
+test("paused shows PhonePoster's own reason", async () => {
+  const error = "@raineysbeauty2 has 3 posts in a row whose result is unknown (a, b, zz99). Check TikTok, then run: phoneposter resolve zz99 posted|retry";
+  const s = setup(() => answer({ outcome: "paused", jobId: null, url: null, blockingJobId: "zz99", retryable: true, error }));
+  const postId = s.queue();
+  await s.runDue();
+  const j = s.job(postId);
+  assert.equal(j.state, "retry");
+  assert.equal(j.error, `Waiting: ${error}`);
+});
+
 test("a retryable failure is retried; rejected and unsupported fail", async () => {
   for (const [reply, state] of [
     [answer({ outcome: "failed", retryable: true, url: null, error: "phone locked" }), "retry"],

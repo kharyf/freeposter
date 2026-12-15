@@ -214,7 +214,8 @@ export class Runner {
         return this.store.finishJob(job.id, "published", { resultUrl: r.url ?? "", error: note });
       }
       case "paused":
-        throw new StillProcessing(`Waiting: PhonePoster has a post it can't tell went out (${r.blockingJobId ?? "unknown job"}) to settle first; check TikTok, then run phoneposter resolve ${r.blockingJobId ?? "<job>"} posted|retry`, 5 * 60_000);
+        // PhonePoster says why (its account has unknown posts in a row); an older PhonePoster gives only the job.
+        throw new StillProcessing(`Waiting: ${r.error ?? `PhonePoster has a post it can't tell went out (${r.blockingJobId ?? "unknown job"}) to settle first; check TikTok, then run phoneposter resolve ${r.blockingJobId ?? "<job>"} posted|retry`}`, 5 * 60_000);
       case "unknown":
         throw new FatalError(r.jobId
           ? `PhonePoster can't tell whether ${publisher.label} got this video. Check ${account.name}, then run phoneposter resolve ${r.jobId} posted (or retry) in the PhonePoster folder, and press Retry here.${said}`
