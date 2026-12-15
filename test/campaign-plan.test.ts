@@ -94,6 +94,14 @@ function placed(store: ReturnType<typeof newStore>, cs: CampaignStore, id: numbe
   return { postId, taskId };
 }
 
+test("a campaign's scheduled post on the calendar names its campaign", () => {
+  const { store, cs, id } = setup([row()]);
+  const from = dayFromNow(3);
+  const { postId } = placed(store, cs, id, dayKey(from));
+  const entry = calendar(store, from, from + DAY, cs).find((e) => e.key === `post:${postId}`);
+  assert.deepEqual(entry?.campaign, { id, name: "Launch" });
+});
+
 test("a row's new time moves its placed post that hasn't gone out, and a video being made takes the new time", () => {
   const { store, cs, id } = setup([row()]);
   const date = dayKey(dayFromNow(3));

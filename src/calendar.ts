@@ -20,7 +20,7 @@ export interface CalendarEntry {
   name: string;
   /** a Drive video, a post from this window, one an agent asked for, a campaign's video not yet a post… */
   source: "drive" | "window" | "review" | "legacy" | "campaign";
-  /** the campaign of a "campaign" entry */
+  /** the campaign of a "campaign" entry, or of a post a campaign placed */
   campaign?: { id: number; name: string };
   /** null: not a Drive video, so no style (or RAW: not edited) */
   style: string | null;
@@ -182,8 +182,10 @@ export function calendar(store: Store, from: number, to: number, cs?: CampaignSt
     // An approved Drive video's post is made by its review, so the Drive file is what says where it came from.
     const f = store.driveFileForPost(post.id);
     const { status, stopped } = postStatus(jobs, Boolean(post.captionTopic));
+    const campaign = cs?.campaignOfPost(post.id) ?? undefined;
     return {
       key: `post:${post.id}`,
+      ...(campaign ? { campaign } : {}),
       at: post.scheduledAt ?? post.createdAt,
       name: f?.choice?.name ?? (post.title || post.caption.split("\n")[0] || `Post ${post.id}`),
       source: f ? "drive" : (post.origin ?? "legacy"),

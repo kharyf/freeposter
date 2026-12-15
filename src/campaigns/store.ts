@@ -565,6 +565,14 @@ export class CampaignStore {
     return r?.on_ === 1;
   }
 
+  /** The campaign that placed this post (the newest task holding it, as in usesPhonePoster), or null. */
+  campaignOfPost(postId: number): { id: number; name: string } | null {
+    const r = this.db.prepare(
+      `SELECT c.id, c.name FROM campaign_tasks t JOIN campaigns c ON c.id = t.campaign_id WHERE t.post_id = ? ORDER BY t.id DESC LIMIT 1`,
+    ).get(postId) as { id: number; name: string } | undefined;
+    return r ? { id: r.id, name: r.name } : null;
+  }
+
   setAccountSet(id: number, accountSetId: number | null) {
     this.db.prepare("UPDATE campaigns SET account_set_id = ?, updated_at = ? WHERE id = ?").run(accountSetId, Date.now(), id);
   }

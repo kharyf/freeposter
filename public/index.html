@@ -3571,7 +3571,7 @@ function entryKind(e) {
 
 /** A campaign's name, "Basic · PersonalBrand", "RAW · PersonalBrand", or where a post from this window went. */
 function entrySettings(e) {
-  if (e.source === "campaign") return e.campaign.name;
+  if (e.campaign) return e.campaign.name;
   if (e.source !== "drive") return e.source === "review" ? "asked by an agent" : "posted from this window";
   return [e.raw ? "RAW" : e.style, e.set].filter(Boolean).join(" · ");
 }
@@ -3619,7 +3619,7 @@ function renderCalDetail() {
     <div><strong>${esc(e.name)}</strong> <span class="badge ${{ "posted": "ok", "partially posted": "warn", "not posted": "bad" }[e.status] ?? ""}">${esc(e.status)}</span></div>
     <div class="muted" style="margin-top:4px">${e.source === "drive" || e.source === "campaign"
       ? `${e.source === "campaign" ? `Campaign: <a href="#" class="link" data-open-tab="campaigns">${esc(e.campaign.name)}</a> · ` : ""}Editing style: <strong>${esc(e.raw ? "none (RAW: posts as uploaded)" : (e.style ?? "—"))}</strong> · Account set: <strong>${esc(e.set ?? "Default")}</strong>`
-      : esc(entrySettings(e))}</div>
+      : e.campaign ? `Campaign: <a href="#" class="link" data-open-tab="campaigns">${esc(e.campaign.name)}</a>` : esc(entrySettings(e))}</div>
     ${e.accounts.length ? `<div style="margin-top:8px">${e.accounts.map((a) => `<div class="acc">${icon(a.platform)} ${esc(label(a.platform))} — ${esc(a.name)}
       <span class="state ${esc(a.state)}">${esc(a.state.replace("_", " "))}</span>${a.url ? ` <a class="link" href="${esc(a.url)}" target="_blank" rel="noopener">view</a>` : ""}</div>`).join("")}</div>` : ""}
     ${e.note ? `<div class="note">${esc(e.note)}</div>` : ""}`;
