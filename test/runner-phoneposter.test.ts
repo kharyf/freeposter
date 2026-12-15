@@ -40,8 +40,8 @@ function setup(reply: (r: PhonePosterRequest) => Promise<PhonePosterResult> | Ph
   runner.phonePoster = { uses: () => toggle.on, post: async (r) => (requests.push(r), reply(r)) };
   let published = 0;
   runner.onPublished = () => { published++; };
-  const queue = (opts: { photos?: boolean; accounts?: number[] } = {}) => store.createPost({
-    caption: 'say "hi" 🔥', title: "", sourcePath: video, sha256: sha256(video), tiktok: TIKTOK,
+  const queue = (opts: { photos?: boolean; accounts?: number[]; tiktok?: TikTokOptions } = {}) => store.createPost({
+    caption: 'say "hi" 🔥', title: "", sourcePath: video, sha256: sha256(video), tiktok: opts.tiktok ?? TIKTOK,
     ...(opts.photos ? { photos: { items: [{ path: video, sha256: sha256(video) }] } } : {}),
   } as never, opts.accounts ?? [tiktok.id]);
   const runDue = async () => {
@@ -62,9 +62,18 @@ test("a PhonePoster job is published with PhonePoster's link, never through the 
   assert.deepEqual(s.apiCalls, []);
   assert.equal(s.requests.length, 1);
   assert.deepEqual({ ...s.requests[0], videoPath: undefined }, {
-    videoPath: undefined, platform: "tiktok", account: "@tiktokuser", caption: 'say "hi" 🔥', visibility: "private", allowComments: false, ref: `freeposter-job-${j.id}`,
+    videoPath: undefined, platform: "tiktok", account: "@tiktokuser", caption: 'say "hi" 🔥', visibility: "public", allowComments: false, ref: `freeposter-job-${j.id}`,
   });
   assert.equal(s.published(), 0, "no analytics polling for a phone post");
+});
+
+test("a PhonePoster post goes out to Everyone: its Only me is the TikTok API's rule, not a choice", async () => {
+  for (const privacyLevel of ["SELF_ONLY", "MUTUAL_FOLLOW_FRIENDS"]) {
+    const s = setup(() => answer({}));
+    s.queue({ tiktok: { ...TIKTOK, privacyLevel } });
+    await s.runDue();
+    assert.equal(s.requests[0]?.visibility, "public", privacyLevel);
+  }
 });
 
 test("posted without a link publishes with a note saying why", async () => {

@@ -9,7 +9,7 @@ import { StillProcessing, type PhotoPublishContext, type Publisher } from "./pla
 import { R2Host, r2Configured } from "./hosting/r2.ts";
 import { preparePhoto, PULLS_BY_URL } from "./photos.ts";
 import { hashFile } from "./review/media.ts";
-import { visibilityOf, type PhonePosterRequest, type PhonePosterResult } from "./phoneposter.ts";
+import type { PhonePosterRequest, PhonePosterResult } from "./phoneposter.ts";
 import type { Account, Job, Platform, Post } from "./types.ts";
 
 export const MAX_ATTEMPTS = 6;
@@ -199,7 +199,9 @@ export class Runner {
     log(job, `posting through PhonePoster (${ref})`);
     const r = await this.phonePoster.post({
       videoPath: video.path, platform: job.platform, account: account.name, caption: post.caption,
-      visibility: visibilityOf(post.tiktok?.privacyLevel), allowComments: !(post.tiktok?.disableComment ?? false), ref,
+      // Everyone: a campaign post's Only me is only there because the TikTok API demands it of posts FreePoster makes
+      // on its own (nobody can choose another), and the phone doesn't post through that API.
+      visibility: "public", allowComments: !(post.tiktok?.disableComment ?? false), ref,
     });
     const said = r.error ? ` (${r.error})` : "";
     switch (r.outcome) {

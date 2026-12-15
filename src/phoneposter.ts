@@ -45,16 +45,6 @@ export function phonePosterArgs(r: PhonePosterRequest, dir: string): string[] {
   ];
 }
 
-/** TikTok's privacy level (a post's TikTok options) as PhonePoster's visibility. */
-export function visibilityOf(privacyLevel: string | undefined): PhonePosterRequest["visibility"] {
-  switch (privacyLevel) {
-    case "SELF_ONLY": return "private";
-    case "MUTUAL_FOLLOW_FRIENDS":
-    case "FOLLOWER_OF_CREATOR": return "friends";
-    default: return "public";
-  }
-}
-
 /**
  * Where PhonePoster usually is: the checkout beside this one (the dev app), then C:\src and the home folder. The
  * installed app's code sits in its resources folder, so "beside this one" is never right there.

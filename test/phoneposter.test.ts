@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { findPhonePoster, phonePosterArgs, postViaPhonePoster, visibilityOf, type PhonePosterExec, type PhonePosterRequest } from "../src/phoneposter.ts";
+import { findPhonePoster, phonePosterArgs, postViaPhonePoster, type PhonePosterExec, type PhonePosterRequest } from "../src/phoneposter.ts";
 import { tmp } from "./helpers.ts";
 
 /** A PhonePoster folder with its CLI in place (never run: the exec is faked). */
@@ -55,14 +55,6 @@ test("the arguments carry the video, platform, account, visibility, ref, --no-co
   assert.ok(args.includes("--no-comments"));
   assert.ok(args.includes("--json"));
   assert.ok(!phonePosterArgs(req(), "C:/pp").includes("--no-comments"));
-});
-
-test("visibilityOf maps TikTok's privacy levels", () => {
-  assert.equal(visibilityOf("PUBLIC_TO_EVERYONE"), "public");
-  assert.equal(visibilityOf("MUTUAL_FOLLOW_FRIENDS"), "friends");
-  assert.equal(visibilityOf("FOLLOWER_OF_CREATOR"), "friends");
-  assert.equal(visibilityOf("SELF_ONLY"), "private");
-  assert.equal(visibilityOf(undefined), "public");
 });
 
 test("PhonePoster's JSON result is returned as it is", async () => {
