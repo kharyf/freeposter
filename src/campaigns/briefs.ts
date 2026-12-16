@@ -387,7 +387,7 @@ export async function submitGameplayBrief(
     ...accountCaptionProblems(store, c.accountSetId, script.caption, script.title),
   ];
   if (problems.length) return fail([...new Set(problems)].join("; "));
-  const manifest = writeGameplayManifest({ kind: "pure-gameplay", footage: c.gameplay.footage, script: lines, voice });
+  const manifest = writeGameplayManifest({ kind: "pure-gameplay", footage: c.gameplay.footage, script: lines, voice, ...(c.gameplay.endCard ? { endCard: c.gameplay.endCard } : {}) });
   if (c.delivery) return c.delivery.hash === manifest.sha256 ? { ok: true, repeat: true } : fail(`task ${taskId} already has a delivery`);
   const early = checkSubmit(cs, t, taskId, token, manifest.sha256, now);
   if (early) return early;

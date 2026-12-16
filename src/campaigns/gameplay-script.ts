@@ -126,3 +126,46 @@ export async function writeGameplayScript(
   }
   throw new Error(`the script writer failed twice; problems:\n- ${problems.join("\n- ")}`);
 }
+
+// ---- a raw cut's caption: the video is silent gameplay, so only the caption and title are written ----
+
+export interface RawCaption { caption: string; title: string }
+
+export function checkRawCaption(s: RawCaption, choice: ScriptChoice): string[] {
+  const problems = checkSpoken([], { caption: String(s?.caption ?? ""), title: String(s?.title ?? ""), also: [] }, choice);
+  if (typeof s?.title !== "string" || !s.title.trim()) problems.push("the title is empty");
+  return problems;
+}
+
+const RAW_SCHEMA = {
+  type: "object",
+  properties: { caption: { type: "string" }, title: { type: "string" } },
+  required: ["caption", "title"],
+  additionalProperties: false,
+};
+
+const RAW_SYSTEM = `You write the caption and title for a short vertical video of real gameplay of a mobile game, played as it is: no voice, no narration, no cuts, only the game's own sound. The caption is what the post says under the video; the title is a short headline for it.
+Rules:
+- Open the caption with the hook when there is one; the angle may shape it.
+- The caption contains the CTA's link when it has one, and no other link; with no link, no link at all.
+- Don't describe anything a player wouldn't see in ordinary play.`;
+
+export async function writeRawCaption(deps: { ai: AiService }, choice: ScriptChoice, o: { instructions?: string; model?: string }): Promise<RawCaption> {
+  const { hook, angle, cta } = choice;
+  const brief = [
+    hook ? `Hook: ${hook.text}` : NO_HOOK,
+    angle ? `Angle: ${angle.text}` : "",
+    cta ? `CTA: ${cta.text}` : NO_CTA,
+    !cta ? "" : cta.url ? `CTA link: ${cta.url}` : "The CTA has no link; the caption contains no link.",
+    o.instructions?.trim() ? `The owner's instructions for this video:\n${o.instructions.trim()}` : "",
+  ].filter(Boolean).join("\n");
+  let prompt = `${brief}\n\nWrite the caption and title.`;
+  let problems: string[] = [];
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const s = await deps.ai.ask<RawCaption>("script", { system: RAW_SYSTEM, prompt, schema: RAW_SCHEMA, effort: "low" }, { model: o.model });
+    problems = checkRawCaption(s, choice);
+    if (!problems.length) return s;
+    prompt = `${brief}\n\nYour last caption had these problems:\n- ${problems.join("\n- ")}\n\nWrite the caption and title again and fix every one.`;
+  }
+  throw new Error(`the caption writer failed twice; problems:\n- ${problems.join("\n- ")}`);
+}

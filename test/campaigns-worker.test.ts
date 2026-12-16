@@ -2232,18 +2232,120 @@ const gpMoment = (n: number, usable = true): Moment => ({ id: `ab-${n}`, file: "
 const gpFile: FootageFile = { path: "C:/games/run1.mp4", sha256: "ab".repeat(32), durationSec: 9, width: 1080, height: 1920, hasAudio: true };
 function gameplaySetup(o: { usable?: boolean } = {}) {
   const resolved: string[][] = [];
-  const written: { quoted: string[]; instructions?: string }[] = [];
+  const written: { quoted: string[]; instructions?: string; targetSec?: number }[] = [];
+  const indexed: string[] = [];
+  const rawAsked: { instructions?: string }[] = [];
   const gameplay: CampaignWorkerDeps["gameplay"] = {
     resolve: async (pointers) => { resolved.push(pointers); return pointers.length ? [gpFile] : "no footage: add a line \"footage: <path>\" to the row or the campaign's Autorun instructions"; },
-    index: async (f) => ({ version: 1, sha256: f.sha256, durationSec: 9, moments: [0, 1, 2].map((n) => gpMoment(n, o.usable ?? true)), complete: true }),
+    index: async (f) => { indexed.push(f.path); return { version: 1, sha256: f.sha256, durationSec: 9, moments: [0, 1, 2].map((n) => gpMoment(n, o.usable ?? true)), complete: true }; },
+    writeRaw: async (_deps, _choice, w) => { rawAsked.push({ instructions: w.instructions }); return { caption: "Watch https://example.com/plan", title: "Raw" }; },
     write: async (_deps, _choice, _moments, w) => {
-      written.push({ quoted: w.quoted, instructions: w.instructions });
+      written.push({ quoted: w.quoted, instructions: w.instructions, targetSec: w.targetSec });
       return { lines: [{ text: "Stop scrolling and watch.", moment: "ab-0" }, { text: "Try it free today", moment: "ab-1", emphasis: "Free" }], caption: "Play https://example.com/plan", title: "Play" };
     },
   };
   const s = setup({ gameplay });
-  return { ...s, resolved, written };
+  return { ...s, resolved, written, indexed, rawAsked };
 }
+
+/** A real PNG for an end card. */
+function cardPng(): string {
+  return makeVideo(tmp(), "icon.png", ["-f", "lavfi", "-i", "color=c=red:s=64x64", "-frames:v", "1"]);
+}
+
+test("a raw Pure Gameplay row plays one file with its end card, captioned without a script or an index", async () => {
+  const s = gameplaySetup();
+  const icon = cardPng();
+  const id = tableCampaign(s, [tableRow(s, { style: PURE_GAMEPLAY_ID, sec: 30, text: "footage: C:/games/*.mp4\ncut: raw\nshow a whole round" })]);
+  s.cs.setAutorunInstructions(id, `end card: ${icon} | Game | Free on iOS`);
+  s.worker.materialize();
+  const [t] = s.cs.tasksOn(id, "2026-11-17");
+  await s.tick();
+  const done = s.cs.task(t.id)!;
+  assert.equal(done.state, "editing", done.error ?? "");
+  const m = readGameplayManifest(s.store.edit(done.editId!)!.sourcePath);
+  assert.equal(m.cut, "raw");
+  assert.deepEqual(m.raw, { file: gpFile.sha256, end: 9 });
+  assert.deepEqual(m.script.lines, []);
+  assert.equal(m.script.caption, "Watch https://example.com/plan");
+  assert.equal(m.endCard!.title, "Game");
+  assert.deepEqual(m.endCard!.lines, ["Free on iOS"]);
+  assert.equal(m.endCard!.imageSha256, await hashFile(icon));
+  assert.deepEqual(s.indexed, [], "a raw cut needs no footage index");
+  assert.deepEqual(s.written, [], "no script is written");
+  assert.match(s.rawAsked[0].instructions ?? "", /show a whole round/);
+  assert.doesNotMatch(s.rawAsked[0].instructions ?? "", /cut:|footage:|end card:/);
+  assert.equal((done.choices as unknown as TaskChoices).script!.caption, "Watch https://example.com/plan");
+});
+
+test("a narrated row with an end card writes its script for the row's length less the card", async () => {
+  const s = gameplaySetup();
+  const id = tableCampaign(s, [tableRow(s, { style: PURE_GAMEPLAY_ID, sec: 30, text: `footage: C:/games/run1.mp4\nend card: ${cardPng()} | Game` })]);
+  s.worker.materialize();
+  const [t] = s.cs.tasksOn(id, "2026-11-17");
+  await s.tick();
+  assert.equal(s.cs.task(t.id)!.state, "editing", s.cs.task(t.id)!.error ?? "");
+  assert.equal(s.written[0].targetSec, 27.5);
+  assert.doesNotMatch(s.written[0].instructions ?? "", /end card:/);
+  assert.equal(readGameplayManifest(s.store.edit(s.cs.task(t.id)!.editId!)!.sourcePath).endCard!.title, "Game");
+});
+
+test("an end card whose image is missing fails the task before any footage is indexed or AI asked", async () => {
+  const s = gameplaySetup();
+  const id = tableCampaign(s, [tableRow(s, { style: PURE_GAMEPLAY_ID, text: "footage: C:/games/run1.mp4\nend card: C:/nowhere/icon.png | Game" })]);
+  s.worker.materialize();
+  const [t] = s.cs.tasksOn(id, "2026-11-17");
+  await s.tick();
+  assert.equal(s.cs.task(t.id)!.state, "failed");
+  assert.equal(s.cs.task(t.id)!.error, "end card image C:/nowhere/icon.png doesn't exist");
+  assert.deepEqual(s.indexed, []);
+  assert.deepEqual(s.written, []);
+});
+
+test("a malformed end card or an unknown cut fails the task saying what's wrong", async () => {
+  const s = gameplaySetup();
+  const id = tableCampaign(s, [
+    tableRow(s, { id: 1, style: PURE_GAMEPLAY_ID, text: "footage: C:/games/run1.mp4\nend card: icon.png" }),
+    tableRow(s, { id: 2, style: PURE_GAMEPLAY_ID, time: "10:00", text: "footage: C:/games/run1.mp4\ncut: jumpy" }),
+  ]);
+  s.worker.materialize();
+  const [a, b] = s.cs.tasksOn(id, "2026-11-17");
+  await s.tick();
+  assert.match(s.cs.task(a.id)!.error ?? "", /end card needs an image and a name/);
+  assert.equal(s.cs.task(b.id)!.error, "cut must be raw or narrated");
+});
+
+test("a raw cut on an Agent row fails: there's no script for an agent to write", async () => {
+  const s = gameplaySetup();
+  const id = tableCampaign(s, [tableRow(s, { origin: "agent", style: PURE_GAMEPLAY_ID, model: "claude:claude-opus-5-5", text: "footage: C:/games/run1.mp4\ncut: raw" })]);
+  s.worker.materialize();
+  const [t] = s.cs.tasksOn(id, "2026-11-17");
+  await s.tick();
+  assert.equal(s.cs.task(t.id)!.state, "failed");
+  assert.equal(s.cs.task(t.id)!.error, "a raw cut has no script for an agent to write: make it a Create row");
+  assert.deepEqual(openBriefs(s.cs, s.clock.now), []);
+});
+
+test("an Agent row's end card shortens its brief and travels into its manifest", async () => {
+  const s = gameplaySetup();
+  const id = tableCampaign(s, [tableRow(s, { origin: "agent", style: PURE_GAMEPLAY_ID, model: "claude:claude-opus-5-5", sec: 30, text: `footage: C:/games/run1.mp4\nend card: ${cardPng()} | Game` })]);
+  s.worker.materialize();
+  const [t0] = s.cs.tasksOn(id, "2026-11-17");
+  await s.tick();
+  const t = s.cs.task(t0.id)!;
+  assert.equal(t.state, "awaiting_agent", t.error ?? "");
+  const b = (t.choices as unknown as TaskChoices).brief!;
+  assert.equal(b.sec, 27.5);
+  assert.doesNotMatch(b.instructions ?? "", /end card:/);
+  const claim = claimBrief(s.cs, t.id, "agent", s.clock.now);
+  assert.ok(claim.ok);
+  const words = (n: number) => Array.from({ length: n }, () => "jump").join(" ");
+  const script = { lines: [{ text: `Stop scrolling and watch. ${words(30)}`, moment: "ab-0" }, { text: `${words(30)} Try it free today`, moment: "ab-1", emphasis: "Free" }], caption: "Play https://example.com/plan", title: "Play" };
+  const r = await submitGameplayBrief(s.store, s.cs, t.id, claim.token, script, s.clock.now);
+  assert.ok(r.ok, JSON.stringify(r));
+  const delivered = (s.cs.task(t.id)!.choices as unknown as TaskChoices).delivery!;
+  assert.equal(readGameplayManifest(delivered.path).endCard!.title, "Game");
+});
 
 test("a Pure Gameplay Create row is made from its footage: no WanGP voice, music or production", async () => {
   const s = gameplaySetup();

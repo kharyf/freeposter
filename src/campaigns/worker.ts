@@ -42,6 +42,7 @@ import { dayKey, lineTime, localAt, parseDay } from "./time.ts";
 import type { Production, ProductionStore } from "../produce/store.ts";
 import { generateMusic, generateSpeech } from "../produce/wan-audio.ts";
 import { hashFile } from "../review/media.ts";
+import { probe } from "../media.ts";
 import { photoSlideshow, soundPath } from "../sounds.ts";
 import type { ReviewRequest, ReviewService, Subject } from "../review/service.ts";
 import { planRetirements, type Retirement } from "./remake.ts";
@@ -50,10 +51,12 @@ import { CLAUDE_LEAD_HOURS, GAMEPLAY_LOOK, MAX_BRIEF_OFFERS, REVIEW_BUFFER_MINUT
 import { AGENT_NAME, agentFor } from "./launcher.ts";
 import { lookByKey, type Look } from "./looks.ts";
 import { buildGeneratedProduction, writeScript, type Script } from "./script.ts";
-import { writeGameplayScript, type GameplayScript } from "./gameplay-script.ts";
-import { parseDirectives, pointersFor, resolveFootage, type Directives, type FootageFile } from "../edit/gameplay/directives.ts";
+import { writeGameplayScript, writeRawCaption, type GameplayScript } from "./gameplay-script.ts";
+import { endCardFor, parseDirectives, pointersFor, resolveFootage, type Directives, type FootageFile } from "../edit/gameplay/directives.ts";
 import { indexFootage, usableMoments, type Moment } from "../edit/gameplay/footage-index.ts";
-import { readGameplayManifest, writeGameplayManifest } from "../edit/gameplay/manifest.ts";
+import { readGameplayManifest, writeGameplayManifest, type ManifestEndCard } from "../edit/gameplay/manifest.ts";
+import { pickRawFile, rawLength } from "../edit/gameplay/raw.ts";
+import { END_CARD_SEC } from "../edit/gameplay/render.ts";
 import { allowedVoices, pickVoice } from "../edit/gameplay/voices.ts";
 import { PURE_GAMEPLAY_ID } from "../edit/settings.ts";
 import { DAYS, type MakeInstruction, type Pick as ValuePick, type PostInstruction } from "./spec.ts";
@@ -88,7 +91,7 @@ export interface CampaignWorkerDeps {
   /** the GPU lane a drawing waits for (the production worker's); default: none, it runs at once */
   gpu?: <T>(fn: () => Promise<T>, o: { signal: AbortSignal }) => Promise<T>;
   /** Pure Gameplay's footage, index and script writer (stand-ins in tests) */
-  gameplay?: { resolve?: typeof resolveFootage; index?: typeof indexFootage; write?: typeof writeGameplayScript };
+  gameplay?: { resolve?: typeof resolveFootage; index?: typeof indexFootage; write?: typeof writeGameplayScript; writeRaw?: typeof writeRawCaption };
 }
 
 /** A task's resolved instruction, frozen when it was made. */
@@ -114,7 +117,7 @@ export interface TaskChoices {
   /** a Pure Gameplay video's redo: the user's note, given to its script writer (or its agent) next time */
   redoNote?: string;
   /** a Pure Gameplay row's footage and voice, fixed when its script was written (or its brief went out) */
-  gameplay?: { footage: FootageFile[]; voice: string; brief?: GameplayBrief };
+  gameplay?: { footage: FootageFile[]; voice: string; brief?: GameplayBrief; endCard?: ManifestEndCard | null };
   voiceover?: string;
   music?: string;
   /** a post line: the kept task whose video it posts */
@@ -287,7 +290,10 @@ export class CampaignWorker {
     this.photoStyles = deps.photoStyles ?? null;
     this.draw = deps.drawImage ?? ((prompt, out, o) => drawImage(prompt, out, o));
     this.gpu = deps.gpu ?? ((fn) => fn());
-    this.gameplay = { resolve: deps.gameplay?.resolve ?? resolveFootage, index: deps.gameplay?.index ?? indexFootage, write: deps.gameplay?.write ?? writeGameplayScript };
+    this.gameplay = {
+      resolve: deps.gameplay?.resolve ?? resolveFootage, index: deps.gameplay?.index ?? indexFootage,
+      write: deps.gameplay?.write ?? writeGameplayScript, writeRaw: deps.gameplay?.writeRaw ?? writeRawCaption,
+    };
     this.dir = deps.dir ?? join(dataDir, "campaigns");
     this.reviews.ownedByCampaign = (s) => this.owns(s);
     this.reviews.agentFilm = (r) => this.agentFilmReview(r.id);
@@ -657,10 +663,11 @@ export class CampaignWorker {
 
   /**
    * A Pure Gameplay task's footage (from its row's "footage:" lines, else its campaign's Autorun instructions), voice
-   * (its "voice:" line, else the Autorun one, else the default; it must be allowed) and usable moments, each file
-   * indexed once. Null: the task failed, with why.
+   * (its "voice:" line, else the Autorun one, else the default; it must be allowed), cut ("cut: raw" on the row only),
+   * end card (the row's "end card:" line, else the Autorun one; its image read and fixed by sha256) and usable moments,
+   * each file indexed once (a raw cut needs none). Null: the task failed, with why.
    */
-  private async prepareGameplay(id: number): Promise<{ footage: FootageFile[]; voice: string; moments: Moment[]; directives: Directives } | null> {
+  private async prepareGameplay(id: number): Promise<{ footage: FootageFile[]; voice: string; moments: Moment[]; directives: Directives; raw: boolean; endCard: ManifestEndCard | null } | null> {
     const t = this.campaigns.task(id)!;
     const c = this.choices(id);
     const text = c.instruction.kind === "make" ? c.instruction.instructions ?? "" : "";
@@ -668,20 +675,43 @@ export class CampaignWorker {
     const directives = parseDirectives(text);
     let voice: string;
     try { voice = pickVoice(this.store, directives.voice ?? parseDirectives(autorun).voice); } catch (err) { this.fail(id, (err as Error).message); return null; }
+    if (directives.cut !== null && directives.cut !== "raw" && directives.cut !== "narrated") { this.fail(id, "cut must be raw or narrated"); return null; }
+    const raw = directives.cut === "raw";
+    const endCard = await this.readEndCard(endCardFor(text, autorun));
+    if (typeof endCard === "string") { this.fail(id, endCard); return null; }
     const footage = await this.gameplay.resolve(pointersFor(text, autorun));
     if (typeof footage === "string") { this.fail(id, footage); return null; }
+    if (raw) return { footage, voice, moments: [], directives, raw, endCard };
     log({ id }, `indexing ${footage.length} footage ${footage.length === 1 ? "file" : "files"}`);
     const indexes = [];
     for (const f of footage) indexes.push(await this.gameplay.index(f));
     const moments = usableMoments(indexes);
     if (!moments.length) { this.fail(id, "no usable gameplay in the footage"); return null; }
-    return { footage, voice, moments, directives };
+    return { footage, voice, moments, directives, raw, endCard };
+  }
+
+  /** An end card's image checked and fixed by its sha256; or why it can't be used. */
+  private async readEndCard(card: ReturnType<typeof endCardFor>): Promise<ManifestEndCard | string | null> {
+    if (card === null || typeof card === "string") return card;
+    if (!existsSync(card.image) || !statSync(card.image).isFile()) return `end card image ${card.image} doesn't exist`;
+    try {
+      const info = await probe(card.image);
+      if (!info.width || !info.height) throw new Error("no picture");
+    } catch { return `end card image ${card.image} isn't an image ffmpeg can read`; }
+    return { ...card, imageSha256: await hashFile(card.image) };
+  }
+
+  /** A Pure Gameplay script's target length: the row's, less the end card's. */
+  private gameplayTarget(c: TaskChoices, endCard: ManifestEndCard | null): number | undefined {
+    const sec = c.instruction.kind === "make" ? c.instruction.sec ?? undefined : undefined;
+    return sec === undefined || !endCard ? sec : sec - END_CARD_SEC;
   }
 
   /** A Pure Gameplay Create row: footage indexed, script written from it, then its edit speaks and cuts it. */
   private async makeGameplay(id: number) {
     const prep = await this.prepareGameplay(id);
     if (!prep) return;
+    if (prep.raw) return this.makeRawGameplay(id, prep);
     const c = this.choices(id);
     // A script written before is kept only while every moment it names is still in the footage (a re-exported
     // recording has new moments, so it's written again).
@@ -690,7 +720,7 @@ export class CampaignWorker {
     if (!script) {
       if (!this.ai) throw new Error("no AI provider is set up to write the script");
       log({ id }, "writing the gameplay script");
-      const targetSec = c.instruction.kind === "make" ? c.instruction.sec ?? undefined : undefined;
+      const targetSec = this.gameplayTarget(c, prep.endCard);
       const written = await this.withRowModels(id, c, (model) => this.gameplay.write({ ai: this.ai! }, { hook: c.hook ?? null, angle: c.angle ?? null, cta: c.cta ?? null }, prep.moments,
         { targetSec, instructions: [prep.directives.rest, c.redoNote ? `Redo: ${c.redoNote}` : ""].filter(Boolean).join("\n"), quoted: prep.directives.quoted, model }));
       if (!written) return;
@@ -702,14 +732,44 @@ export class CampaignWorker {
         ...(written.note ? { notes: [...(this.choices(id).notes ?? []), written.note] } : {}),
       });
     }
-    await this.startGameplayEdit(id, { footage: prep.footage, voice: prep.voice }, script);
+    await this.startGameplayEdit(id, { footage: prep.footage, voice: prep.voice, endCard: prep.endCard }, script);
   }
 
-  /** The Pure Gameplay edit of a written script. */
-  private async startGameplayEdit(id: number, g: { footage: FootageFile[]; voice: string }, script: GameplayScript) {
+  /**
+   * A raw Pure Gameplay Create row: one footage file (picked by the task's id) from its start, for the row's length
+   * less the card; only its caption and title are written. Kept on retry like a script.
+   */
+  private async makeRawGameplay(id: number, prep: { footage: FootageFile[]; voice: string; directives: Directives; endCard: ManifestEndCard | null }) {
+    const c = this.choices(id);
+    const file = pickRawFile(prep.footage, id);
+    const sec = c.instruction.kind === "make" ? c.instruction.sec ?? Infinity : Infinity;
+    const end = rawLength(file, sec, prep.endCard !== null);
+    let script = c.gameplayScript?.lines.length === 0 ? c.gameplayScript : undefined;
+    if (!script) {
+      if (!this.ai) throw new Error("no AI provider is set up to write the caption");
+      log({ id }, "writing the raw cut's caption");
+      const written = await this.withRowModels(id, c, (model) => this.gameplay.writeRaw({ ai: this.ai! }, { hook: c.hook ?? null, angle: c.angle ?? null, cta: c.cta ?? null },
+        { instructions: [prep.directives.rest, c.redoNote ? `Redo: ${c.redoNote}` : ""].filter(Boolean).join("\n"), model }));
+      if (!written) return;
+      if (this.replaced(id)) return;
+      script = { lines: [], caption: written.value.caption, title: written.value.title };
+      this.setChoices(id, {
+        gameplayScript: script,
+        script: { lines: [], shots: [], caption: script.caption, title: script.title, musicPrompt: "" },
+        ...(written.note ? { notes: [...(this.choices(id).notes ?? []), written.note] } : {}),
+      });
+    }
+    await this.startGameplayEdit(id, { footage: prep.footage, voice: prep.voice, endCard: prep.endCard }, script, { file: file.sha256, end });
+  }
+
+  /** The Pure Gameplay edit of a written script (or a raw cut's caption, with the stretch it plays). */
+  private async startGameplayEdit(id: number, g: { footage: FootageFile[]; voice: string; endCard: ManifestEndCard | null }, script: GameplayScript, raw?: { file: string; end: number }) {
     const style = styleById(this.store, this.choices(id).style);
     if (!style) return this.fail(id, "the Pure Gameplay style is missing");
-    const source = writeGameplayManifest({ kind: "pure-gameplay", footage: g.footage, script, voice: g.voice });
+    const source = writeGameplayManifest({
+      kind: "pure-gameplay", footage: g.footage, script, voice: g.voice,
+      ...(raw ? { cut: "raw" as const, raw } : {}), ...(g.endCard ? { endCard: g.endCard } : {}),
+    });
     if (this.replaced(id)) return;
     const edit = this.store.createEdit(source.path, source.sha256, style.settings);
     this.setChoices(id, { gameplay: g });
@@ -954,14 +1014,17 @@ export class CampaignWorker {
   private async offerGameplayBrief(id: number, postAt: number | null) {
     const prep = await this.prepareGameplay(id);
     if (!prep) return;
+    if (prep.raw) return this.fail(id, "a raw cut has no script for an agent to write: make it a Create row");
     if (this.replaced(id)) return;
     const gameplay: GameplayBrief = {
       moments: prep.moments.map((m) => ({ id: m.id, what: m.what, tags: m.tags, intensity: m.intensity })),
       voices: allowedVoices(this.store).voices, defaultVoice: prep.voice, quoted: prep.directives.quoted,
     };
-    this.setChoices(id, { gameplay: { footage: prep.footage, voice: prep.voice, brief: gameplay } });
+    this.setChoices(id, { gameplay: { footage: prep.footage, voice: prep.voice, brief: gameplay, endCard: prep.endCard } });
     const c = this.choices(id);
     const brief = buildBrief(this.store, c, GAMEPLAY_LOOK, postAt, this.now());
+    // The card fits inside the row's length: the agent's script (and its check on submit) aims for what's left.
+    if (prep.endCard && brief.sec !== null) brief.sec = brief.sec - END_CARD_SEC;
     if (c.redoNote) brief.instructions = [brief.instructions, `Redo: ${c.redoNote}`].filter(Boolean).join("\n");
     this.sendBrief(this.campaigns.task(id)!, c, brief, GAMEPLAY_LOOK.name);
   }

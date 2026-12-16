@@ -2,7 +2,8 @@ import "./isolated-home.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { AiService } from "../src/ai/router.ts";
-import { checkGameplayScript, writeGameplayScript, type GameplayScript } from "../src/campaigns/gameplay-script.ts";
+import { checkGameplayScript, checkRawCaption, writeGameplayScript, writeRawCaption, type GameplayScript } from "../src/campaigns/gameplay-script.ts";
+import { CAMPAIGN_INSTRUCTIONS } from "../src/campaigns/mcp-tools.ts";
 import type { ScriptChoice } from "../src/campaigns/script.ts";
 import type { LibraryEntry } from "../src/campaigns/store.ts";
 import type { Moment } from "../src/edit/gameplay/footage-index.ts";
@@ -81,4 +82,26 @@ test("writeGameplayScript asks again with the problems and returns the fixed scr
   assert.deepEqual(s, good());
   assert.match(prompts[0], /m-0 \| moment m-0 \| jump \| 5/);
   assert.match(prompts[1], /names moment nope/);
+});
+
+test("a raw cut's caption must carry the CTA's link and no other, and have a title", () => {
+  assert.ok(checkRawCaption({ caption: "Play now", title: "t" }, choice).includes("the caption must contain the link https://bumplz.app"));
+  assert.ok(checkRawCaption({ caption: "Play https://bumplz.app", title: " " }, choice).includes("the title is empty"));
+  assert.deepEqual(checkRawCaption({ caption: "Play https://bumplz.app", title: "Bumplz" }, choice), []);
+});
+
+test("writeRawCaption asks for a caption for silent gameplay, and once more with what was wrong", async () => {
+  const prompts: string[] = [];
+  const answers = [{ caption: "no link", title: "t" }, { caption: "Play https://bumplz.app", title: "Bumplz" }];
+  const ai = { ask: async (job: string, q: { system: string; prompt: string }) => { assert.equal(job, "script"); prompts.push(q.prompt); assert.match(q.system, /no voice/); return answers[prompts.length - 1]; } } as unknown as AiService;
+  const r = await writeRawCaption({ ai }, choice, { instructions: "keep it short" });
+  assert.deepEqual(r, answers[1]);
+  assert.match(prompts[0], /keep it short/);
+  assert.match(prompts[1], /the caption must contain the link https:\/\/bumplz\.app/);
+});
+
+test("the campaign instructions tell agents about raw cuts, end cards and wildcards", () => {
+  assert.match(CAMPAIGN_INSTRUCTIONS, /cut: raw/);
+  assert.match(CAMPAIGN_INSTRUCTIONS, /end card: <image> \| <name> \| <line>/);
+  assert.match(CAMPAIGN_INSTRUCTIONS, /\*/);
 });
