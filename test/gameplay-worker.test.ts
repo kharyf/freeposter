@@ -1,7 +1,7 @@
 import "./isolated-home.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { copyFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { isManifestSource } from "../src/edit/create.ts";
@@ -13,6 +13,7 @@ import { PURE_GAMEPLAY_ID } from "../src/edit/settings.ts";
 import { styleById } from "../src/edit/styles.ts";
 import { EditWorker } from "../src/edit/worker.ts";
 import { probe } from "../src/media.ts";
+import { hashFile } from "../src/review/media.ts";
 import { newStore, tmp, verticalSilent } from "./helpers.ts";
 
 const FIX = join(import.meta.dirname, "fixtures", "voicestudio");
@@ -136,4 +137,63 @@ test("a different end card image makes a different manifest", async () => {
   const b = writeGameplayManifest({ ...manifest, endCard: { ...card, imageSha256: "b".repeat(64) } });
   assert.notEqual(a.sha256, b.sha256);
   assert.deepEqual(readGameplayManifest(a.path).endCard, { ...card, imageSha256: "a".repeat(64) });
+});
+
+/** A red PNG for an end card, and its sha256. */
+async function cardImage() {
+  const path = join(tmp(), "icon.png");
+  execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "color=c=red:s=64x64", "-frames:v", "1", path]);
+  return { image: path, title: "Game", lines: ["Free on iOS"], imageSha256: await hashFile(path) };
+}
+const refuse = (what: string) => async () => { throw new Error(`${what} was called`); };
+/** Ticks until `id` has run: setup() queues an edit of its own first. */
+async function runEdit(w: EditWorker, store: ReturnType<typeof newStore>, id: number) {
+  for (let i = 0; i < 3 && ["queued", "editing", "transcribing"].includes(store.edit(id)!.state); i++) await w.tick();
+  return store.edit(id)!;
+}
+
+test("a raw edit plays one footage file with no voice and no transcript, then its card", async () => {
+  const { store, manifest } = await setup();
+  const endCard = await cardImage();
+  const raw: GameplayManifest = { ...manifest, cut: "raw", raw: { file: manifest.footage[0].sha256, end: 5 }, script: { lines: [], caption: "c", title: "t" }, endCard };
+  const source = writeGameplayManifest(raw);
+  const edit = store.createEdit(source.path, source.sha256, styleById(store, PURE_GAMEPLAY_ID)!.settings);
+  const w = new EditWorker(store, { dir: tmp(), findLyrics: async () => [], transcribe: refuse("transcribe"), gameplay: { run: refuse("VoiceStudio"), speak: refuse("speak") } });
+  const done = await runEdit(w, store, edit.id);
+  assert.equal(done.state, "ready", done.error ?? "");
+  const p = await probe(done.outputPath!);
+  assert.ok(Math.abs(p.durationSec - 7.5) < 0.1, `5 s of footage and a 2.5 s card, got ${p.durationSec}`);
+  assert.deepEqual(JSON.parse(readFileSync(done.transcriptPath!, "utf8")).words, []);
+});
+
+test("a raw edit without a card is just the footage", async () => {
+  const { store, manifest } = await setup();
+  const source = writeGameplayManifest({ ...manifest, cut: "raw", raw: { file: manifest.footage[0].sha256, end: 4 }, script: { lines: [], caption: "c", title: "t" } });
+  const edit = store.createEdit(source.path, source.sha256, styleById(store, PURE_GAMEPLAY_ID)!.settings);
+  const done = await runEdit(new EditWorker(store, { dir: tmp(), findLyrics: async () => [], transcribe: refuse("transcribe"), gameplay: { run: refuse("VoiceStudio"), speak: refuse("speak") } }), store, edit.id);
+  assert.equal(done.state, "ready", done.error ?? "");
+  assert.ok(Math.abs((await probe(done.outputPath!)).durationSec - 4) < 0.1);
+});
+
+test("a narrated edit with a card runs the voice's length plus the card", async () => {
+  const { store, manifest } = await setup();
+  const source = writeGameplayManifest({ ...manifest, endCard: await cardImage() });
+  const edit = store.createEdit(source.path, source.sha256, styleById(store, PURE_GAMEPLAY_ID)!.settings);
+  const done = await runEdit(worker(store, { run: fixtureRun(), speak: fakeSpeak().speak }), store, edit.id);
+  assert.equal(done.state, "ready", done.error ?? "");
+  const expected = 16 / 15 + 0.15 + 23 / 15 + 2.5;
+  assert.ok(Math.abs((await probe(done.outputPath!)).durationSec - expected) < 0.2, `about ${expected.toFixed(2)} s`);
+});
+
+test("an end card image replaced after planning fails the edit", async () => {
+  const { store, manifest } = await setup();
+  const endCard = await cardImage();
+  const source = writeGameplayManifest({ ...manifest, endCard });
+  const edit = store.createEdit(source.path, source.sha256, styleById(store, PURE_GAMEPLAY_ID)!.settings);
+  const other = join(tmp(), "other.png");
+  execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "color=c=blue:s=64x64", "-frames:v", "1", other]);
+  copyFileSync(other, endCard.image);
+  const failed = await runEdit(worker(store, { run: fixtureRun(), speak: fakeSpeak().speak }), store, edit.id);
+  assert.equal(failed.state, "failed");
+  assert.equal(failed.error, `end card image ${endCard.image} changed since the video was planned`);
 });

@@ -1,5 +1,6 @@
-// Making a Pure Gameplay edit from its manifest: check the footage is what was planned, check VoiceStudio and
-// KittenTTS, speak every line at 150% pace, time the words with Whisper, plan the shots and render. Every failure
+// Making a Pure Gameplay edit from its manifest: check the footage (and end card image) is what was planned, check
+// VoiceStudio and KittenTTS, speak every line at 150% pace, time the words with Whisper, plan the shots and render,
+// ending on the card when there is one. A raw cut skips the voice and Whisper: one file from its start, full frame. Every failure
 // names its cause; nothing falls back to another voice or to footage that wasn't planned.
 import { existsSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -10,8 +11,9 @@ import { runFfmpeg } from "../render.ts";
 import type { Transcript } from "../transcribe.ts";
 import { indexFootage, type FootageIndex } from "./footage-index.ts";
 import { readGameplayManifest } from "./manifest.ts";
-import { cardsAss, renderGameplay } from "./render.ts";
-import { planShots, type TimedLine } from "./shots.ts";
+import { cardsAss, END_CARD_SEC, endCardAss, renderGameplay } from "./render.ts";
+import { planShots, type Shot, type TimedLine } from "./shots.ts";
+import type { GameplayManifest } from "./manifest.ts";
 import { kittenReady, speakLine, vsStatus, type RunCli } from "./voicestudio.ts";
 
 /** The pause between spoken lines. */
@@ -56,6 +58,11 @@ export async function makeGameplayEdit(
     if (!existsSync(f.path)) throw new Error(`footage ${f.path} is gone`);
     if (await hashFile(f.path) !== f.sha256) throw new Error(`footage ${f.path} changed since the video was planned`);
   }
+  const card = m.endCard ?? null;
+  if (card && (!existsSync(card.image) || await hashFile(card.image) !== card.imageSha256)) {
+    throw new Error(`end card image ${card.image} changed since the video was planned`);
+  }
+  if ((m.cut ?? "narrated") === "raw") return makeRawEdit(m, e.key, o);
   const status = await vsStatus(deps.run, { start: true, signal: o.signal });
   if (!("url" in status)) throw new Error(status.problem);
   const ready = await kittenReady(deps.run);
@@ -66,6 +73,7 @@ export async function makeGameplayEdit(
   const voicePath = join(o.dir, `${e.key}.voice.wav`);
   const captions = join(o.dir, `${e.key}.captions.ass`);
   const cards = join(o.dir, `${e.key}.cards.ass`);
+  const endAss = join(o.dir, `${e.key}.endcard.ass`);
   try {
     // 0-0.2: the voice, one line at a time.
     const timed: TimedLine[] = [];
@@ -101,10 +109,39 @@ export async function makeGameplayEdit(
     const { durationSec } = await renderGameplay({
       shots, files: Object.fromEntries(m.footage.map((f) => [f.sha256, f])), voicePath,
       captionsAss: transcript.words.length ? captions : null, cardsAss: cardList.length ? cards : null,
+      endCard: endCardFor(m, shots, endAss),
       outPath: outputPath, signal: o.signal, onProgress: (f) => o.progress(0.3 + 0.7 * f),
     });
     return { outputPath, durationSec, transcriptPath };
   } finally {
-    for (const f of [...temp, voicePath, captions, cards]) try { unlinkSync(f); } catch {}
+    for (const f of [...temp, voicePath, captions, cards, endAss]) try { unlinkSync(f); } catch {}
+  }
+}
+
+/** The manifest's end card, its text written to `assPath` to show after the shots; null when it has none. */
+function endCardFor(m: GameplayManifest, shots: Shot[], assPath: string) {
+  if (!m.endCard) return null;
+  const from = shots[shots.length - 1].outEnd;
+  writeFileSync(assPath, endCardAss(m.endCard, from, from + END_CARD_SEC));
+  return { imagePath: m.endCard.image, assPath, sec: END_CARD_SEC };
+}
+
+/** A raw cut: its one file from the start to `raw.end`, full frame, its own sound, no voice, captions or cards. */
+async function makeRawEdit(m: GameplayManifest, key: string, o: { dir: string; signal?: AbortSignal; progress: (f: number) => void }) {
+  const raw = m.raw!;
+  const shots: Shot[] = [{ file: raw.file, srcStart: 0, srcEnd: raw.end, outStart: 0, outEnd: raw.end, focusX: 0.5, wide: false }];
+  const transcriptPath = join(o.dir, `${key}.words.json`);
+  writeFileSync(transcriptPath, JSON.stringify({ words: [], language: null }));
+  const endAss = join(o.dir, `${key}.endcard.ass`);
+  try {
+    const outputPath = join(o.dir, `${key}.mp4`);
+    const { durationSec } = await renderGameplay({
+      shots, files: Object.fromEntries(m.footage.map((f) => [f.sha256, f])), voicePath: null, fill: true,
+      captionsAss: null, cardsAss: null, endCard: endCardFor(m, shots, endAss),
+      outPath: outputPath, signal: o.signal, onProgress: o.progress,
+    });
+    return { outputPath, durationSec, transcriptPath };
+  } finally {
+    try { unlinkSync(endAss); } catch {}
   }
 }
