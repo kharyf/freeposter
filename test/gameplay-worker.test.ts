@@ -105,3 +105,35 @@ test("VoiceStudio not answering fails the edit with its reason", async () => {
   assert.equal(failed.state, "failed");
   assert.match(failed.error ?? "", /VoiceStudio isn't answering/);
 });
+
+test("a manifest from before raw cuts and end cards reads as narrated with no card", async () => {
+  const { source } = await setup();
+  const m = readGameplayManifest(source.path);
+  assert.equal(m.cut ?? "narrated", "narrated");
+  assert.equal(m.endCard ?? null, null);
+});
+
+test("a raw manifest round-trips with no lines; one naming footage it doesn't carry is incomplete", async () => {
+  const { manifest } = await setup();
+  const raw: GameplayManifest = { ...manifest, cut: "raw", raw: { file: manifest.footage[0].sha256, end: 5 }, script: { lines: [], caption: "c https://x.com", title: "t" } };
+  assert.deepEqual(readGameplayManifest(writeGameplayManifest(raw).path), raw);
+  const stray = writeGameplayManifest({ ...raw, raw: { file: "f".repeat(64), end: 5 } });
+  assert.throws(() => readGameplayManifest(stray.path), /the Pure Gameplay manifest is incomplete/);
+  const noEnd = writeGameplayManifest({ ...raw, raw: { file: manifest.footage[0].sha256, end: 0 } });
+  assert.throws(() => readGameplayManifest(noEnd.path), /the Pure Gameplay manifest is incomplete/);
+});
+
+test("a narrated manifest with no lines is incomplete", async () => {
+  const { manifest } = await setup();
+  const empty = writeGameplayManifest({ ...manifest, script: { lines: [], caption: "c", title: "t" } });
+  assert.throws(() => readGameplayManifest(empty.path), /the Pure Gameplay manifest is incomplete/);
+});
+
+test("a different end card image makes a different manifest", async () => {
+  const { manifest } = await setup();
+  const card = { image: "C:/i.png", title: "N", lines: ["Free"] };
+  const a = writeGameplayManifest({ ...manifest, endCard: { ...card, imageSha256: "a".repeat(64) } });
+  const b = writeGameplayManifest({ ...manifest, endCard: { ...card, imageSha256: "b".repeat(64) } });
+  assert.notEqual(a.sha256, b.sha256);
+  assert.deepEqual(readGameplayManifest(a.path).endCard, { ...card, imageSha256: "a".repeat(64) });
+});
