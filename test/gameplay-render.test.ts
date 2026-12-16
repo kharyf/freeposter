@@ -1,14 +1,14 @@
 import "./isolated-home.ts";
 import assert from "node:assert/strict";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { resolveFootage, type FootageFile } from "../src/edit/gameplay/directives.ts";
-import { cardsAss, renderGameplay, shotInputs } from "../src/edit/gameplay/render.ts";
+import { buildGameplayGraph, cardsAss, END_CARD_SEC, endCardAss, renderGameplay, shotInputs } from "../src/edit/gameplay/render.ts";
 import type { Shot } from "../src/edit/gameplay/shots.ts";
 import { probe } from "../src/media.ts";
 import { buildAss } from "../src/edit/captions.ts";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { makeVideo, tmp, verticalSilent } from "./helpers.ts";
 
 /** The colour at (x, y) of the frame at t, read from a 2x2 block (yuv420p can't be cropped to one pixel). */
@@ -120,4 +120,63 @@ test("out-of-order shots show the right part of the footage", async () => {
   const [r2, , b2] = pixelAt(out, 2.2, 540, 960);
   assert.ok(b1 > 180 && r1 < 80, `blue first, got ${[r1, b1]}`);
   assert.ok(r2 > 180 && b2 < 80, `red second, got ${[r2, b2]}`);
+});
+
+test("a narrated render with no end card builds the same graph as before end cards", () => {
+  const a: FootageFile = { path: "C:/g/wide.mp4", sha256: "a1", durationSec: 60, width: 1920, height: 1080, hasAudio: true };
+  const b: FootageFile = { path: "C:/g/tall.mp4", sha256: "b2", durationSec: 60, width: 1080, height: 1920, hasAudio: false };
+  const g = buildGameplayGraph({
+    shots: [{ file: "a1", srcStart: 4, srcEnd: 6, outStart: 0, outEnd: 2, focusX: 0.3, wide: false }, { file: "b2", srcStart: 1, srcEnd: 2.5, outStart: 2, outEnd: 3.5, focusX: 0.5, wide: false }],
+    files: { a1: a, b2: b }, voicePath: "C:/v/voice.wav", captionsAss: "C:/c/captions.ass", cardsAss: null,
+  });
+  assert.deepEqual(g, JSON.parse(readFileSync(join(import.meta.dirname, "fixtures", "gameplay-graph-narrated.json"), "utf8")));
+});
+
+test("endCardAss shows the name and each line for the card's time, above the platform buttons, escaped", () => {
+  assert.equal(END_CARD_SEC, 2.5);
+  const ass = endCardAss({ title: "A{b}", lines: ["Free on iOS", "x.com"] }, 10, 12.5);
+  const dialogues = ass.split("\n").filter((l) => l.startsWith("Dialogue:"));
+  assert.equal(dialogues.length, 3);
+  for (const d of dialogues) assert.match(d, /0:00:10\.00,0:00:12\.50/);
+  assert.match(ass, /A｛b｝/);
+  assert.match(ass, /Free on iOS/);
+  const ys = [...ass.matchAll(/\\pos\(\d+,(\d+)\)/g)].map((m) => Number(m[1]));
+  assert.equal(ys.length, 3);
+  for (const y of ys) assert.ok(y < 1536, `y ${y} is above the bottom fifth`);
+});
+
+test("an end card holds the last frame, blurred, with the image and text, after the shots", async () => {
+  const dir = tmp();
+  const tall = await file(verticalSilent(dir, 5));
+  const voice = makeVideo(dir, "voice.wav", ["-f", "lavfi", "-i", "sine=frequency=880:sample_rate=24000", "-t", "4", "-ac", "1"]);
+  const icon = makeVideo(dir, "icon.png", ["-f", "lavfi", "-i", "color=c=red:s=64x64", "-frames:v", "1"]);
+  const ass = join(dir, "end.ass");
+  writeFileSync(ass, endCardAss({ title: "Game", lines: ["Free on iOS"] }, 4, 4 + END_CARD_SEC));
+  const out = join(dir, "out.mp4");
+  const r = await renderGameplay({
+    shots: [shot(tall, 0, 4)], files: { [tall.sha256]: tall }, voicePath: voice, captionsAss: null, cardsAss: null,
+    endCard: { imagePath: icon, assPath: ass, sec: END_CARD_SEC }, outPath: out,
+  });
+  const p = await probe(out);
+  assert.ok(Math.abs(p.durationSec - 6.5) <= 0.05, `6.5 s, got ${p.durationSec}`);
+  assert.ok(Math.abs(r.durationSec - 6.5) <= 0.05);
+  const [r1, g1, b1] = pixelAt(out, 5.5, 540, 634);
+  assert.ok(r1 > 180 && g1 < 80 && b1 < 80, `the image is on the card, got ${[r1, g1, b1]}`);
+  const [r2, g2, b2] = pixelAt(out, 2, 540, 634);
+  assert.ok(!(r2 > 180 && g2 < 80 && b2 < 80), `no image before the card, got ${[r2, g2, b2]}`);
+});
+
+test("with no voice the game sound plays at full level, and fill shows portrait footage edge to edge", async () => {
+  const dir = tmp();
+  const game = await file(makeVideo(dir, "game.mp4", [
+    "-f", "lavfi", "-i", "color=c=blue:s=1080x1920:r=30,drawbox=x=0:y=0:w=200:h=200:color=red:t=fill",
+    "-f", "lavfi", "-i", "sine=frequency=1000:sample_rate=48000", "-t", "3", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac",
+  ]));
+  const out = join(dir, "out.mp4");
+  await renderGameplay({ shots: [shot(game, 0, 2)], files: { [game.sha256]: game }, voicePath: null, fill: true, captionsAss: null, cardsAss: null, outPath: out });
+  const [r, g, b] = pixelAt(out, 1, 20, 20);
+  assert.ok(r > 180 && g < 80 && b < 80, `the footage's top-left corner fills the frame's, got ${[r, g, b]}`);
+  const detect = spawnSync("ffmpeg", ["-hide_banner", "-nostats", "-i", out, "-af", "volumedetect", "-f", "null", "-"], { encoding: "utf8" });
+  const mean = Number(/mean_volume: (-?[\d.]+) dB/.exec(detect.stderr)?.[1]);
+  assert.ok(mean > -30, `the game's own sound is loud, got mean ${mean} dB`);
 });
