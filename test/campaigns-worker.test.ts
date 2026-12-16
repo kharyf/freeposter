@@ -2592,3 +2592,47 @@ test("an agent's script for footage that changed since is not cut: a new brief g
   assert.equal(c.gameplay!.footage[0].sha256, "cd".repeat(32));
   assert.equal(after.editId, null);
 });
+
+// ---- raw cuts: which file, kept on retry, a different one on redo, and only that file in the manifest ----
+
+function rawTwoFiles() {
+  const files: FootageFile[] = [{ ...gpFile, path: "C:/games/a.mp4", sha256: "aa".repeat(32) }, { ...gpFile, path: "C:/games/b.mp4", sha256: "bb".repeat(32) }];
+  const gameplay: CampaignWorkerDeps["gameplay"] = {
+    resolve: async () => files,
+    index: async () => { throw new Error("a raw cut is never indexed"); },
+    write: async () => { throw new Error("a raw cut has no script"); },
+    writeRaw: async () => ({ caption: "Watch https://example.com/plan", title: "Raw" }),
+  };
+  const s = setup({ gameplay });
+  const id = tableCampaign(s, [tableRow(s, { style: PURE_GAMEPLAY_ID, sec: 30, text: "footage: C:/games/*.mp4\ncut: raw" })]);
+  s.worker.materialize();
+  const [t] = s.cs.tasksOn(id, "2026-11-17");
+  const manifestOf = () => readGameplayManifest(s.store.edit(s.cs.task(t.id)!.editId!)!.sourcePath);
+  return { s, t, files, manifestOf };
+}
+
+test("a raw cut's manifest carries only the file it plays", async () => {
+  const { s, t, manifestOf } = rawTwoFiles();
+  await s.tick();
+  assert.equal(s.cs.task(t.id)!.state, "editing", s.cs.task(t.id)!.error ?? "");
+  const m = manifestOf();
+  assert.equal(m.footage.length, 1);
+  assert.equal(m.footage[0].sha256, m.raw!.file);
+});
+
+test("retry plays the same file again; redo plays a different one", async () => {
+  const { s, t, manifestOf } = rawTwoFiles();
+  await s.tick();
+  const first = manifestOf().raw!.file;
+  s.store.updateEdit(s.cs.task(t.id)!.editId!, { state: "failed", error: "ffmpeg crashed" });
+  await s.tick();
+  assert.equal(s.worker.retryTask(t.id), null);
+  await s.tick();
+  assert.equal(manifestOf().raw!.file, first, "retry keeps the file");
+  s.store.updateEdit(s.cs.task(t.id)!.editId!, { state: "ready", outputPath: "C:/x.mp4", durationSec: 30 });
+  (s.worker as unknown as { redoGameplay(t: unknown, c: unknown, n: string | null, r: string | null): void })
+    .redoGameplay(s.cs.task(t.id)!, s.cs.task(t.id)!.choices, "a different round", null);
+  await s.tick();
+  assert.equal(s.cs.task(t.id)!.state, "editing", s.cs.task(t.id)!.error ?? "");
+  assert.notEqual(manifestOf().raw!.file, first, "redo plays another file");
+});

@@ -55,7 +55,7 @@ import { writeGameplayScript, writeRawCaption, type GameplayScript } from "./gam
 import { endCardFor, parseDirectives, pointersFor, resolveFootage, type Directives, type FootageFile } from "../edit/gameplay/directives.ts";
 import { indexFootage, usableMoments, type Moment } from "../edit/gameplay/footage-index.ts";
 import { readGameplayManifest, writeGameplayManifest, type ManifestEndCard } from "../edit/gameplay/manifest.ts";
-import { pickRawFile, rawLength } from "../edit/gameplay/raw.ts";
+import { pickRawFile, rawLength, rawSeed } from "../edit/gameplay/raw.ts";
 import { END_CARD_SEC } from "../edit/gameplay/render.ts";
 import { allowedVoices, pickVoice } from "../edit/gameplay/voices.ts";
 import { PURE_GAMEPLAY_ID } from "../edit/settings.ts";
@@ -114,6 +114,10 @@ export interface TaskChoices {
   script?: Script;
   /** a Pure Gameplay row's script (its lines also stand in `script`, for the caption, title and analytics) */
   gameplayScript?: GameplayScript;
+  /** a raw cut's footage file (sha256), kept so a retry plays the same one */
+  rawFile?: string;
+  /** the file a redone raw cut played, so its redo plays another */
+  rawAvoid?: string;
   /** a Pure Gameplay video's redo: the user's note, given to its script writer (or its agent) next time */
   redoNote?: string;
   /** a Pure Gameplay row's footage and voice, fixed when its script was written (or its brief went out) */
@@ -649,6 +653,7 @@ export class CampaignWorker {
     this.setChoices(t.id, {
       gameplayScript: undefined, script: undefined, gameplay: undefined, delivery: undefined, brief: undefined, lease: undefined,
       offers: undefined, progress: undefined, redoNote: ask, ...(this.isGameplayTask(c) ? {} : { briefRound: (c.briefRound ?? 1) + 1 }),
+      rawFile: undefined, ...(c.rawFile ? { rawAvoid: c.rawFile } : {}),
     });
     this.campaigns.updateTask(t.id, { state: "queued", editId: null, reviewId: null, error: null });
     log(t, `redo asked: planned again from the footage (${ask})`);
@@ -736,12 +741,14 @@ export class CampaignWorker {
   }
 
   /**
-   * A raw Pure Gameplay Create row: one footage file (picked by the task's id) from its start, for the row's length
+   * A raw Pure Gameplay Create row: one footage file (picked by its day, kept on retry, another on redo) from its start, for the row's length
    * less the card; only its caption and title are written. Kept on retry like a script.
    */
   private async makeRawGameplay(id: number, prep: { footage: FootageFile[]; voice: string; directives: Directives; endCard: ManifestEndCard | null }) {
     const c = this.choices(id);
-    const file = pickRawFile(prep.footage, id);
+    const t = this.campaigns.task(id)!;
+    const file = prep.footage.find((f) => f.sha256 === c.rawFile) ?? pickRawFile(prep.footage, rawSeed(t.date, t.instructionIndex + t.copy), c.rawAvoid);
+    this.setChoices(id, { rawFile: file.sha256 });
     const sec = c.instruction.kind === "make" ? c.instruction.sec ?? Infinity : Infinity;
     const end = rawLength(file, sec, prep.endCard !== null);
     let script = c.gameplayScript?.lines.length === 0 ? c.gameplayScript : undefined;
@@ -759,7 +766,8 @@ export class CampaignWorker {
         ...(written.note ? { notes: [...(this.choices(id).notes ?? []), written.note] } : {}),
       });
     }
-    await this.startGameplayEdit(id, { footage: prep.footage, voice: prep.voice, endCard: prep.endCard }, script, { file: file.sha256, end });
+    // Only the file it plays: the others needn't stay unchanged for this video to be made.
+    await this.startGameplayEdit(id, { footage: [file], voice: prep.voice, endCard: prep.endCard }, script, { file: file.sha256, end });
   }
 
   /** The Pure Gameplay edit of a written script (or a raw cut's caption, with the stretch it plays). */
