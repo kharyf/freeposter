@@ -2234,11 +2234,11 @@ function gameplaySetup(o: { usable?: boolean } = {}) {
   const resolved: string[][] = [];
   const written: { quoted: string[]; instructions?: string; targetSec?: number }[] = [];
   const indexed: string[] = [];
-  const rawAsked: { instructions?: string }[] = [];
+  const rawAsked: { instructions?: string; accountProblems?: unknown }[] = [];
   const gameplay: CampaignWorkerDeps["gameplay"] = {
     resolve: async (pointers) => { resolved.push(pointers); return pointers.length ? [gpFile] : "no footage: add a line \"footage: <path>\" to the row or the campaign's Autorun instructions"; },
     index: async (f) => { indexed.push(f.path); return { version: 1, sha256: f.sha256, durationSec: 9, moments: [0, 1, 2].map((n) => gpMoment(n, o.usable ?? true)), complete: true }; },
-    writeRaw: async (_deps, _choice, w) => { rawAsked.push({ instructions: w.instructions }); return { caption: "Watch https://example.com/plan", title: "Raw" }; },
+    writeRaw: async (_deps, _choice, w) => { rawAsked.push({ instructions: w.instructions, accountProblems: w.accountProblems }); return { caption: "Watch https://example.com/plan", title: "Raw" }; },
     write: async (_deps, _choice, _moments, w) => {
       written.push({ quoted: w.quoted, instructions: w.instructions, targetSec: w.targetSec });
       return { lines: [{ text: "Stop scrolling and watch.", moment: "ab-0" }, { text: "Try it free today", moment: "ab-1", emphasis: "Free" }], caption: "Play https://example.com/plan", title: "Play" };
@@ -2275,6 +2275,7 @@ test("a raw Pure Gameplay row plays one file with its end card, captioned withou
   assert.deepEqual(s.written, [], "no script is written");
   assert.match(s.rawAsked[0].instructions ?? "", /show a whole round/);
   assert.doesNotMatch(s.rawAsked[0].instructions ?? "", /cut:|footage:|end card:/);
+  assert.equal(typeof s.rawAsked[0].accountProblems, "function", "the caption is checked against the posting accounts' rules");
   assert.equal((done.choices as unknown as TaskChoices).script!.caption, "Watch https://example.com/plan");
 });
 

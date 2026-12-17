@@ -150,7 +150,14 @@ Rules:
 - The caption contains the CTA's link when it has one, and no other link; with no link, no link at all.
 - Don't describe anything a player wouldn't see in ordinary play.`;
 
-export async function writeRawCaption(deps: { ai: AiService }, choice: ScriptChoice, o: { instructions?: string; model?: string }): Promise<RawCaption> {
+/**
+ * hint: a line on the posting accounts' caption limits (e.g. X's length); accountProblems: those accounts' own
+ * checks, so a caption they'd refuse is written again rather than failing at review.
+ */
+export async function writeRawCaption(
+  deps: { ai: AiService }, choice: ScriptChoice,
+  o: { instructions?: string; model?: string; hint?: string | null; accountProblems?: (s: RawCaption) => string[] },
+): Promise<RawCaption> {
   const { hook, angle, cta } = choice;
   const brief = [
     hook ? `Hook: ${hook.text}` : NO_HOOK,
@@ -158,12 +165,14 @@ export async function writeRawCaption(deps: { ai: AiService }, choice: ScriptCho
     cta ? `CTA: ${cta.text}` : NO_CTA,
     !cta ? "" : cta.url ? `CTA link: ${cta.url}` : "The CTA has no link; the caption contains no link.",
     o.instructions?.trim() ? `The owner's instructions for this video:\n${o.instructions.trim()}` : "",
+    o.hint ?? "",
   ].filter(Boolean).join("\n");
   let prompt = `${brief}\n\nWrite the caption and title.`;
   let problems: string[] = [];
   for (let attempt = 0; attempt < 2; attempt++) {
     const s = await deps.ai.ask<RawCaption>("script", { system: RAW_SYSTEM, prompt, schema: RAW_SCHEMA, effort: "low" }, { model: o.model });
     problems = checkRawCaption(s, choice);
+    if (!problems.length) problems = o.accountProblems?.(s) ?? [];
     if (!problems.length) return s;
     prompt = `${brief}\n\nYour last caption had these problems:\n- ${problems.join("\n- ")}\n\nWrite the caption and title again and fix every one.`;
   }

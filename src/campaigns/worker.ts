@@ -47,7 +47,7 @@ import { photoSlideshow, soundPath } from "../sounds.ts";
 import type { ReviewRequest, ReviewService, Subject } from "../review/service.ts";
 import { planRetirements, type Retirement } from "./remake.ts";
 import { ROW_INSTRUCTION_BASE, rowIdHex, type Row } from "./rows.ts";
-import { CLAUDE_LEAD_HOURS, GAMEPLAY_LOOK, MAX_BRIEF_OFFERS, REVIEW_BUFFER_MINUTES, buildBrief, giveUpBrief, useSecondary, type Brief, type Delivery, type GameplayBrief, type Lease, type Progress } from "./briefs.ts";
+import { accountCaptionProblems, briefCaptionHint, CLAUDE_LEAD_HOURS, GAMEPLAY_LOOK, MAX_BRIEF_OFFERS, REVIEW_BUFFER_MINUTES, buildBrief, giveUpBrief, useSecondary, type Brief, type Delivery, type GameplayBrief, type Lease, type Progress } from "./briefs.ts";
 import { AGENT_NAME, agentFor } from "./launcher.ts";
 import { lookByKey, type Look } from "./looks.ts";
 import { buildGeneratedProduction, writeScript, type Script } from "./script.ts";
@@ -756,7 +756,11 @@ export class CampaignWorker {
       if (!this.ai) throw new Error("no AI provider is set up to write the caption");
       log({ id }, "writing the raw cut's caption");
       const written = await this.withRowModels(id, c, (model) => this.gameplay.writeRaw({ ai: this.ai! }, { hook: c.hook ?? null, angle: c.angle ?? null, cta: c.cta ?? null },
-        { instructions: [prep.directives.rest, c.redoNote ? `Redo: ${c.redoNote}` : ""].filter(Boolean).join("\n"), model }));
+        {
+          instructions: [prep.directives.rest, c.redoNote ? `Redo: ${c.redoNote}` : ""].filter(Boolean).join("\n"), model,
+          hint: briefCaptionHint(this.store, c.accountSetId),
+          accountProblems: (r) => accountCaptionProblems(this.store, c.accountSetId, r.caption, r.title),
+        }));
       if (!written) return;
       if (this.replaced(id)) return;
       script = { lines: [], caption: written.value.caption, title: written.value.title };

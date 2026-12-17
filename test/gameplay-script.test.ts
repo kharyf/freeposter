@@ -105,3 +105,15 @@ test("the campaign instructions tell agents about raw cuts, end cards and wildca
   assert.match(CAMPAIGN_INSTRUCTIONS, /end card: <image> \| <name> \| <line>/);
   assert.match(CAMPAIGN_INSTRUCTIONS, /\*/);
 });
+
+test("writeRawCaption is told the accounts' caption limits and rewrites a caption they refuse", async () => {
+  const prompts: string[] = [];
+  const long = `Play ${"x".repeat(300)} https://bumplz.app`;
+  const answers = [{ caption: long, title: "t" }, { caption: "Play https://bumplz.app", title: "Bumplz" }];
+  const ai = { ask: async (_job: string, q: { prompt: string }) => { prompts.push(q.prompt); return answers[prompts.length - 1]; } } as unknown as AiService;
+  const accounts = (s: { caption: string }) => (s.caption.length > 280 ? ["X (@game): X allows 280 characters on this account"] : []);
+  const r = await writeRawCaption({ ai }, choice, { hint: "Keep the caption within 280 characters.", accountProblems: accounts });
+  assert.deepEqual(r, answers[1]);
+  assert.match(prompts[0], /Keep the caption within 280 characters\./);
+  assert.match(prompts[1], /X allows 280 characters/);
+});
