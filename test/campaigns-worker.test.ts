@@ -2598,19 +2598,52 @@ test("an agent's script for footage that changed since is not cut: a new brief g
 
 function rawTwoFiles() {
   const files: FootageFile[] = [{ ...gpFile, path: "C:/games/a.mp4", sha256: "aa".repeat(32) }, { ...gpFile, path: "C:/games/b.mp4", sha256: "bb".repeat(32) }];
+  const captions: string[] = [];
   const gameplay: CampaignWorkerDeps["gameplay"] = {
     resolve: async () => files,
     index: async () => { throw new Error("a raw cut is never indexed"); },
     write: async () => { throw new Error("a raw cut has no script"); },
-    writeRaw: async () => ({ caption: "Watch https://example.com/plan", title: "Raw" }),
+    writeRaw: async () => { const caption = `Watch ${captions.length + 1} https://example.com/plan`; captions.push(caption); return { caption, title: "Raw" }; },
   };
   const s = setup({ gameplay });
   const id = tableCampaign(s, [tableRow(s, { style: PURE_GAMEPLAY_ID, sec: 30, text: "footage: C:/games/*.mp4\ncut: raw" })]);
   s.worker.materialize();
   const [t] = s.cs.tasksOn(id, "2026-11-17");
   const manifestOf = () => readGameplayManifest(s.store.edit(s.cs.task(t.id)!.editId!)!.sourcePath);
-  return { s, t, files, manifestOf };
+  return { s, t, files, manifestOf, captions };
 }
+
+test("retrying a raw cut whose saved caption the accounts refuse writes the caption again, on the same file", async () => {
+  const { s, t, manifestOf, captions } = rawTwoFiles();
+  await s.tick();
+  const first = manifestOf().raw!.file;
+  // A caption saved before the writer checked the accounts' limits: too long for X.
+  const long = `${"Bored of your phone games? ".repeat(11)}https://example.com/plan`;
+  const c = s.cs.task(t.id)!.choices as unknown as TaskChoices;
+  s.cs.updateTask(t.id, { choices: { ...c, gameplayScript: { ...c.gameplayScript!, caption: long }, script: { ...c.script!, caption: long } } as unknown as Record<string, unknown> });
+  s.store.updateEdit(s.cs.task(t.id)!.editId!, { state: "ready", outputPath: "C:/x.mp4", durationSec: 21.8 });
+  s.worker.fail(t.id, "X (@x): X allows 280 characters on this account; the caption counts as 300");
+  assert.equal(s.worker.retryTask(t.id), null);
+  await s.tick();
+  const after = s.cs.task(t.id)!;
+  assert.equal(after.state, "editing", after.error ?? "");
+  assert.equal(captions.length, 2, "the caption is written again");
+  assert.equal((after.choices as unknown as TaskChoices).script!.caption, captions[1]);
+  assert.equal(manifestOf().script.caption, captions[1]);
+  assert.equal(manifestOf().raw!.file, first, "the same file plays");
+});
+
+test("retrying a raw cut whose saved caption still fits keeps its caption and its video", async () => {
+  const { s, t, captions } = rawTwoFiles();
+  await s.tick();
+  const editId = s.cs.task(t.id)!.editId!;
+  s.store.updateEdit(editId, { state: "ready", outputPath: "C:/x.mp4", durationSec: 21.8 });
+  s.worker.fail(t.id, "the review expired");
+  assert.equal(s.worker.retryTask(t.id), null);
+  assert.equal(s.cs.task(t.id)!.state, "reviewing");
+  assert.equal(s.cs.task(t.id)!.editId, editId);
+  assert.equal(captions.length, 1);
+});
 
 test("a raw cut's manifest carries only the file it plays", async () => {
   const { s, t, manifestOf } = rawTwoFiles();

@@ -1585,6 +1585,14 @@ export class CampaignWorker {
       patch.state = "queued";
       patch.reviewId = null;
       this.setChoices(id, { photos: undefined });
+    } else if (this.isGameplayTask(c) && c.script && accountCaptionProblems(this.store, c.accountSetId, c.script.caption, c.script.title).length) {
+      // A Pure Gameplay video whose saved caption its accounts refuse (written before that was checked): planned
+      // again with the caption written afresh, a raw cut on the same file. Going back for approval would only fail again.
+      patch.state = "queued";
+      patch.productionId = null;
+      patch.editId = null;
+      patch.reviewId = null;
+      this.setChoices(id, { gameplayScript: undefined, script: undefined });
     } else if (edit?.state === "ready") {
       // Its video is edited and ready: it goes back for approval (a fresh review).
       patch.state = "reviewing";
