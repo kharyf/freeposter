@@ -68,10 +68,12 @@ export const instagram: Publisher = {
     // On a retry, check the container before sending bytes: it may have expired, failed, or
     // already received the whole file (an upload whose response was lost). Uploading to a
     // container in any of those states fails with "not in the status to upload a video".
+    // An upload rupload rejected (400 ProcessingFailedError) leaves the upload phase in error with
+    // nothing stored, whatever status_code says (IN_PROGRESS, even FINISHED): start over, as when expired.
     let status: any;
     if (progress.containerId && !progress.uploaded) {
       status = await containerStatus();
-      if (status.status_code === "EXPIRED") {
+      if (status.status_code === "EXPIRED" || status.video_status?.uploading_phase?.status === "error") {
         for (const k of Object.keys(progress)) delete progress[k];
         ctx.save(progress);
         status = undefined;

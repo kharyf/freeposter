@@ -290,6 +290,41 @@ test("Instagram: a retry on an expired container starts over with a new one", as
   }
 });
 
+// The shapes Meta returned for containers whose upload rupload rejected (400 ProcessingFailedError): the upload phase
+// is in error with no bytes stored, while status_code still says IN_PROGRESS or even FINISHED.
+for (const status_code of ["IN_PROGRESS", "FINISHED"]) {
+  test(`Instagram: a retry on a ${status_code} container whose upload errored starts over with a new one`, async () => {
+    const m = mockFetch(route([
+      ["GET https://graph.facebook.com/v24.0/old?", () => json({
+        status_code,
+        video_status: {
+          uploading_phase: { status: "error", bytes_transferred: 0, source_file_size: 0, errors: [{ code: 1363008, message: "OIL Error[FILE_NOT_FOUND: 6]: File not found." }] },
+          processing_phase: { status: "error" },
+        },
+      })],
+      ["POST https://graph.facebook.com/v24.0/instagram-1/media_publish", () => json({ id: "ig-media-6" })],
+      ["POST https://graph.facebook.com/v24.0/instagram-1/media", () => json({ id: "c2", uri: "https://rupload.facebook.com/ig-api-upload/v24.0/c2" })],
+      ["POST https://rupload.facebook.com/ig-api-upload/v24.0/c2", () => json({ success: true })],
+      ["GET https://graph.facebook.com/v24.0/c2?", () => json({ status_code: "FINISHED" })],
+      ["GET https://graph.facebook.com/v24.0/ig-media-6", () => json({ permalink: "https://www.instagram.com/reel/PQR/" })],
+    ]));
+    try {
+      const { c } = ctx("instagram", { containerId: "old", uploadUri: "https://rupload.facebook.com/ig-api-upload/v24.0/old", uploadStarted: true });
+      const r = await instagram.publish(c);
+      assert.equal(r.url, "https://www.instagram.com/reel/PQR/");
+      const uploads = m.calls.filter((k) => k.url.startsWith("https://rupload"));
+      assert.equal(uploads.length, 1);
+      assert.equal(uploads[0].url, "https://rupload.facebook.com/ig-api-upload/v24.0/c2");
+      assert.equal(uploads[0].headers.offset, "0");
+      assert.equal((uploads[0].body as Blob).size, SIZE);
+      const publish = m.calls.find((k) => k.url.endsWith("/media_publish"))!;
+      assert.match(String(publish.body), /creation_id=c2/);
+    } finally {
+      m.restore();
+    }
+  });
+}
+
 test("Instagram: a retry on an errored container fails clearly and clears progress for the next attempt", async () => {
   const m = mockFetch(route([
     ["GET https://graph.facebook.com/v24.0/c1?", () => json({ status_code: "ERROR", status: "Error: 2207026" })],
