@@ -24,7 +24,7 @@ export interface Resource {
 
 const MiB = 1024 * 1024;
 export const MAX_RESOURCE_BYTES: Record<ResourceKind, number> = { text: MiB, image: 25 * MiB, audio: 200 * MiB, video: 4096 * MiB };
-const LIMIT_LABEL: Record<ResourceKind, string> = { text: "1 MB", image: "25 MB", audio: "200 MB", video: "4 GB" };
+export const LIMIT_LABEL: Record<ResourceKind, string> = { text: "1 MB", image: "25 MB", audio: "200 MB", video: "4 GB" };
 const NOT_READABLE = "that file isn't text, audio, image or video FreePoster can read";
 const TAG = /^[a-z0-9][a-z0-9-]{0,31}$/;
 const IMAGE_MIME = { png: "image/png", jpg: "image/jpeg", webp: "image/webp" } as const;
