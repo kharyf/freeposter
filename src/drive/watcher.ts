@@ -108,8 +108,11 @@ export class DriveWatcher {
       for (const f of files) present.add(f.id);
     }
     const out = { removed: [] as string[], cancelledPosts: 0, busy: [] as string[] };
+    const listed = new Set(watched.map((w) => w.id));
     for (const f of this.store.driveFiles(Number.MAX_SAFE_INTEGER)) {
       if (present.has(f.driveId)) continue;
+      // A video from a folder no longer watched keeps its post (one with no folder recorded is checked as before).
+      if (f.externalId != null && !listed.has(f.externalId)) continue;
       if (BUSY.has(f.state)) {
         out.busy.push(f.name);
         continue;
@@ -138,8 +141,8 @@ export class DriveWatcher {
       this.store.setDriveChangesToken(start);
     }
 
-    // A folder just watched: what's already in it is left alone.
-    const fresh = watched.filter((x) => !x.baselineDone);
+    // A folder just watched — or every folder, on a new Drive sign-in (no feed token yet): what's already in it is left alone.
+    const fresh = conn.changesToken ? watched.filter((x) => !x.baselineDone) : watched;
     for (const w of fresh) {
       const files = await this.listAll(w.folderId, w.slug);
       if (!files) return;

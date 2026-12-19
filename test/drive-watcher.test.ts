@@ -317,3 +317,32 @@ test("a video in two watched folders, or moved between them, is handed over once
   assert.deepEqual(d.handed.map((f) => f.id), ["both"]);
   assert.equal(d.store.driveFiles(10).filter((f) => f.driveId === "both").length, 1);
 });
+
+test("after Google Drive is disconnected and connected again, videos already in a watched folder are left alone", async (t) => {
+  const d = multiDrive();
+  t.after(d.fake.restore);
+  d.watch("folda", FA);
+  await d.watcher.poll();
+  d.store.deleteDriveConnection();
+  d.folders[FA] = [{ id: "whileAway", name: "Away_RAW.mp4", size: 5, md5Checksum: "w" }];
+  d.store.saveDriveTokens({ accessToken: "at-9", refreshToken: "rt-9", expiresAt: Date.now() + 3_600_000 }, "me@example.com");
+  await d.watcher.poll();
+  await d.watcher.poll();
+  assert.equal(d.handed.length, 0, "nothing dropped while disconnected is posted");
+  assert.equal(d.store.driveFile("whileAway")!.state, "ignored");
+});
+
+test("sync leaves the videos of a folder that's no longer watched, and their posts", async (t) => {
+  const d = multiDrive();
+  t.after(d.fake.restore);
+  const a = d.watch("folda", FA);
+  const b = d.watch("foldb", FB);
+  await d.watcher.poll();
+  d.store.upsertDriveFile("fromB", { name: "B.mp4", state: "scheduled", externalId: b.id });
+  d.ext.remove(b.id);
+  const out = await d.watcher.sync();
+  assert.ok(out, "sync ran");
+  assert.deepEqual(out!.removed, []);
+  assert.equal(d.store.driveFile("fromB")!.state, "scheduled");
+  void a;
+});
