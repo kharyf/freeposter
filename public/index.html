@@ -815,6 +815,7 @@
 
         <label for="caption">Caption <span class="muted" id="captionHint">(leave blank and your AI provider writes it, and the title if that's blank too)</span></label>
         <textarea id="caption" placeholder="Blank: your AI provider writes it from what's said, or from the on-screen text, before it posts"></textarea>
+        <div class="field-note err" id="captionMention" role="alert" hidden></div>
         <div class="counters" id="counters"></div>
 
         <label>Post to</label>
@@ -1200,12 +1201,19 @@ function defaultTikTokHtml() {
 const selectedIds = () => [...document.querySelectorAll("#targets input:checked")].map((i) => Number(i.value));
 const selectedAccounts = () => status.accounts.filter((a) => selectedIds().includes(a.id));
 
+// A caption writes a mention ^@name (a plain @name is a resource and is refused); it's posted, and counted, as @name.
+const postedCaptionText = (t) => t.replace(/(^|[\s(,;])\^@(?=[A-Za-z0-9_.]*[A-Za-z0-9_])/g, "$1@");
+const captionMentionProblem = (t) => /(^|[\s(,;])@(?=[A-Za-z0-9_.]*[A-Za-z0-9_])/.test(t) ? "write ^@name for a mention" : "";
+
 function updateCounters() {
   const text = $("caption").value;
+  const mention = captionMentionProblem(text);
+  $("captionMention").textContent = mention;
+  $("captionMention").hidden = !mention;
   const chosen = new Set(selectedAccounts().map((a) => a.platform));
   $("counters").innerHTML = LIMITS.filter(([, , p]) => (!chosen.size || chosen.has(p)) && !(photosMode() && p === "youtube")).map(([name, limit, p]) => {
     const max = photosMode() && p === "tiktok" ? 4000 : limit;
-    const n = p === "x" ? xLength(text) : text.length;
+    const n = p === "x" ? xLength(postedCaptionText(text)) : postedCaptionText(text).length;
     return `<span class="${n > max ? "over" : ""}">${name} ${n}/${max}</span>`;
   }).join("");
 }

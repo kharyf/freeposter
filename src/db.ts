@@ -1,5 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import { decrypt, encrypt } from "./crypto.ts";
+import { escapeMentions } from "./mentions.ts";
 import { editKey, type EditSettings } from "./edit/settings.ts";
 import type { Account, DriveChoice, DriveConnection, DriveFileRecord, Edit, Job, JobState, NewAccount, Platform, Post, TikTokOptions, TokenSet } from "./types.ts";
 
@@ -223,6 +224,7 @@ export class Store {
     if (!outboxColumns.some((c) => c.name === "read_at")) this.db.exec("ALTER TABLE notify_outbox ADD COLUMN read_at INTEGER");
     // FreePoster once sent reviews to a chat bot; its settings, the bot's token among them, aren't kept.
     this.db.exec("DELETE FROM prefs WHERE key LIKE 'telegram.%'");
+    this.caretMentions();
 
     // A crash mid-run leaves jobs "running"; their progress checkpoint lets them resume safely.
     const interrupted = this.db.prepare("UPDATE jobs SET state = 'retry' WHERE state = 'running' RETURNING id").all() as { id: number }[];
@@ -854,6 +856,35 @@ export class Store {
 
   markDriveBaseline() {
     this.db.prepare("UPDATE drive_connection SET baseline_done = 1 WHERE id = 1").run();
+  }
+
+  /**
+   * Once: captions saved before ^@ existed wrote mentions as @name, which now means a resource. Every caption not yet
+   * posted (posts with a job still to go out or none, Drive files, open reviews) has them rewritten as ^@name.
+   */
+  private caretMentions() {
+    if (this.pref<boolean>("captions.caretMentions")) return;
+    const fix = (table: string, idCol: string, col: string, where: string) => {
+      const rows = this.db.prepare(`SELECT ${idCol} AS id, ${col} AS text FROM ${table} WHERE ${col} IS NOT NULL AND ${col} LIKE '%@%' AND (${where})`).all() as { id: unknown; text: string }[];
+      for (const r of rows) {
+        const next = escapeMentions(r.text);
+        if (next !== r.text) this.db.prepare(`UPDATE ${table} SET ${col} = ? WHERE ${idCol} = ?`).run(next, r.id as string | number);
+      }
+    };
+    const unposted = "id IN (SELECT post_id FROM jobs WHERE state NOT IN ('published', 'failed')) OR id NOT IN (SELECT post_id FROM jobs)";
+    fix("posts", "id", "caption", unposted);
+    fix("drive_files", "drive_id", "caption", `post_id IS NULL OR post_id IN (SELECT id FROM posts WHERE ${unposted})`);
+    const hasReviews = this.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'reviews'").get();
+    if (hasReviews) {
+      const open = this.db.prepare("SELECT id, draft FROM reviews WHERE state IN ('preparing', 'pending')").all() as { id: number; draft: string }[];
+      for (const r of open) {
+        const draft = JSON.parse(r.draft);
+        if (typeof draft.caption !== "string") continue;
+        const next = escapeMentions(draft.caption);
+        if (next !== draft.caption) this.db.prepare("UPDATE reviews SET draft = ? WHERE id = ?").run(JSON.stringify({ ...draft, caption: next }), r.id);
+      }
+    }
+    this.setPref("captions.caretMentions", true);
   }
 
   deleteDriveConnection() {
