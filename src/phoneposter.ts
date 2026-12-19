@@ -10,7 +10,10 @@ export type PhonePosterExec = (cmd: string, args: string[], opts: { cwd: string;
   Promise<{ code: number | null; stdout: string; stderr: string; timedOut: boolean }>;
 
 export interface PhonePosterRequest {
-  videoPath: string;
+  /** one video, or the prepared images of a photo post in order */
+  files: string[];
+  /** the title of a favorited TikTok sound to add */
+  sound?: string;
   platform: Platform;
   /** the account's handle, "@name" */
   account: string;
@@ -38,9 +41,10 @@ const TIMEOUT_MS = 20 * 60_000;
 /** Each value rides in its option (`--caption=- tip 1`), so one that starts with a dash is never read as an option. */
 export function phonePosterArgs(r: PhonePosterRequest, dir: string): string[] {
   return [
-    join(dir, "src", "cli.ts"), "post", r.videoPath,
+    join(dir, "src", "cli.ts"), "post", ...r.files,
     `--platform=${r.platform}`, `--account=${r.account}`, `--caption=${r.caption}`, `--visibility=${r.visibility}`,
     ...(r.allowComments ? [] : ["--no-comments"]),
+    ...(r.sound ? [`--sound=${r.sound}`] : []),
     `--ref=${r.ref}`, "--json",
   ];
 }

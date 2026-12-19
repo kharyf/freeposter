@@ -15,7 +15,7 @@ function ppDir(): string {
 }
 
 const req = (over: Partial<PhonePosterRequest> = {}): PhonePosterRequest => ({
-  videoPath: "C:/renders/v.mp4", platform: "tiktok", account: "@me", caption: "hi", visibility: "public", allowComments: true, ref: "freeposter-job-9", ...over,
+  files: ["C:/renders/v.mp4"], platform: "tiktok", account: "@me", caption: "hi", visibility: "public", allowComments: true, ref: "freeposter-job-9", ...over,
 });
 
 const answering = (stdout: string, more: Partial<Awaited<ReturnType<PhonePosterExec>>> = {}) => {
@@ -55,6 +55,16 @@ test("the arguments carry the video, platform, account, visibility, ref, --no-co
   assert.ok(args.includes("--no-comments"));
   assert.ok(args.includes("--json"));
   assert.ok(!phonePosterArgs(req(), "C:/pp").includes("--no-comments"));
+});
+
+test("phonePosterArgs passes every file and a sound in its option", () => {
+  const files = ["C:/r/a-tiktok.jpg", "C:/r/b-tiktok.jpg"];
+  const args = phonePosterArgs(req({ files, sound: "-Mackenzie (sped up)" }), "C:/pp");
+  assert.deepEqual(args.slice(1, 4), ["post", ...files]);
+  assert.equal(args.at(-3), "--sound=-Mackenzie (sped up)");
+  assert.ok(args.at(-2)!.startsWith("--ref="));
+  assert.equal(args.at(-1), "--json");
+  assert.ok(!phonePosterArgs(req({ files }), "C:/pp").some((a) => a.startsWith("--sound")));
 });
 
 test("PhonePoster's JSON result is returned as it is", async () => {

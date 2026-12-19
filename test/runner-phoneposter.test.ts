@@ -1,17 +1,26 @@
 import "./isolated-home.ts";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { before, test } from "node:test";
 import type { Publisher, PublishContext } from "../src/platforms/base.ts";
 import type { PhonePosterRequest, PhonePosterResult } from "../src/phoneposter.ts";
 import { Runner } from "../src/runner.ts";
 import type { Platform, TikTokOptions } from "../src/types.ts";
-import { account, newStore, sha256, tmp, verticalSilent } from "./helpers.ts";
+import { account, mockFetch, newStore, sha256, tmp, verticalSilent } from "./helpers.ts";
 
 let video: string;
 let dir: string;
+let images: string[];
 before(() => {
   dir = tmp();
   video = verticalSilent(dir);
+  images = [1, 2].map((n) => {
+    const out = join(dir, `still${n}.jpg`);
+    execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-i", video, "-ss", String(n), "-frames:v", "1", out]);
+    return out;
+  });
 });
 
 const TIKTOK: TikTokOptions = { privacyLevel: "SELF_ONLY", disableComment: true, disableDuet: false, disableStitch: false, brandContent: false, brandOrganic: false };
@@ -40,9 +49,9 @@ function setup(reply: (r: PhonePosterRequest) => Promise<PhonePosterResult> | Ph
   runner.phonePoster = { uses: () => toggle.on, post: async (r) => (requests.push(r), reply(r)) };
   let published = 0;
   runner.onPublished = () => { published++; };
-  const queue = (opts: { photos?: boolean; accounts?: number[]; tiktok?: TikTokOptions } = {}) => store.createPost({
+  const queue = (opts: { photos?: string[]; accounts?: number[]; tiktok?: TikTokOptions } = {}) => store.createPost({
     caption: 'say "hi" 🔥', title: "", sourcePath: video, sha256: sha256(video), tiktok: opts.tiktok ?? TIKTOK,
-    ...(opts.photos ? { photos: { items: [{ path: video, sha256: sha256(video) }] } } : {}),
+    ...(opts.photos ? { photos: { items: opts.photos.map((path) => ({ path, sha256: sha256(path) })) } } : {}),
   } as never, opts.accounts ?? [tiktok.id]);
   const runDue = async () => {
     store.db.prepare("UPDATE jobs SET next_run_at = 0 WHERE state IN ('retry','queued')").run();
@@ -61,8 +70,8 @@ test("a PhonePoster job is published with PhonePoster's link, never through the 
   assert.equal(j.resultUrl, "https://vm.tiktok.com/x/");
   assert.deepEqual(s.apiCalls, []);
   assert.equal(s.requests.length, 1);
-  assert.deepEqual({ ...s.requests[0], videoPath: undefined }, {
-    videoPath: undefined, platform: "tiktok", account: "@tiktokuser", caption: 'say "hi" 🔥', visibility: "public", allowComments: false, ref: `freeposter-job-${j.id}`,
+  assert.deepEqual({ ...s.requests[0], files: undefined }, {
+    files: undefined, sound: undefined, platform: "tiktok", account: "@tiktokuser", caption: 'say "hi" 🔥', visibility: "public", allowComments: false, ref: `freeposter-job-${j.id}`,
   });
   assert.equal(s.published(), 0, "no analytics polling for a phone post");
 });
@@ -133,13 +142,55 @@ test("a retryable failure is retried; rejected and unsupported fail", async () =
   }
 });
 
-test("a photo post on a PhonePoster campaign fails", async () => {
+test("a photo post on a PhonePoster campaign goes to PhonePoster as TikTok JPEGs", async () => {
   const s = setup(() => answer({}));
-  const postId = s.queue({ photos: true });
+  const postId = s.queue({ photos: images });
   await s.runDue();
+  assert.equal(s.job(postId).state, "published", s.job(postId).error ?? undefined);
+  assert.equal(s.requests.length, 1);
+  assert.deepEqual(s.requests[0].files.map((f) => f.split(/[\\/]/).pop()), images.map((p) => `${sha256(p)}-tiktok.jpg`));
+  assert.deepEqual(s.apiCalls, []);
+});
+
+test("a photo post whose image changed fails before PhonePoster is asked", async () => {
+  const s = setup(() => answer({}));
+  const postId = s.queue({ photos: images });
+  const other = join(dir, "other.jpg");
+  execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-i", video, "-ss", "3", "-frames:v", "1", other]);
+  const keep = readFileSync(images[1]);
+  writeFileSync(images[1], readFileSync(other));
+  try {
+    await s.runDue();
+  } finally {
+    writeFileSync(images[1], keep);
+  }
   assert.equal(s.job(postId).state, "failed");
-  assert.match(s.job(postId).error!, /PhonePoster can't post photos yet/);
+  assert.match(s.job(postId).error!, /changed after it was scheduled/);
   assert.equal(s.requests.length, 0);
+});
+
+test("a post with a phone sound asks PhonePoster to add it", async () => {
+  const s = setup(() => answer({}));
+  s.queue({ tiktok: { ...TIKTOK, phoneSound: "Mackenzie" } });
+  await s.runDue();
+  assert.equal(s.requests[0].sound, "Mackenzie");
+});
+
+test("a TikTok post with a phone sound is never posted through the API", async () => {
+  const s = setup(() => answer({}));
+  s.toggle.on = false;
+  const postId = s.queue({ tiktok: { ...TIKTOK, phoneSound: "Mackenzie" } });
+  const seen = mockFetch(() => { throw new Error("no network"); });
+  try {
+    await s.runDue();
+  } finally {
+    seen.restore();
+  }
+  assert.equal(s.job(postId).state, "failed");
+  assert.match(s.job(postId).error!, /Phone sound .* PhonePoster/);
+  assert.deepEqual(s.apiCalls, []);
+  assert.equal(s.requests.length, 0);
+  assert.equal(seen.calls.length, 0);
 });
 
 test("a job PhonePoster already tried stays with PhonePoster after the toggle goes off", async () => {

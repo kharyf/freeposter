@@ -139,6 +139,9 @@ export class Runner {
       }
 
       if (phone) return await this.runPhone(job, post, account, publisher);
+      if (job.platform === "tiktok" && post.tiktok?.phoneSound) {
+        throw new FatalError(`this post's Phone sound (${post.tiktok.phoneSound}) is added on the phone; turn Use PhonePoster on for its campaign`);
+      }
       if (post.photos) return await this.runPhotos(job, post, account, publisher);
 
       const video = await this.videoFor(job, post, account, publisher);
@@ -191,14 +194,21 @@ export class Runner {
    * reached the Post button. Errors go to run()'s handler.
    */
   private async runPhone(job: Job, post: Post, account: Account, publisher: Publisher): Promise<void> {
-    if (post.photos) throw new FatalError("PhonePoster can't post photos yet");
     if (!this.phonePoster) throw new FatalError("PhonePoster isn't set up in this FreePoster");
-    const video = await this.videoFor(job, post, account, publisher);
+    let files: string[];
+    if (post.photos) {
+      await this.checkPhotos(post);
+      this.store.recordUpload(job.id, post.sha256);
+      files = [];
+      for (const item of post.photos.items) files.push((await preparePhoto(item, "tiktok", join(this.rendersDir, "photos"))).path);
+    } else {
+      files = [(await this.videoFor(job, post, account, publisher)).path];
+    }
     const ref = `freeposter-job-${job.id}`;
     this.store.saveProgress(job.id, { phoneposter: ref });
     log(job, `posting through PhonePoster (${ref})`);
     const r = await this.phonePoster.post({
-      videoPath: video.path, platform: job.platform, account: account.name, caption: post.caption,
+      files, sound: post.tiktok?.phoneSound, platform: job.platform, account: account.name, caption: post.caption,
       // Everyone: a campaign post's Only me is only there because the TikTok API demands it of posts FreePoster makes
       // on its own (nobody can choose another), and the phone doesn't post through that API.
       visibility: "public", allowComments: !(post.tiktok?.disableComment ?? false), ref,
@@ -250,6 +260,15 @@ export class Runner {
     }
   }
 
+  /** Every image of a photo post is still the exact file the post was made with. */
+  private async checkPhotos(post: Post): Promise<void> {
+    for (const item of post.photos!.items) {
+      if (!existsSync(item.path) || (await hashFile(item.path)) !== item.sha256) {
+        throw new FatalError("an image in this post changed after it was scheduled; make the post again");
+      }
+    }
+  }
+
   /**
    * A photo post's job: checks each image is still the exact file the post was made with, prepares it for the
    * platform, and hands the set to the publisher. Errors go to run()'s handler.
@@ -259,10 +278,7 @@ export class Runner {
     if (PULLS_BY_URL.has(job.platform) && !r2Configured()) {
       throw new FatalError("set up photo hosting (R2) in Setup to post photos to TikTok, Instagram or Facebook");
     }
-    const changed = "an image in this post changed after it was scheduled; make the post again";
-    for (const item of post.photos!.items) {
-      if (!existsSync(item.path) || (await hashFile(item.path)) !== item.sha256) throw new FatalError(changed);
-    }
+    await this.checkPhotos(post);
     // What this job posts, recorded before anything is sent: the set's hash stands for the images.
     this.store.recordUpload(job.id, post.sha256);
     const photos = [];
