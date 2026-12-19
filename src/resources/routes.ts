@@ -1,6 +1,7 @@
 // The Resources tab's API: upload, add text, rename, delete and fetch the files kept per account set.
 // Views never carry a file path: the page reaches a file only through /api/resources/:id/file.
 import { unlinkSync } from "node:fs";
+import { tagsFor } from "./fields.ts";
 import type { FastifyInstance } from "fastify";
 import { accountSets, defaultSetId, setToken } from "../accounts.ts";
 import type { Store } from "../db.ts";
@@ -42,6 +43,13 @@ export function resourceSets(store: Store, rs: ResourceStore) {
 
 export function registerResourceRoutes(app: FastifyInstance, store: Store, rs: ResourceStore): void {
   app.get("/api/resources", async () => ({ defaultSetId: defaultSetId(store), sets: resourceSets(store, rs) }));
+
+  /** What the @ picker offers in a field: the set's resources and the external ones. */
+  app.get<{ Querystring: { set?: string } }>("/api/tags", async (req, reply) => {
+    const setId = setIdFrom(store, req.query.set);
+    if (typeof setId === "string") return reply.code(400).send({ error: setId });
+    return { setId, tags: tagsFor(store, setId) };
+  });
 
   app.post("/api/resources", async (req, reply) => {
     const fields: Record<string, string> = {};
