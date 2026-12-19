@@ -10,4 +10,6 @@ export const campaignBrief = (cs: CampaignStore, c: Campaign) => ({
   autorun_instructions: c.autorunInstructions,
   /** every post of this campaign goes through PhonePoster (the phone); only the user changes this */
   use_phoneposter: c.usePhonePoster,
+  /** the Favorites sound PhonePoster adds on the phone ("" for none); only the user changes this */
+  phone_sound: c.phoneSound,
 });

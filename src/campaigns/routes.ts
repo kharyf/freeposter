@@ -64,7 +64,7 @@ function campaignRoutes(app: FastifyInstance, store: Store, worker?: CampaignWor
   /** The campaign as the tab shows it. */
   const view = (c: Campaign) => ({
     id: c.id, name: c.name, rows: c.rows, compiled: c.compiled, enabled: c.enabled, autorun: c.autorun, autorunInstructions: c.autorunInstructions,
-    runnable: cs.isRunnable(c), accountSetId: c.accountSetId, usePhonePoster: c.usePhonePoster, excluded: cs.excluded(c.id), held: filesHeldBy(store, c.id),
+    runnable: cs.isRunnable(c), accountSetId: c.accountSetId, usePhonePoster: c.usePhonePoster, phoneSound: c.phoneSound, excluded: cs.excluded(c.id), held: filesHeldBy(store, c.id),
   });
   /** Resolves `:id` to a campaign, or answers 400/404 itself. */
   const campaignOf = (params: unknown, reply: FastifyReply): Campaign | undefined => {
@@ -202,6 +202,19 @@ function campaignRoutes(app: FastifyInstance, store: Store, worker?: CampaignWor
     const on = bodyOf(req).on;
     if (typeof on !== "boolean") return bad(reply, "on must be true or false");
     cs.setUsePhonePoster(c.id, on);
+    return view(cs.campaign(c.id)!);
+  });
+
+  /** Phone sound: a favorited TikTok sound PhonePoster adds on the phone ("" clears it). Same rule as PhonePoster's --sound. */
+  app.put("/api/campaigns/:id/phone-sound", async (req, reply) => {
+    const c = campaignOf(req.params, reply);
+    if (!c) return;
+    const sound = bodyOf(req).sound;
+    if (typeof sound !== "string") return bad(reply, "phone sound must be text");
+    const title = sound.trim();
+    if (title.length > 100) return bad(reply, "phone sound must be at most 100 characters");
+    if (/[\r\n]/.test(title)) return bad(reply, "phone sound must be one line");
+    cs.setPhoneSound(c.id, title);
     return view(cs.campaign(c.id)!);
   });
 

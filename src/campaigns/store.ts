@@ -125,6 +125,8 @@ export interface Campaign {
   accountSetId: number | null;
   /** every post of this campaign goes through PhonePoster (the phone) instead of the platforms' APIs */
   usePhonePoster: boolean;
+  /** the title of a sound in the TikTok account's Favorites that PhonePoster adds on the phone ("" for none) */
+  phoneSound: string;
   defaultPostTimes: string[];
   dailyPostCap: number;
   createdAt: number;
@@ -179,7 +181,7 @@ const toType = (r: any): VideoType => ({ id: r.id, name: r.name, color: r.color,
 const toCampaign = (r: any): Campaign => ({
   id: r.id, name: r.name, rows: r.rows ? (JSON.parse(r.rows) as Record<string, unknown>[]).map(migrateRow) as unknown as Row[] : [], text: r.text, textSha: r.text_sha, compiled: r.compiled ? JSON.parse(r.compiled) : null,
   compiledSha: r.compiled_sha, confirmedAt: r.confirmed_at, enabled: Boolean(r.enabled), autorun: Boolean(r.autorun),
-  autorunInstructions: r.autorun_instructions ?? "", accountSetId: r.account_set_id, usePhonePoster: Boolean(r.use_phoneposter), defaultPostTimes: JSON.parse(r.default_post_times), dailyPostCap: r.daily_post_cap,
+  autorunInstructions: r.autorun_instructions ?? "", accountSetId: r.account_set_id, usePhonePoster: Boolean(r.use_phoneposter), phoneSound: r.phone_sound ?? "", defaultPostTimes: JSON.parse(r.default_post_times), dailyPostCap: r.daily_post_cap,
   createdAt: r.created_at, updatedAt: r.updated_at,
 });
 const toTask = (r: any): CampaignTask => ({
@@ -334,6 +336,7 @@ export class CampaignStore {
     }
     if (!campaignColumns.some((c) => c.name === "autorun_instructions")) store.db.exec("ALTER TABLE campaigns ADD COLUMN autorun_instructions TEXT NOT NULL DEFAULT ''");
     if (!campaignColumns.some((c) => c.name === "use_phoneposter")) store.db.exec("ALTER TABLE campaigns ADD COLUMN use_phoneposter INTEGER NOT NULL DEFAULT 0");
+    if (!campaignColumns.some((c) => c.name === "phone_sound")) store.db.exec("ALTER TABLE campaigns ADD COLUMN phone_sound TEXT NOT NULL DEFAULT ''");
     this.migrateLooks();
     this.migrateRowIds();
   }
@@ -547,6 +550,10 @@ export class CampaignStore {
 
   setAutorunInstructions(id: number, text: string) {
     this.db.prepare("UPDATE campaigns SET autorun_instructions = ?, updated_at = ? WHERE id = ?").run(text, Date.now(), id);
+  }
+
+  setPhoneSound(id: number, sound: string) {
+    this.db.prepare("UPDATE campaigns SET phone_sound = ?, updated_at = ? WHERE id = ?").run(sound, Date.now(), id);
   }
 
   setUsePhonePoster(id: number, on: boolean) {

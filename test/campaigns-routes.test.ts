@@ -124,6 +124,32 @@ test("campaigns: create, list, and the settings routes", async () => {
   assert.equal((await send("GET", "/api/campaigns/999/tasks")).statusCode, 404);
 });
 
+test("a campaign's phone sound is set, trimmed, cleared and checked", async () => {
+  const { send, cs } = setup();
+  const id = (await send("POST", "/api/campaigns", { name: "Sound" })).json().id as number;
+  assert.equal(cs.campaign(id)!.phoneSound, "", "no phone sound until the user sets one");
+  let res = await send("PUT", `/api/campaigns/${id}/phone-sound`, { sound: "  Mackenzie " });
+  assert.equal(res.statusCode, 200, res.body);
+  assert.equal(res.json().phoneSound, "Mackenzie");
+  assert.equal(cs.campaign(id)!.phoneSound, "Mackenzie");
+  const real = "\u2022Mackenzie\u2022 - original sound";
+  res = await send("PUT", `/api/campaigns/${id}/phone-sound`, { sound: real });
+  assert.equal(res.json().phoneSound, real);
+  assert.equal(cs.campaign(id)!.phoneSound, real, "non-ASCII bullets survive the round trip");
+  res = await send("PUT", `/api/campaigns/${id}/phone-sound`, { sound: "" });
+  assert.equal(res.statusCode, 200);
+  assert.equal(cs.campaign(id)!.phoneSound, "");
+  await send("PUT", `/api/campaigns/${id}/phone-sound`, { sound: "Kept" });
+  for (const sound of [5, "x".repeat(101), "two\nlines", "two\rlines"]) {
+    res = await send("PUT", `/api/campaigns/${id}/phone-sound`, { sound });
+    assert.equal(res.statusCode, 400, String(sound));
+    assert.match(res.json().error, /phone sound/i);
+  }
+  assert.equal(cs.campaign(id)!.phoneSound, "Kept", "a refused sound changes nothing");
+  assert.equal((await send("PUT", `/api/campaigns/${id}/phone-sound`, { sound: "x".repeat(100) })).statusCode, 200);
+  assert.equal((await send("PUT", "/api/campaigns/999/phone-sound", { sound: "" })).statusCode, 404);
+});
+
 test("the table saves whole and runs at once; a bad one is a 400 with its problems and changes nothing", async () => {
   const { send, cs, campaignId, row, hook } = setup();
   let res = await send("PUT", `/api/campaigns/${campaignId}/rows`, { rows: [row({ id: null as never }), row({ id: null as never, origin: "drive", text: "Gatekeeping", time: "17:30", days: ["mon", "fri"], quantity: 3 })] });

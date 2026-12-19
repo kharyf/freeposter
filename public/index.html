@@ -4680,6 +4680,7 @@ function cpCardHtml(c) {
     <div class="cp-settings">
       <div><label for="cpSet${c.id}">Account set</label><select id="cpSet${c.id}" data-cp-set="${c.id}">${setOpts.join("")}</select></div>
       <label class="cp-switch cp-pp" title="Post every video of this campaign through PhonePoster (the phone) instead of the platforms' APIs"><input type="checkbox" id="cpPp${c.id}" data-cp-pp="${c.id}" ${c.usePhonePoster ? "checked" : ""}> Use PhonePoster</label>
+      <label class="cp-switch cp-pp" title="A sound saved in the TikTok account's Favorites, added on the phone by PhonePoster. It replaces each row's Sound. Empty: rows use their own Sound.">Phone sound <input type="text" id="cpPs${c.id}" data-cp-ps="${c.id}" maxlength="100" value="${esc(c.phoneSound || "")}" placeholder="none"></label>
     </div>
     ${cpTableHtml(c)}
     ${noteHtml}
@@ -4972,6 +4973,11 @@ $("cpList").addEventListener("change", async (e) => {
     const on = t.checked;
     const r = await cpBusy(t, () => cpCall("PUT", `/api/campaigns/${id}/phoneposter`, { on }));
     return cpApply(id, r, r.ok ? (on ? "PhonePoster on." : "PhonePoster off.") : null);
+  }
+  if (t.dataset.cpPs !== undefined) {
+    const id = Number(t.dataset.cpPs);
+    const r = await cpBusy(t, () => cpCall("PUT", `/api/campaigns/${id}/phone-sound`, { sound: t.value }));
+    return cpApply(id, r, r.ok ? "Phone sound saved." : null);
   }
   if (t.dataset.cpSet !== undefined && t.matches("select")) {
     const id = Number(t.dataset.cpSet);
