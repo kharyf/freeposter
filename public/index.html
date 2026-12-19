@@ -68,6 +68,13 @@
   .counters { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; color: var(--muted); margin-top: 4px; }
   .over { color: var(--bad); font-weight: 600; }
   video { width: 100%; max-height: 320px; background: #000; border-radius: 8px; margin-top: 8px; display: none; }
+  .ext table { border-collapse: collapse; width: 100%; margin: 6px 0; }
+  .ext th { text-align: left; font-size: 12px; font-weight: 600; padding: 4px 6px; }
+  .ext td { padding: 3px 6px; vertical-align: top; }
+  .ext td input, .ext td select { width: 100%; margin: 0; box-sizing: border-box; }
+  .ext td.x { width: 1%; }
+  .ext .ext-err { color: var(--err, #c0392b); font-size: 12px; }
+  .ext .ext-note { font-size: 12px; }
   .drive .check { display: flex; gap: 8px; align-items: center; font-weight: 400; margin: 4px 0; }
   .drive .check input { width: auto; margin: 0; }
   .drive .actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
@@ -1359,7 +1366,7 @@ const SETUP_STEPS = [
   { id: "limits", title: "Limits" },
   { id: "production", title: "Production tools" },
   { id: "connect", title: "Connect accounts" },
-  { id: "drive", title: "Google Drive folder" },
+  { id: "drive", title: "External Resources" },
 ];
 let settings = null;
 let stepIndex = 0;
@@ -1620,7 +1627,7 @@ const stepDone = (s) =>
   : s.id === "welcome" ? Boolean(settings.tools.ffmpeg && settings.tools.ffprobe)
   : s.platform ? settings.configured[s.id]
   : s.id === "connect" ? status.accounts.length > 0
-  : s.id === "drive" ? Boolean(driveView?.folderId)
+  : s.id === "drive" ? extRows.length > 0
   : s.id === "r2" ? settings.r2Configured
   : false;
 
@@ -1668,7 +1675,9 @@ const tool = (name, version) => version
 
 function stepHtml(step) {
   if (step.id === "drive") {
-    return `<h1>${esc(step.title)}</h1><p class="muted">FreePoster watches this folder and posts the videos you put in it.</p><div id="driveBody" class="drive muted">Loading…</div>`;
+    return `<h1>${esc(step.title)}</h1><p class="muted">Images, videos, audio and Google Drive folders that live outside FreePoster. Tag one as <code>@slug</code> anywhere you'd tag a resource; FreePoster copies the file when an edit uses it.</p>
+      <div id="extTable" class="ext">Loading…</div>
+      <div id="driveBody" class="drive muted">Loading…</div>`;
   }
   if (step.id === "redirect") {
     const done = settings.redirectDone;
@@ -1844,7 +1853,7 @@ function renderSetup() {
       <button type="button" class="primary" data-nav="next">${last ? "Finish" : "Save & continue"}</button>
     </div>`;
   renderStepList();
-  if (step.id === "drive") { if (driveView) renderDrive(driveView); else void loadDrive(); }
+  if (step.id === "drive") { if (driveView) renderDrive(driveView); else void loadDrive(); void loadExternal(); }
   if (step.id === "production") { void loadProductionHealth(); void loadWangpModels(); void loadGameplayVoice(); }
 }
 
@@ -1859,12 +1868,7 @@ function renderStepList() {
 
 async function saveStep() {
   const step = setupSteps()[stepIndex];
-  if (step.id === "drive") {
-    // Finish/Continue also saves a folder link that was typed but not yet saved with the form's own Save.
-    const typed = $("driveFolder")?.value.trim();
-    if (typed && typed !== (driveView?.folderUrl ?? "")) await saveDrive({ throwOnError: true });
-    return;
-  }
+  if (step.id === "drive") return; // each External Resources row saves itself when it's left
   const values = {};
   for (const input of $("stepBody").querySelectorAll("[data-key]")) values[input.dataset.key] = input.value;
   const prefs = {};
@@ -3122,10 +3126,8 @@ document.addEventListener("click", async (e) => {
     loadDrive();
     loadPosts();
   }
-  const driveSave = e.target.closest("#driveSave");
-  if (driveSave) saveDrive();
   const driveDisconnect = e.target.closest("#driveDisconnect");
-  if (driveDisconnect && confirm("Stop watching the Google Drive folder? Posts already scheduled from it still go out.")) {
+  if (driveDisconnect && confirm("Disconnect Google Drive? Drive rows can't be used or watched until you connect again. Posts already scheduled still go out.")) {
     await fetch("/api/drive", { method: "DELETE" });
     loadDrive();
   }
@@ -3171,6 +3173,98 @@ $("approveEdit").addEventListener("click", async () => {
 });
 $("useOriginal").addEventListener("click", () => { $("doEdit").checked = false; $("editBox").hidden = true; resetEdit(); videoDuration = $("preview").duration || null; checkDuration(); });
 
+// ---- External Resources: links tagged @slug like resources. Each row saves itself when it's left. ----
+
+const EXT_TYPES = [["image", "Image"], ["video", "Video"], ["audio", "Audio"], ["folder", "Folder"]];
+let extRows = []; // saved rows, from the server
+let extDrafts = []; // rows added with + and not saved yet: { key, type, slug, link }
+const extErrors = {}; // row id or draft key -> its last error
+let extDraftSeq = 0;
+
+const isDriveLink = (link) => /^https:\/\/(drive|docs)\.google\.com\//.test(link || "");
+
+async function loadExternal() {
+  const r = await fetch("/api/external-resources").then((x) => x.json()).catch(() => ({ rows: [] }));
+  extRows = r.rows ?? [];
+  if ($("extTable") && !$("extTable").contains(document.activeElement)) renderExternal();
+  if ($("stepSelect") && !$("stepSelect").contains(document.activeElement)) renderStepList();
+}
+
+function extRowHtml(r, key) {
+  const err = extErrors[key];
+  const note = isDriveLink(r.link) && !driveView?.connected ? `<div class="ext-note muted">Connect Google Drive to use this link</div>` : "";
+  return `<tr data-ext="${esc(key)}">
+    <td><select data-ext-f="type" aria-label="Type">${EXT_TYPES.map(([v, l]) => `<option value="${v}" ${r.type === v ? "selected" : ""}>${l}</option>`).join("")}</select></td>
+    <td><input type="text" data-ext-f="slug" maxlength="28" value="${esc(r.slug)}" aria-label="Slug" autocomplete="off" spellcheck="false"></td>
+    <td><input type="text" data-ext-f="link" placeholder="https://..." value="${esc(r.link)}" aria-label="Link" autocomplete="off" spellcheck="false">${note}${err ? `<div class="ext-err" role="alert">${esc(err)}</div>` : ""}</td>
+    <td class="x"><button type="button" data-ext-del aria-label="Delete row" title="Delete row">x</button></td>
+  </tr>`;
+}
+
+function renderExternal() {
+  const box = $("extTable");
+  if (!box) return;
+  box.innerHTML = `<table>
+    <thead><tr><th>Type</th><th>Slug</th><th>Link</th><th></th></tr></thead>
+    <tbody>${extRows.map((r) => extRowHtml(r, String(r.id))).join("")}${extDrafts.map((d) => extRowHtml(d, d.key)).join("")}</tbody>
+  </table>
+  <button type="button" data-ext-add aria-label="Add row" title="Add row">+</button>`;
+}
+
+function extFields(tr) {
+  const f = {};
+  for (const el of tr.querySelectorAll("[data-ext-f]")) f[el.dataset.extF] = el.value.trim();
+  return f;
+}
+
+async function saveExtRow(tr) {
+  const key = tr.dataset.ext;
+  const f = extFields(tr);
+  const draft = extDrafts.find((d) => d.key === key);
+  if (draft) {
+    Object.assign(draft, f);
+    if (!f.slug || !f.link) return; // a new row is saved once its slug and link are filled
+  }
+  const res = draft
+    ? await fetch("/api/external-resources", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(f) })
+    : await fetch(`/api/external-resources/${key}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(f) });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) { extErrors[key] = body.error ?? "couldn't save this row"; renderExternal(); return; }
+  delete extErrors[key];
+  if (draft) extDrafts = extDrafts.filter((d) => d.key !== key);
+  await loadExternal();
+  renderExternal();
+}
+
+document.addEventListener("input", (e) => {
+  const el = e.target.closest?.('[data-ext-f="slug"]');
+  if (!el) return;
+  const clean = el.value.toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 28);
+  if (clean !== el.value) el.value = clean;
+});
+document.addEventListener("change", (e) => {
+  const tr = e.target.closest?.("tr[data-ext]");
+  if (tr && e.target.matches("[data-ext-f]")) void saveExtRow(tr);
+});
+document.addEventListener("click", async (e) => {
+  if (e.target.closest?.("[data-ext-add]")) {
+    extDrafts.push({ key: `new${++extDraftSeq}`, type: "image", slug: "", link: "" });
+    renderExternal();
+    $("extTable").querySelector(`tr[data-ext="new${extDraftSeq}"] [data-ext-f="slug"]`)?.focus();
+    return;
+  }
+  const del = e.target.closest?.("[data-ext-del]");
+  if (!del) return;
+  const key = del.closest("tr[data-ext]").dataset.ext;
+  if (extDrafts.some((d) => d.key === key)) { extDrafts = extDrafts.filter((d) => d.key !== key); renderExternal(); return; }
+  const row = extRows.find((r) => String(r.id) === key);
+  if (row && !confirm(`Delete @${row.slug}? Edits that already used it keep their copy.`)) return;
+  await fetch(`/api/external-resources/${key}`, { method: "DELETE" });
+  delete extErrors[key];
+  await loadExternal();
+  renderExternal();
+});
+
 // ---- Google Drive folder: new videos there are edited, captioned by the AI providers and scheduled by their name ----
 
 const DRIVE_STATE = {
@@ -3186,6 +3280,7 @@ async function loadDrive() {
   driveView = view;
   // Don't redraw a form someone is typing in.
   if ($("driveBody") && !$("driveBody").contains(document.activeElement)) renderDrive(view);
+  if ($("extTable") && !$("extTable").contains(document.activeElement)) renderExternal(); // its "connect Google Drive" notes follow the sign-in
   if ($("stepSelect") && !$("stepSelect").contains(document.activeElement)) renderStepList();
   if (!$("driveFiles").contains(document.activeElement)) renderDriveFiles(view.files, Boolean(view.connected && view.folderId));
 }
@@ -3205,27 +3300,10 @@ function renderDrive(v) {
   body.innerHTML = `
     ${v.error ? `<div class="banner err" style="margin:0 0 10px">${esc(v.error)} <a href="/connect/drive">Reconnect</a></div>` : ""}
     <div class="muted">Signed in as ${esc(v.email)}</div>
-    <label for="driveFolder">Folder link</label>
-    <input id="driveFolder" type="text" placeholder="https://drive.google.com/drive/folders/…" value="${esc(v.folderUrl ?? "")}">
-    <div class="muted">Name each video <code>name_date_time_style_set_RAW</code>, like <code>Gatekeeping_11.1.26_5.30.pm_Basic_PersonalBrand</code>. Underscores only separate the parts, and every part after the name may be left off: no time posts as soon as possible that day; no date uses the day it was uploaded; no style uses the default <a href="#" class="link" data-open-tab="styles">editing style</a>; no set uses the <strong>Default</strong> account set (a set is written without its spaces). Add <code>_RAW</code> at the end for a video you've already edited: FreePoster posts it as it is, with no edit of its own. A name FreePoster can't read clearly is refused, with the reason. Videos already in the folder when you add it are left alone.</div>
+    <div class="muted">FreePoster watches the Drive folder rows above and posts the videos you drop in them. Name each video <code>name_date_time_style_set_RAW</code>, like <code>Gatekeeping_11.1.26_5.30.pm_Basic_PersonalBrand</code>. Underscores only separate the parts, and every part after the name may be left off: no time posts as soon as possible that day; no date uses the day it was uploaded; no style uses the default <a href="#" class="link" data-open-tab="styles">editing style</a>; no set uses the <strong>Default</strong> account set (a set is written without its spaces). Add <code>_RAW</code> at the end for a video you've already edited: FreePoster posts it as it is, with no edit of its own. A name FreePoster can't read clearly is refused, with the reason. Videos already in the folder when you add it are left alone.</div>
     <div class="muted" style="margin-top:8px">The style and set are fixed when a video arrives; changing a default later doesn't move videos already on their way. See them all on the <a href="#" class="link" data-open-tab="calendar">Calendar</a>. Each edit waits for your review first, under <strong>Waiting for your review</strong> here. Approve schedules it; Reject posts nothing; Redo makes a new edit that comes back to you. <code>_RAW</code> videos skip the review.</div>
     <div class="muted" style="margin-top:8px">Your AI providers (see <strong>AI Providers</strong>) write each video's title and caption from what's said in it, or, when nobody speaks, from its on-screen text and what it shows (a few still frames are sent to the provider). If they can't tell what a video is about, the caption is <code>#fyp</code>; you can change it under Upcoming before it posts.</div>
-    <div class="actions"><button type="button" id="driveSave">Save</button><button type="button" id="driveDisconnect">Disconnect</button></div>`;
-}
-
-async function saveDrive({ throwOnError = false } = {}) {
-  banner();
-  const body = { folder: $("driveFolder").value };
-  if (!body.folder.trim()) delete body.folder;
-  const res = await fetch("/api/drive", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-  if (!res.ok) {
-    const message = (await res.json()).error;
-    if (throwOnError) throw new Error(message); // the wizard shows it in #setupError
-    return banner("err", message);
-  }
-  document.activeElement?.blur();
-  banner("ok", "Saved. FreePoster checks the folder every couple of minutes while it's running.");
-  loadDrive();
+    <div class="actions"><button type="button" id="driveDisconnect">Disconnect</button></div>`;
 }
 
 // The From Drive list shows a page at a time; the page size is remembered on this computer.
@@ -5053,6 +5131,7 @@ loadStatus().then(() => {
   // Tabs already on screen at startup load now that status is in (Setup is drawn by openSetup above, or on demand).
   for (const id of visibleTabs(layout)) if (!(opening && id === "setup")) onTabShown(id);
   loadDrive();
+  void loadExternal();
   setInterval(loadDrive, 5000);
 });
 loadPosts();
