@@ -6,7 +6,8 @@ import { join } from "node:path";
 import { dataDir } from "../config.ts";
 import type { Store } from "../db.ts";
 import type { Edit } from "../types.ts";
-import { resolveResources, type ResourceRef } from "../resources/use.ts";
+import { resolveAllResources, type ResourceRef } from "../resources/use.ts";
+import type { FetchDeps } from "../resources/external-fetch.ts";
 import type { ResourceStore } from "../resources/store.ts";
 import { CAMPAIGN_ONLY_PROBLEM, isPureGameplay, isSlideshow, type EditSettings, type ResourceUse } from "./settings.ts";
 
@@ -28,12 +29,12 @@ export interface EditRequest {
   parentEditId?: number | null;
 }
 
-export function createEditFor(store: Store, rs: ResourceStore, req: EditRequest): Edit | string {
+export async function createEditFor(store: Store, rs: ResourceStore, req: EditRequest, deps: FetchDeps = {}): Promise<Edit | string> {
   const settings: EditSettings = { ...req.settings };
   // Pure Gameplay is made only by the campaign worker, from a row's footage and script (never through here).
   if (isPureGameplay(settings)) return CAMPAIGN_ONLY_PROBLEM;
   if (!req.source && !isSlideshow(settings)) return "only a slideshow can be made without a video";
-  const uses = resolveResources(rs, store, req.setId, req.refs, settings.instructions, settings.look, req.keep ?? []);
+  const uses = await resolveAllResources(rs, store, req.setId, req.refs, settings.instructions, settings.look, req.keep ?? [], deps);
   if (typeof uses === "string") return uses;
   settings.setId = req.setId;
   if (uses.length) settings.resources = uses;

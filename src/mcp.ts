@@ -437,7 +437,7 @@ export function mcpTools(store: Store, runner: Runner, publishers: Record<Platfo
         let settings, refs;
         try { settings = parseEditSettings(args.settings, old.settings); refs = parseRefs(args.resources); } catch (err) { throw new ToolError((err as Error).message); }
         // New resources replace the old ones; with none given the old ones stay, and new @mentions are added.
-        const made = createEditFor(store, resources, {
+        const made = await createEditFor(store, resources, {
           source: isManifestSource(old.sourcePath) ? null : { path: old.sourcePath, sha256: old.sha256 },
           settings, setId: old.settings.setId ?? defaultSetId(store), refs,
           keep: args.resources === undefined ? old.settings.resources ?? [] : [], parentEditId: old.id,
@@ -496,7 +496,7 @@ export function mcpTools(store: Store, runner: Runner, publishers: Record<Platfo
         const videoPath = str(args, "video_path");
         if (!videoPath && settings.look !== "slideshow") throw new ToolError("video_path is required unless look is slideshow");
         const saved = videoPath ? await saveUpload(createReadStream(checkedPath(videoPath)), videoPath) : null;
-        const made = createEditFor(store, resources, { source: saved, settings, setId, refs });
+        const made = await createEditFor(store, resources, { source: saved, settings, setId, refs });
         if (typeof made === "string") {
           if (saved) try { unlinkSync(saved.path); } catch {}
           throw new ToolError(made);

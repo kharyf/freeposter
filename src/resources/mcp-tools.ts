@@ -1,5 +1,6 @@
 // MCP tools for resources: the agent can see what the user keeps per account set and add to it.
 import { createReadStream, statSync } from "node:fs";
+import { ExternalStore } from "./external.ts";
 import { basename, isAbsolute } from "node:path";
 import { ToolError, type Tool } from "../api/errors.ts";
 import type { Store } from "../db.ts";
@@ -31,7 +32,8 @@ export function resourceTools(store: Store, rs: ResourceStore): Tool[] {
           if (typeof id === "string") throw new ToolError(id);
           sets = sets.filter((s) => s.id === id);
         }
-        return { sets };
+        const external = new ExternalStore(store).list().map((r) => ({ slug: r.slug, type: r.type, link: r.link, external: true }));
+        return { sets, external };
       },
     },
     {

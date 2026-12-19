@@ -17,35 +17,35 @@ import { account, makeVideo, mcpFixture, multipart, newStore, tmp, verticalSilen
 const png = () => makeVideo(tmp(), "a.png", ["-f", "lavfi", "-i", "color=red:s=64x64", "-frames:v", "1"]);
 const SLIDESHOW = { ...DEFAULT_EDIT, look: "slideshow" as const };
 
-test("a video-less slideshow gets a manifest source and is cached by its key", () => {
+test("a video-less slideshow gets a manifest source and is cached by its key", async () => {
   const store = newStore();
   const rs = new ResourceStore(store);
   const settings = { ...SLIDESHOW, instructions: "3 tips" };
-  const a = createEditFor(store, rs, { source: null, settings, setId: 1, refs: [] });
+  const a = await createEditFor(store, rs, { source: null, settings, setId: 1, refs: [] });
   assert.equal(typeof a, "object");
   const edit = a as any;
   assert.ok(isManifestSource(edit.sourcePath));
   assert.equal(JSON.parse(readFileSync(edit.sourcePath, "utf8")).instructions, "3 tips");
-  const b = createEditFor(store, rs, { source: null, settings, setId: 1, refs: [] }) as any;
+  const b = (await createEditFor(store, rs, { source: null, settings, setId: 1, refs: [] })) as any;
   assert.equal(b.id, edit.id);
   assert.equal(edit.settings.setId, 1);
   assert.equal(edit.settings.resources, undefined);
 });
 
-test("only a slideshow can be made without a video; it needs something to go on", () => {
+test("only a slideshow can be made without a video; it needs something to go on", async () => {
   const store = newStore();
   const rs = new ResourceStore(store);
-  assert.equal(createEditFor(store, rs, { source: null, settings: DEFAULT_EDIT, setId: 1, refs: [] }), "only a slideshow can be made without a video");
-  assert.equal(createEditFor(store, rs, { source: null, settings: SLIDESHOW, setId: 1, refs: [] }), "a slideshow without a video needs instructions or tagged resources");
+  assert.equal(await createEditFor(store, rs, { source: null, settings: DEFAULT_EDIT, setId: 1, refs: [] }), "only a slideshow can be made without a video");
+  assert.equal(await createEditFor(store, rs, { source: null, settings: SLIDESHOW, setId: 1, refs: [] }), "a slideshow without a video needs instructions or tagged resources");
 });
 
 test("tagged resources are resolved into the edit's settings with their files", async () => {
   const store = newStore();
   const rs = new ResourceStore(store);
   const logo = (await rs.addFile(1, png(), "logo.png", { tag: "logo" })) as any;
-  const edit = createEditFor(store, rs, { source: null, settings: SLIDESHOW, setId: 1, refs: [{ tag: "logo" }] }) as any;
+  const edit = (await createEditFor(store, rs, { source: null, settings: SLIDESHOW, setId: 1, refs: [{ tag: "logo" }] })) as any;
   assert.deepEqual(edit.settings.resources.map((r: any) => [r.tag, r.as, r.path]), [["logo", "slide", logo.path]]);
-  assert.equal(createEditFor(store, rs, { source: null, settings: SLIDESHOW, setId: 1, refs: [{ tag: "nope" }] }), "no resource tagged @nope in the account set Personal Brand");
+  assert.equal(await createEditFor(store, rs, { source: null, settings: SLIDESHOW, setId: 1, refs: [{ tag: "nope" }] }), "no resource tagged @nope in the account set Personal Brand");
 });
 
 function server() {

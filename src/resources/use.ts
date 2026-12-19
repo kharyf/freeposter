@@ -4,6 +4,8 @@ import { accountSets } from "../accounts.ts";
 import type { Store } from "../db.ts";
 import type { EditSettings, ResourceRole, ResourceUse } from "../edit/settings.ts";
 import type { ResourceKind, ResourceStore } from "./store.ts";
+import { ExternalStore } from "./external.ts";
+import { fetchExternal, type ExternalFile, type FetchDeps } from "./external-fetch.ts";
 
 export interface ResourceRef { tag: string; as?: ResourceRole }
 
@@ -53,7 +55,7 @@ export function parseRefs(raw: unknown): ResourceRef[] {
  * each tag once. Returns why not as a string.
  */
 export function resolveResources(rs: ResourceStore, store: Store, setId: number, refs: ResourceRef[], instructions: string | undefined,
-  look: EditSettings["look"], keep: ResourceUse[] = []): ResourceUse[] | string {
+  look: EditSettings["look"], keep: ResourceUse[] = [], external: Map<string, ExternalFile[]> = new Map()): ResourceUse[] | string {
   const uses: ResourceUse[] = [];
   const have = (tag: string) => uses.some((u) => u.tag === tag);
   for (const k of keep) if (!have(k.tag)) uses.push(k);
@@ -61,6 +63,16 @@ export function resolveResources(rs: ResourceStore, store: Store, setId: number,
   for (const ref of wanted) {
     if (have(ref.tag)) continue;
     const r = rs.byTag(setId, ref.tag);
+    const files = r ? undefined : external.get(ref.tag);
+    if (files) {
+      for (const f of files) {
+        const as = ref.as ?? defaultRole(f.kind, look);
+        if (!ROLES_BY_KIND[f.kind].includes(as)) return `@${ref.tag} is ${f.kind}: it can be used as ${ROLES_BY_KIND[f.kind].join(" or ")}`;
+        if (as === "slide" && look !== "slideshow") return "slide is only for the Slideshow style";
+        uses.push({ id: f.externalId, tag: ref.tag, kind: f.kind, path: f.path, sha256: f.sha256, as, source: "external" });
+      }
+      continue;
+    }
     if (!r) {
       const name = accountSets(store).find((s) => s.id === setId)?.name ?? `set ${setId}`;
       return `no resource tagged @${ref.tag} in the account set ${name}`;
@@ -77,4 +89,26 @@ export function resolveResources(rs: ResourceStore, store: Store, setId: number,
   if (look === "slideshow" && count("slide") + count("clip") > MAX_SLIDES_AND_CLIPS) return "a slideshow takes at most 30 slides and clips";
   if (uses.length > MAX_RESOURCES) return "an edit takes at most 40 resources";
   return uses;
+}
+
+/**
+ * resolveResources, after reading every wanted tag that isn't a resource in the set but is an external slug: its
+ * link is copied now (external-fetch.ts) and the copy goes into the edit. Tags the edit already keeps aren't read again.
+ */
+export async function resolveAllResources(rs: ResourceStore, store: Store, setId: number, refs: ResourceRef[], instructions: string | undefined,
+  look: EditSettings["look"], keep: ResourceUse[] = [], deps: FetchDeps = {}): Promise<ResourceUse[] | string> {
+  const kept = new Set(keep.map((k) => k.tag));
+  const wanted = [...refs.map((r) => r.tag), ...mentionedTags(instructions)].filter((t, i, all) => all.indexOf(t) === i && !kept.has(t));
+  const external = new Map<string, ExternalFile[]>();
+  const ext = new ExternalStore(store);
+  for (const tag of wanted) {
+    if (rs.byTag(setId, tag)) continue;
+    const row = ext.bySlug(tag);
+    if (!row) continue;
+    const files = await fetchExternal(store, row, deps);
+    if (typeof files === "string") return files;
+    if (!files.length) return `@${tag} is an empty folder`;
+    external.set(tag, files);
+  }
+  return resolveResources(rs, store, setId, refs, instructions, look, keep, external);
 }

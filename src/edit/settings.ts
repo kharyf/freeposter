@@ -43,7 +43,8 @@ export interface EditSettings {
 
 /** What a resource does in an edit: kinds allow some roles (text: context, audio: music, image: slide or overlay, video: clip). */
 export type ResourceRole = "music" | "overlay" | "slide" | "clip" | "context";
-export interface ResourceUse { id: number; tag: string; kind: ResourceKind; path: string; sha256: string; as: ResourceRole }
+/** A resource an edit uses, fixed when the edit is made. An external one ("external") has its row id as id and its slug as tag. */
+export interface ResourceUse { id: number; tag: string; kind: ResourceKind; path: string; sha256: string; as: ResourceRole; source?: "external" }
 
 export const isFancy = (s: EditSettings): boolean => s.look === "fancy";
 export const isSlideshow = (s: EditSettings): boolean => s.look === "slideshow";
@@ -55,9 +56,9 @@ export const CAMPAIGN_ONLY_PROBLEM = "Pure Gameplay is only made from a campaign
 export const MAX_INSTRUCTIONS = 2000;
 
 /** The settings as the page and agents see them: resources by id, tag, kind and role, never a path or hash. */
-export function publicSettings(s: EditSettings): Omit<EditSettings, "resources"> & { resources?: Pick<ResourceUse, "id" | "tag" | "kind" | "as">[] } {
+export function publicSettings(s: EditSettings): Omit<EditSettings, "resources"> & { resources?: Pick<ResourceUse, "id" | "tag" | "kind" | "as" | "source">[] } {
   const { resources, ...rest } = s;
-  return resources?.length ? { ...rest, resources: resources.map((r) => ({ id: r.id, tag: r.tag, kind: r.kind, as: r.as })) } : rest;
+  return resources?.length ? { ...rest, resources: resources.map((r) => ({ id: r.id, tag: r.tag, kind: r.kind, as: r.as, ...(r.source ? { source: r.source } : {}) })) } : rest;
 }
 
 export const DEFAULT_EDIT: EditSettings = { tighten: true, captions: true, reframe: true, audio: true, punchIn: true };

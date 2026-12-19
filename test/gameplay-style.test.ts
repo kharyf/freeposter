@@ -52,9 +52,9 @@ test("a Drive file can't ask for Pure Gameplay", () => {
   assert.deepEqual(r, { ok: false, reason: CAMPAIGN_ONLY_PROBLEM });
 });
 
-test("an edit outside a campaign row can't use Pure Gameplay", () => {
+test("an edit outside a campaign row can't use Pure Gameplay", async () => {
   const store = newStore();
-  const r = createEditFor(store, new ResourceStore(store), { source: { path: "C:/x.mp4", sha256: "ab" }, settings: parseEditSettings({ look: "pure-gameplay" }), setId: 1, refs: [] });
+  const r = await createEditFor(store, new ResourceStore(store), { source: { path: "C:/x.mp4", sha256: "ab" }, settings: parseEditSettings({ look: "pure-gameplay" }), setId: 1, refs: [] });
   assert.equal(r, CAMPAIGN_ONLY_PROBLEM);
 });
 

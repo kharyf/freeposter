@@ -26,7 +26,7 @@ function setup() {
 
 test("instructions only: a text card per sentence", async () => {
   const { store, rs, worker } = setup();
-  const edit = createEditFor(store, rs, { source: null, settings: { ...SLIDESHOW, instructions: "First tip. Second tip. Third tip." }, setId: 1, refs: [] }) as any;
+  const edit = (await createEditFor(store, rs, { source: null, settings: { ...SLIDESHOW, instructions: "First tip. Second tip. Third tip." }, setId: 1, refs: [] })) as any;
   await worker.tick();
   const done = store.edit(edit.id)!;
   assert.equal(done.state, "ready", done.error ?? "");
@@ -42,7 +42,7 @@ test("tagged images and music: the music sets the length and loops to fill it", 
   await rs.addFile(1, png("red"), "a.png", { tag: "a" });
   await rs.addFile(1, png("blue"), "b.png", { tag: "b" });
   await rs.addFile(1, makeVideo(tmp(), "s.mp3", ["-f", "lavfi", "-i", "sine=frequency=330", "-t", "5"]), "song.mp3", { tag: "song" });
-  const edit = createEditFor(store, rs, { source: null, settings: { ...SLIDESHOW, instructions: "@a @b @song" }, setId: 1, refs: [] }) as any;
+  const edit = (await createEditFor(store, rs, { source: null, settings: { ...SLIDESHOW, instructions: "@a @b @song" }, setId: 1, refs: [] })) as any;
   await worker.tick();
   const done = store.edit(edit.id)!;
   assert.equal(done.state, "ready", done.error ?? "");
@@ -55,7 +55,7 @@ test("a logo goes over every slide", async () => {
   const { store, rs, worker, dir } = setup();
   await rs.addFile(1, png("red"), "a.png", { tag: "a" });
   await rs.addFile(1, png("green"), "logo.png", { tag: "logo" });
-  const edit = createEditFor(store, rs, { source: null, settings: { ...SLIDESHOW, instructions: "x" }, setId: 1, refs: [{ tag: "a" }, { tag: "logo", as: "overlay" }] }) as any;
+  const edit = (await createEditFor(store, rs, { source: null, settings: { ...SLIDESHOW, instructions: "x" }, setId: 1, refs: [{ tag: "a" }, { tag: "logo", as: "overlay" }] })) as any;
   await worker.tick();
   const done = store.edit(edit.id)!;
   assert.equal(done.state, "ready", done.error ?? "");
@@ -79,7 +79,7 @@ test("a video alone: slides are stills from it, timed to the narration", async (
 
 test("stopping mid-render leaves the edit to be requeued, not failed", async () => {
   const { store, rs, worker } = setup();
-  const edit = createEditFor(store, rs, { source: null, settings: { ...SLIDESHOW, instructions: Array.from({ length: 20 }, (_, i) => `Tip number ${i}.`).join(" ") }, setId: 1, refs: [] }) as any;
+  const edit = (await createEditFor(store, rs, { source: null, settings: { ...SLIDESHOW, instructions: Array.from({ length: 20 }, (_, i) => `Tip number ${i}.`).join(" ") }, setId: 1, refs: [] })) as any;
   const running = worker.tick()!;
   for (let i = 0; i < 400 && !(store.edit(edit.id)!.progress > 0); i++) await new Promise((r) => setTimeout(r, 10));
   worker.stop();
@@ -105,7 +105,7 @@ test("a Slideshow edit with layers runs the extras pass and notes what it left o
   const { store, rs, worker, dir } = setup();
   await rs.addFile(1, png("red"), "a.png", { tag: "a" });
   const layers = parseLayers([{ type: "text", text: "HELLO", size: 300, outline: 0 }, { type: "text", text: "{cta}" }]);
-  const edit = createEditFor(store, rs, { source: null, settings: { ...SLIDESHOW, instructions: "x", layers }, setId: 1, refs: [{ tag: "a" }] }) as any;
+  const edit = (await createEditFor(store, rs, { source: null, settings: { ...SLIDESHOW, instructions: "x", layers }, setId: 1, refs: [{ tag: "a" }] })) as any;
   await worker.tick();
   const done = store.edit(edit.id)!;
   assert.equal(done.state, "ready", done.error ?? "");

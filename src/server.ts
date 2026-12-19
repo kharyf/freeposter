@@ -845,7 +845,7 @@ export function buildServer(store: Store, runner: Runner, publishers: Record<Pla
       if (!saved && !isSlideshow(settings)) throw new Error("attach a video file");
       const setId = setIdFrom(store, fields.setId);
       if (typeof setId === "string") throw new Error(setId);
-      const made = createEditFor(store, resources, { source: saved ?? null, settings, setId, refs: parseRefs(fields.resources ? JSON.parse(fields.resources) : undefined) });
+      const made = await createEditFor(store, resources, { source: saved ?? null, settings, setId, refs: parseRefs(fields.resources ? JSON.parse(fields.resources) : undefined) });
       if (typeof made === "string") throw new Error(made);
       // The same file and settings were edited before: keep that edit and drop this copy.
       if (saved && made.sourcePath !== saved.path) try { unlinkSync(saved.path); } catch {}
