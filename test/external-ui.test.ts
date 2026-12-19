@@ -33,3 +33,8 @@ test("slugs are cleaned as you type: lowercase letters and digits only", () => {
 test("a Drive link without a Google sign-in says to connect", () => {
   assert.ok(html.includes("Connect Google Drive to use this link"));
 });
+
+test("Drive folder rows have a Watch checkbox, and From Drive shows each video's folder", () => {
+  assert.ok(html.includes("data-ext-watch"));
+  assert.ok(html.includes("data-drive-folder"));
+});

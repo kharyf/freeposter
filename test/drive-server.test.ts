@@ -8,6 +8,7 @@ import { publishers } from "../src/platforms/index.ts";
 import { ReviewService } from "../src/review/service.ts";
 import { Runner } from "../src/runner.ts";
 import { buildServer } from "../src/server.ts";
+import { ExternalStore } from "../src/resources/external.ts";
 import { account, newStore, sha256, tmp, verticalSilent } from "./helpers.ts";
 
 let clip: string;
@@ -163,10 +164,10 @@ test("cancelling a Drive post marks its file cancelled", async () => {
 });
 
 test("Sync needs a folder, then reports what it took off", async () => {
-  const { store, app } = setup();
+  const { store, app, put } = setup();
   assert.equal((await app.inject({ method: "POST", url: "/api/drive/sync" })).statusCode, 400);
   store.saveDriveTokens({ accessToken: "a", refreshToken: "r", expiresAt: null }, "me@example.com");
-  store.setDriveFolder("1gz2qTGVjYyDM9vTB8Ik0DmaBWyMAISry");
+  await put({ folder: "https://drive.google.com/drive/folders/1gz2qTGVjYyDM9vTB8Ik0DmaBWyMAISry" });
   const res = await app.inject({ method: "POST", url: "/api/drive/sync" });
   assert.equal(res.statusCode, 200, res.body);
   assert.deepEqual(res.json().removed, []);
@@ -189,4 +190,29 @@ test("a scheduled Drive video's state follows its uploads: Posting…, Posted, P
   store.finishJob(jx, "failed", { error: "nope" });
   store.finishJob(jt, "failed", { error: "nope" });
   assert.equal(await state(), "failed", "shown as Not posted");
+});
+
+test("PUT /api/drive's folder is the defaultgoogledrive row, watched", async () => {
+  const { store, put } = setup();
+  store.saveDriveTokens({ accessToken: "a", refreshToken: "r", expiresAt: null }, "me@example.com");
+  assert.equal((await put({ folder: "https://drive.google.com/drive/folders/1gz2qTGVjYyDM9vTB8Ik0DmaBWyMAISry" })).statusCode, 200);
+  assert.deepEqual(new ExternalStore(store).watched().map((w) => [w.slug, w.folderId]), [["defaultgoogledrive", "1gz2qTGVjYyDM9vTB8Ik0DmaBWyMAISry"]]);
+  assert.equal((await put({ folder: "https://drive.google.com/drive/folders/1ZyXwVuTsRqPonMlKjIhG" })).statusCode, 200);
+  assert.deepEqual(new ExternalStore(store).watched().map((w) => w.folderId), ["1ZyXwVuTsRqPonMlKjIhG"], "the same row, moved");
+});
+
+test("deleting the watched row stops the watching; its scheduled posts still go out, and its videos keep their folder", async () => {
+  const { store, app, x, put } = setup();
+  store.saveDriveTokens({ accessToken: "a", refreshToken: "r", expiresAt: null }, "me@example.com");
+  await put({ folder: "https://drive.google.com/drive/folders/1gz2qTGVjYyDM9vTB8Ik0DmaBWyMAISry" });
+  const row = new ExternalStore(store).watched()[0];
+  const id = postWith(store, [x.id], true);
+  store.upsertDriveFile("d", { name: "D_11.2.26_9.00.am.mp4", state: "scheduled", postId: id, externalId: row.id });
+  assert.equal((await app.inject({ method: "DELETE", url: `/api/external-resources/${row.id}` })).statusCode, 200);
+  assert.deepEqual(new ExternalStore(store).watched(), []);
+  assert.ok(store.jobsForPost(id).every((j) => j.state === "queued"), "the post is still scheduled");
+  const view = (await app.inject("/api/drive")).json();
+  assert.equal(view.files[0].slug, "defaultgoogledrive");
+  assert.equal(view.watching, false);
+  assert.equal((await app.inject({ method: "POST", url: "/api/drive/sync" })).statusCode, 400);
 });

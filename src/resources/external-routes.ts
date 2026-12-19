@@ -3,7 +3,7 @@ import type { FastifyInstance } from "fastify";
 import type { Store } from "../db.ts";
 import type { ExternalStore, ExternalType } from "./external.ts";
 
-type Fields = { type?: unknown; slug?: unknown; link?: unknown };
+type Fields = { type?: unknown; slug?: unknown; link?: unknown; watch?: unknown };
 
 const str = (v: unknown) => (typeof v === "string" ? v : undefined);
 
@@ -21,7 +21,8 @@ export function registerExternalRoutes(app: FastifyInstance, store: Store, ext: 
     for (const k of ["type", "slug", "link"] as const) {
       if (b[k] !== undefined && typeof b[k] !== "string") return reply.code(400).send({ error: `${k} must be text` });
     }
-    const done = ext.update(Number(req.params.id), { type: str(b.type) as ExternalType | undefined, slug: str(b.slug), link: str(b.link) });
+    if (b.watch !== undefined && typeof b.watch !== "boolean") return reply.code(400).send({ error: "watch must be true or false" });
+    const done = ext.update(Number(req.params.id), { type: str(b.type) as ExternalType | undefined, slug: str(b.slug), link: str(b.link), watch: b.watch as boolean | undefined });
     return typeof done === "string" ? reply.code(400).send({ error: done }) : done;
   });
 

@@ -56,3 +56,17 @@ test("the watched row's link is the folder the watcher reads, and deleting it st
   assert.equal((await call("GET", "/api/external-resources")).json().rows.length, 0);
 
 });
+
+test("only a Google Drive folder can be watched, and turning Watch on starts a new baseline", async () => {
+  const { store, call } = setup();
+  const img = (await call("POST", "/api/external-resources", { type: "image", slug: "pic", link: "https://x.com/a.png" })).json();
+  const bad = await call("PATCH", `/api/external-resources/${img.id}`, { watch: true });
+  assert.equal(bad.statusCode, 400);
+  assert.equal(bad.json().error, "only a Google Drive folder can be watched");
+  const folder = (await call("POST", "/api/external-resources", { type: "folder", slug: "trip", link: B })).json();
+  const on = await call("PATCH", `/api/external-resources/${folder.id}`, { watch: true });
+  assert.equal(on.statusCode, 200, on.body);
+  assert.equal(on.json().watch, true);
+  assert.deepEqual(new ExternalStore(store).watched().map((w) => [w.slug, w.baselineDone]), [["trip", false]]);
+  assert.equal((await call("PATCH", `/api/external-resources/${folder.id}`, { watch: "yes" })).statusCode, 400);
+});

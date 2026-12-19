@@ -133,6 +133,8 @@ export class ExternalStore {
     const next = { type: f.type ?? r.type, slug: f.slug ?? r.slug, link: (f.link ?? r.link).trim() };
     const p = this.problem(next, id);
     if (p) return p;
+    if (f.watch && (next.type !== "folder" || !driveFolderIdFrom(next.link))) return "only a Google Drive folder can be watched";
+    if (next.type !== "folder" && r.watch) f = { ...f, watch: false };
     this.store.db.prepare("UPDATE external_resources SET type = ?, slug = ?, link = ? WHERE id = ?").run(next.type, next.slug, next.link, id);
     if (f.watch !== undefined) this.store.db.prepare("UPDATE external_resources SET watch = ? WHERE id = ?").run(f.watch ? 1 : 0, id);
     // A watched folder that changed, or starts being watched, starts a new baseline: what's in it now is never posted.

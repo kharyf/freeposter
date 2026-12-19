@@ -17,7 +17,7 @@ import { randomToken } from "./crypto.ts";
 import type { SignIn, Store } from "./db.ts";
 import { sendFile } from "./send-file.ts";
 import { registerResourceRoutes, setIdFrom } from "./resources/routes.ts";
-import { ExternalStore } from "./resources/external.ts";
+import { DEFAULT_DRIVE_SLUG, ExternalStore } from "./resources/external.ts";
 import { registerExternalRoutes } from "./resources/external-routes.ts";
 import { registerOverlayRoutes } from "./edit/overlays/routes.ts";
 import { registerGameplayRoutes, type VoiceStudioDeps } from "./edit/gameplay/routes.ts";
@@ -121,6 +121,7 @@ export function buildServer(store: Store, runner: Runner, publishers: Record<Pla
   /** Where the user reviews, for agents (describe_production_tools) and the setup screen. */
   const reviewChannel = () => ({ window: "the FreePoster window shows reviews waiting; only the user's Approve there posts" });
   const resources = new ResourceStore(store);
+  const external = new ExternalStore(store);
   app.register(multipart, { limits: { fileSize: 4 * 1024 ** 3, files: 1, fields: 20 } });
 
   // Read per request, so a password saved from the setup screen applies at once.
@@ -865,7 +866,7 @@ export function buildServer(store: Store, runner: Runner, publishers: Record<Pla
   const sendVideo = (req: FastifyRequest, reply: FastifyReply, path: string) => sendFile(req, reply, path, "video/mp4");
 
   registerResourceRoutes(app, store, resources);
-  registerExternalRoutes(app, store, new ExternalStore(store));
+  registerExternalRoutes(app, store, external);
   registerOverlayRoutes(app, store);
   registerGameplayRoutes(app, store, options.voiceStudio);
   registerPhotoStyleRoutes(app, store, { resources, gpu: producer ? (fn, o) => producer.waitForGpu(fn, o) : (fn) => fn(), ...(options.photoStyleJobs ? { jobs: options.photoStyleJobs } : {}) });
@@ -1094,17 +1095,21 @@ export function buildServer(store: Store, runner: Runner, publishers: Record<Pla
   };
   const driveView = () => {
     const conn = store.driveConnection();
+    const watched = external.watched();
     return {
       configured: isConfigured("youtube"),
       connected: Boolean(conn),
       email: conn?.email ?? null,
-      folderId: conn?.folderId ?? null,
-      folderUrl: conn?.folderId ? `https://drive.google.com/drive/folders/${conn.folderId}` : null,
+      /** whether any External Resources folder row is watched */
+      watching: Boolean(conn) && watched.length > 0,
+      folderId: watched[0]?.folderId ?? null,
+      folderUrl: watched[0]?.link ?? null,
       error: conn?.error ?? null,
       // A scheduled video's status follows its post once that starts going out: Posting…, Posted, Partially Posted, Not posted.
       files: store.driveFiles(500).map((f) => ({
         id: f.driveId, name: f.name, state: f.state === "scheduled" && f.postId !== null ? driveOutcome(store.jobsForPost(f.postId)) : f.state, scheduledAt: f.scheduledAt, note: f.note,
         postId: f.postId, editId: f.editId, reviewId: f.reviewId, title: f.title, caption: f.caption, createdAt: f.createdAt,
+        slug: f.externalId ? external.get(f.externalId)?.slug ?? null : null,
       })),
     };
   };
@@ -1117,7 +1122,13 @@ export function buildServer(store: Store, runner: Runner, publishers: Record<Pla
       if (!store.driveConnection()) return reply.code(400).send({ error: "connect Google Drive first" });
       const folderId = folderIdFrom(String(body.folder ?? ""));
       if (!folderId) return reply.code(400).send({ error: "paste the folder's link, like https://drive.google.com/drive/folders/…" });
-      store.setDriveFolder(folderId);
+      // The folder is the External Resources row defaultgoogledrive, watched.
+      const link = `https://drive.google.com/drive/folders/${folderId}`;
+      const had = external.bySlug(DEFAULT_DRIVE_SLUG);
+      const row = had ? external.update(had.id, { type: "folder", link }) : external.add({ type: "folder", slug: DEFAULT_DRIVE_SLUG, link });
+      if (typeof row === "string") return reply.code(400).send({ error: row });
+      const on = external.update(row.id, { watch: true });
+      if (typeof on === "string") return reply.code(400).send({ error: on });
     }
     if (body.folder !== undefined) void drive?.poll().catch((err) => console.error(`drive poll: ${(err as Error).message}`));
     return driveView();
@@ -1130,7 +1141,7 @@ export function buildServer(store: Store, runner: Runner, publishers: Record<Pla
 
   app.post("/api/drive/sync", async (_req, reply) => {
     if (!drive) return reply.code(503).send({ error: "Drive isn't running" });
-    if (!store.driveConnection()?.folderId) return reply.code(400).send({ error: "connect Google Drive and add a folder first" });
+    if (!store.driveConnection() || !external.watched().length) return reply.code(400).send({ error: "connect Google Drive and watch a folder in External Resources first" });
     try {
       const result = await drive.sync();
       if (!result) return reply.code(502).send({ error: store.driveConnection()?.error ?? "FreePoster couldn't read the Drive folder; try again in a moment" });

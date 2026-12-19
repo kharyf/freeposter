@@ -3193,10 +3193,13 @@ async function loadExternal() {
 function extRowHtml(r, key) {
   const err = extErrors[key];
   const note = isDriveLink(r.link) && !driveView?.connected ? `<div class="ext-note muted">Connect Google Drive to use this link</div>` : "";
+  // A saved Google Drive folder row can watch: new videos dropped in it are edited and posted by their name.
+  const watch = r.id && r.type === "folder" && /^https:\/\/drive\.google\.com\/drive\/folders\//.test(r.link || "")
+    ? `<label class="check ext-watch"><input type="checkbox" data-ext-watch ${r.watch ? "checked" : ""}> Watch for new videos to post</label>` : "";
   return `<tr data-ext="${esc(key)}">
     <td><select data-ext-f="type" aria-label="Type">${EXT_TYPES.map(([v, l]) => `<option value="${v}" ${r.type === v ? "selected" : ""}>${l}</option>`).join("")}</select></td>
     <td><input type="text" data-ext-f="slug" maxlength="28" value="${esc(r.slug)}" aria-label="Slug" autocomplete="off" spellcheck="false"></td>
-    <td><input type="text" data-ext-f="link" placeholder="https://..." value="${esc(r.link)}" aria-label="Link" autocomplete="off" spellcheck="false">${note}${err ? `<div class="ext-err" role="alert">${esc(err)}</div>` : ""}</td>
+    <td><input type="text" data-ext-f="link" placeholder="https://..." value="${esc(r.link)}" aria-label="Link" autocomplete="off" spellcheck="false">${watch}${note}${err ? `<div class="ext-err" role="alert">${esc(err)}</div>` : ""}</td>
     <td class="x"><button type="button" data-ext-del aria-label="Delete row" title="Delete row">x</button></td>
   </tr>`;
 }
@@ -3236,6 +3239,17 @@ async function saveExtRow(tr) {
   renderExternal();
 }
 
+async function setExtWatch(tr, box) {
+  const key = tr.dataset.ext;
+  const res = await fetch(`/api/external-resources/${key}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ watch: box.checked }) });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) extErrors[key] = body.error ?? "couldn't change Watch";
+  else delete extErrors[key];
+  await loadExternal();
+  renderExternal();
+  loadDrive();
+}
+
 document.addEventListener("input", (e) => {
   const el = e.target.closest?.('[data-ext-f="slug"]');
   if (!el) return;
@@ -3245,6 +3259,7 @@ document.addEventListener("input", (e) => {
 document.addEventListener("change", (e) => {
   const tr = e.target.closest?.("tr[data-ext]");
   if (tr && e.target.matches("[data-ext-f]")) void saveExtRow(tr);
+  if (tr && e.target.matches("[data-ext-watch]")) void setExtWatch(tr, e.target);
 });
 document.addEventListener("click", async (e) => {
   if (e.target.closest?.("[data-ext-add]")) {
@@ -3282,7 +3297,7 @@ async function loadDrive() {
   if ($("driveBody") && !$("driveBody").contains(document.activeElement)) renderDrive(view);
   if ($("extTable") && !$("extTable").contains(document.activeElement)) renderExternal(); // its "connect Google Drive" notes follow the sign-in
   if ($("stepSelect") && !$("stepSelect").contains(document.activeElement)) renderStepList();
-  if (!$("driveFiles").contains(document.activeElement)) renderDriveFiles(view.files, Boolean(view.connected && view.folderId));
+  if (!$("driveFiles").contains(document.activeElement)) renderDriveFiles(view.files, Boolean(view.watching));
 }
 
 function renderDrive(v) {
@@ -3324,7 +3339,7 @@ function renderDriveFiles(files, watching) {
   if (!files.length) {
     $("driveFiles").innerHTML = err + (watching
       ? `<div class="muted">No videos from your Drive folder yet.</div>`
-      : `<div class="muted">No Drive folder set yet. <a href="#" class="link" data-setup="drive">Choose one in Setup</a>.</div>`);
+      : `<div class="muted">No Drive folder is watched yet. <a href="#" class="link" data-setup="drive">Turn on Watch for one in External Resources</a>.</div>`);
     return;
   }
   const pages = Math.ceil(files.length / drivePageSize);
@@ -3333,7 +3348,7 @@ function renderDriveFiles(files, watching) {
   $("driveFiles").innerHTML = err + files.slice(drivePage * drivePageSize, (drivePage + 1) * drivePageSize).map((f) => `
     <div class="dfile">
       <div class="drow">
-        <strong class="dname" title="${esc(f.name)}">${esc(f.name)}</strong><span class="state ${esc(f.state)}">${DRIVE_STATE[f.state] ?? esc(f.state)}</span>
+        <strong class="dname" title="${esc(f.name)}">${esc(f.name)}</strong>${f.slug ? `<span class="muted dfolder" data-drive-folder title="The External Resources folder it came from">@${esc(f.slug)}</span>` : ""}<span class="state ${esc(f.state)}">${DRIVE_STATE[f.state] ?? esc(f.state)}</span>
         <div class="dtitle" title="${esc(f.title ?? "")}">${esc(f.title ?? "")}</div><div class="muted dwhen">${f.scheduledAt ? esc(when(f.scheduledAt)) : ""}</div>
       </div>
       ${f.note ? `<div class="muted">${esc(f.note)}</div>` : ""}
