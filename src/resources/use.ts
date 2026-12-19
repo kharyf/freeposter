@@ -5,6 +5,7 @@ import type { Store } from "../db.ts";
 import type { EditSettings, ResourceRole, ResourceUse } from "../edit/settings.ts";
 import type { ResourceKind, ResourceStore } from "./store.ts";
 import { ExternalStore } from "./external.ts";
+import { TAG_START } from "../mentions.ts";
 import { fetchExternal, type ExternalFile, type FetchDeps } from "./external-fetch.ts";
 
 export interface ResourceRef { tag: string; as?: ResourceRole }
@@ -28,7 +29,7 @@ export function defaultRole(kind: ResourceKind, look: EditSettings["look"]): Res
 export function mentionedTags(instructions: string | undefined): string[] {
   const seen: string[] = [];
   if (!instructions) return seen;
-  for (const m of instructions.matchAll(/(?:^|[\s(,;])@([a-z0-9][a-z0-9-]{0,31})(?![a-z0-9-])/gi)) {
+  for (const m of instructions.matchAll(new RegExp(`${TAG_START.source}@([a-z0-9][a-z0-9-]{0,31})(?![a-z0-9-])`, "gi"))) {
     const tag = m[1].toLowerCase();
     if (!seen.includes(tag)) seen.push(tag);
   }
