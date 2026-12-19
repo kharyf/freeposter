@@ -131,6 +131,8 @@ export interface DriveFileRecord {
   heldBy?: number | null;
   /** when the user released it from its campaign: it goes on by its filename and is never held again */
   releasedAt?: number | null;
+  /** the External Resources folder row it arrived in */
+  externalId?: number | null;
   createdAt: number;
   updatedAt: number;
 }

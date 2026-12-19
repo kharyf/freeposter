@@ -1,4 +1,4 @@
-// Watches the Drive folder while FreePoster runs: every ten seconds it asks Drive's change feed what's new
+// Watches every External Resources Drive folder row with Watch on while FreePoster runs: every ten seconds it asks Drive's change feed what's new
 // (Drive's push notifications would need a public address). Every ten minutes, and while an upload is still
 // finishing, it also lists the folder, to catch anything the feed missed. Each new video is handed over once,
 // after its upload has finished.
@@ -6,6 +6,7 @@ import { unlinkSync } from "node:fs";
 import type { Store } from "../db.ts";
 import { AuthError, FatalError } from "../http.ts";
 import { folderChanges, listFolder, refreshDrive, startPageToken, uploadedAt, type DriveFile } from "./client.ts";
+import { ExternalStore } from "../resources/external.ts";
 
 /** States where the intake is still working on the file: Sync leaves these until it's done. */
 const BUSY = new Set<string>(["queued", "downloading", "transcribing", "processing"]);
@@ -75,7 +76,7 @@ export class DriveWatcher {
   }
 
   /** The whole folder. Null (with the error recorded) when it can't be opened. */
-  private async listAll(folderId: string): Promise<DriveFile[] | null> {
+  private async listAll(folderId: string, slug: string): Promise<DriveFile[] | null> {
     try {
       const files = await this.api((t) => listFolder(t, folderId));
       if (files) this.lastFullList = Date.now();
@@ -83,7 +84,7 @@ export class DriveWatcher {
     } catch (err) {
       // Not found / no access: the user has to fix the link or the sharing; say so instead of retrying quietly.
       if (err instanceof FatalError && !(err instanceof AuthError)) {
-        this.store.setDriveError("FreePoster can't open the Drive folder. Check the folder link, and that it's shared with the Google account you connected.");
+        this.store.setDriveError(`FreePoster can't open the Drive folder @${slug}. Check its link in External Resources, and that it's shared with the Google account you connected.`);
         return null;
       }
       throw err;
@@ -91,17 +92,21 @@ export class DriveWatcher {
   }
 
   /**
-   * Brings the app in line with the folder now: picks up new videos, then takes videos that were deleted
-   * from the folder off the list (cancelling their posts if those haven't started going out). Videos still
-   * being downloaded or edited are left for the next sync. Null when Drive isn't connected or the folder can't be opened.
+   * Brings the app in line with the watched folders now: picks up new videos, then takes videos that were deleted
+   * from them off the list (cancelling their posts if those haven't started going out). Videos still being
+   * downloaded or edited are left for the next sync. Null when Drive isn't connected, nothing is watched, or a folder can't be opened.
    */
   async sync(): Promise<{ removed: string[]; cancelledPosts: number; busy: string[] } | null> {
     await this.poll();
     const conn = this.store.driveConnection();
-    if (!conn?.folderId || conn.error || !conn.baselineDone) return null;
-    const files = await this.listAll(conn.folderId);
-    if (!files) return null;
-    const present = new Set(files.map((f) => f.id));
+    const watched = new ExternalStore(this.store).watched().filter((w) => w.baselineDone);
+    if (!conn || conn.error || !watched.length) return null;
+    const present = new Set<string>();
+    for (const w of watched) {
+      const files = await this.listAll(w.folderId, w.slug);
+      if (!files) return null;
+      for (const f of files) present.add(f.id);
+    }
     const out = { removed: [] as string[], cancelledPosts: 0, busy: [] as string[] };
     for (const f of this.store.driveFiles(Number.MAX_SAFE_INTEGER)) {
       if (present.has(f.driveId)) continue;
@@ -119,54 +124,67 @@ export class DriveWatcher {
 
   private async doPoll() {
     const conn = this.store.driveConnection();
-    if (!conn?.folderId || conn.error) return;
-    const folderId = conn.folderId;
+    if (!conn || conn.error) return;
+    const ext = new ExternalStore(this.store);
+    const watched = ext.watched();
+    if (!watched.length) return;
 
-    if (!conn.baselineDone) {
-      // Mark the feed before listing, so a file added in between is reported as new rather than missed.
-      const start = await this.api(startPageToken);
-      if (!start) return;
-      const files = await this.listAll(folderId);
-      if (!files) return;
-      for (const f of files) {
-        if (!this.store.driveFile(f.id)) {
-          this.store.upsertDriveFile(f.id, { name: f.name, state: "ignored", size: f.size, md5: f.md5Checksum ?? null, note: "was already in the folder when it was connected" });
-        }
-      }
-      this.store.setDriveChangesToken(start);
-      this.store.markDriveBaseline();
-      return;
-    }
-
-    const seen = new Map<string, DriveFile>();
+    // The change feed is account-wide: one token for every folder. Mark it before any baseline listing, so a file
+    // added in between is reported as new rather than missed.
     let fromToken = conn.changesToken;
-    if (fromToken) {
-      try {
-        const changes = await this.api((t) => folderChanges(t, folderId, fromToken!));
-        if (!changes) return;
-        for (const f of changes.files) seen.set(f.id, f);
-        this.store.setDriveChangesToken(changes.next);
-      } catch (err) {
-        if (!(err instanceof FatalError) || err instanceof AuthError) throw err;
-        fromToken = null; // Drive no longer accepts the token: start the feed again, and list the folder this time
-      }
-    }
     if (!fromToken) {
       const start = await this.api(startPageToken);
       if (!start) return;
       this.store.setDriveChangesToken(start);
     }
+
+    // A folder just watched: what's already in it is left alone.
+    const fresh = watched.filter((x) => !x.baselineDone);
+    for (const w of fresh) {
+      const files = await this.listAll(w.folderId, w.slug);
+      if (!files) return;
+      for (const f of files) {
+        if (!this.store.driveFile(f.id)) {
+          this.store.upsertDriveFile(f.id, { name: f.name, state: "ignored", size: f.size, md5: f.md5Checksum ?? null, externalId: w.id, note: "was already in the folder when it was connected" });
+        }
+      }
+      ext.markBaseline(w.id);
+      w.baselineDone = true;
+    }
+    if (fresh.length && !fromToken) return; // the feed starts from here; the next poll reads it
+
+    const byFolder = new Map(watched.map((w) => [w.folderId, w.id]));
+    const seen = new Map<string, DriveFile & { externalId: number }>();
+    if (fromToken) {
+      try {
+        const changes = await this.api((t) => folderChanges(t, [...byFolder.keys()], fromToken!));
+        if (!changes) return;
+        for (const f of changes.files) {
+          const { folderId, ...file } = f;
+          if (!seen.has(f.id)) seen.set(f.id, { ...file, externalId: byFolder.get(folderId)! });
+        }
+        this.store.setDriveChangesToken(changes.next);
+      } catch (err) {
+        if (!(err instanceof FatalError) || err instanceof AuthError) throw err;
+        fromToken = null; // Drive no longer accepts the token: start the feed again, and list the folders this time
+        const start = await this.api(startPageToken);
+        if (!start) return;
+        this.store.setDriveChangesToken(start);
+      }
+    }
     const uploading = this.store.driveFilesIn(["pending"]).length > 0;
     if (!fromToken || uploading || Date.now() - this.lastFullList >= FULL_LIST_MS) {
-      const files = await this.listAll(folderId);
-      if (!files) return;
-      for (const f of files) seen.set(f.id, f);
+      for (const w of watched) {
+        const files = await this.listAll(w.folderId, w.slug);
+        if (!files) return;
+        for (const f of files) if (!seen.has(f.id)) seen.set(f.id, { ...f, externalId: w.id });
+      }
     }
 
-    for (const f of seen.values()) {
+    for (const { externalId, ...f } of seen.values()) {
       const known = this.store.driveFile(f.id);
       if (known && known.state !== "pending") continue;
-      const fields = { name: f.name, size: f.size, md5: f.md5Checksum ?? null, ...(known ? {} : { uploadedAt: uploadedAt(f) }) };
+      const fields = { name: f.name, size: f.size, md5: f.md5Checksum ?? null, externalId, ...(known ? {} : { uploadedAt: uploadedAt(f) }) };
       // Drive only fills in the checksum once the upload is complete.
       if (!f.md5Checksum) {
         this.store.upsertDriveFile(f.id, { ...fields, state: "pending" });

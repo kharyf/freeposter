@@ -112,11 +112,11 @@ export async function startPageToken(token: string): Promise<string> {
 }
 
 /**
- * Videos added to or changed in the folder since `pageToken`, and the token to ask from next time.
- * One small request when nothing changed, so it's cheap to ask every few seconds.
+ * Videos added to or changed in any of the folders since `pageToken`, each with the folder it's in (the first of
+ * `folderIds` that holds it), and the token to ask from next time. One small request when nothing changed.
  */
-export async function folderChanges(token: string, folderId: string, pageToken: string): Promise<{ files: DriveFile[]; next: string }> {
-  const files: DriveFile[] = [];
+export async function folderChanges(token: string, folderIds: string[], pageToken: string): Promise<{ files: (DriveFile & { folderId: string })[]; next: string }> {
+  const files: (DriveFile & { folderId: string })[] = [];
   let page: any;
   do {
     const q = new URLSearchParams({
@@ -130,9 +130,10 @@ export async function folderChanges(token: string, folderId: string, pageToken: 
     page = await requestJson(`${API}/changes?${q}`, { headers: { authorization: `Bearer ${token}` } });
     for (const c of page.changes ?? []) {
       const f = c.file;
-      if (c.removed || !f || f.trashed || !f.parents?.includes(folderId) || !String(f.mimeType).startsWith("video/")) continue;
+      const folderId = folderIds.find((id) => f?.parents?.includes(id));
+      if (c.removed || !f || f.trashed || !folderId || !String(f.mimeType).startsWith("video/")) continue;
       const { parents, trashed, ...rest } = f;
-      files.push({ ...rest, size: Number(f.size ?? 0) });
+      files.push({ ...rest, size: Number(f.size ?? 0), folderId });
     }
     pageToken = page.nextPageToken;
   } while (!page.newStartPageToken);

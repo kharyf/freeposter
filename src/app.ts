@@ -1,5 +1,6 @@
 import { consoleBuffer, installConsoleCapture } from "./console-buffer.ts";
 import { basename, join } from "node:path";
+import { ExternalStore } from "./resources/external.ts";
 import { runProgram } from "./ai/cli.ts";
 import { AiService, setAi } from "./ai/router.ts";
 import { config, dataDir, isConfigured, isLocalUrl } from "./config.ts";
@@ -49,7 +50,7 @@ export interface RunningApp {
 /** Posts waiting, edits or Drive files part-way through, or a watched folder (even one needing a reconnect). */
 export function keepRunning(store: Store): boolean {
   return store.pendingJobCount() > 0 || store.openEditCount() > 0 || new ReviewStore(store).inState("preparing", "pending").length > 0 || new ProductionStore(store).openCount() > 0 || store.driveFilesIn(["queued", "downloading", "transcribing", "processing"]).length > 0
-    || Boolean(store.driveConnection()?.folderId);
+    || (Boolean(store.driveConnection()) && new ExternalStore(store).watched().length > 0);
 }
 
 /** Opens the database, starts the HTTP server and job runner. */

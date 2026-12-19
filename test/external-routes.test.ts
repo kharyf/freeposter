@@ -4,6 +4,7 @@ import test from "node:test";
 import { publishers } from "../src/platforms/index.ts";
 import { Runner } from "../src/runner.ts";
 import { buildServer } from "../src/server.ts";
+import { ExternalStore } from "../src/resources/external.ts";
 import { newStore, tmp } from "./helpers.ts";
 
 const B = "https://drive.google.com/drive/folders/1ZyXwVuTsRqP";
@@ -49,9 +50,9 @@ test("the watched row's link is the folder the watcher reads, and deleting it st
   const row = (await call("GET", "/api/external-resources")).json().rows[0];
   assert.equal(row.slug, "defaultgoogledrive");
   assert.equal((await call("PATCH", `/api/external-resources/${row.id}`, { link: B })).statusCode, 200);
-  assert.equal(store.driveConnection()?.folderId, "1ZyXwVuTsRqP");
+  assert.deepEqual(new ExternalStore(store).watched().map((w) => w.folderId), ["1ZyXwVuTsRqP"]);
   assert.deepEqual((await call("DELETE", `/api/external-resources/${row.id}`)).json(), { ok: true });
-  assert.equal(store.driveConnection()?.folderId, null);
+  assert.deepEqual(new ExternalStore(store).watched(), []);
   assert.equal((await call("GET", "/api/external-resources")).json().rows.length, 0);
 
 });

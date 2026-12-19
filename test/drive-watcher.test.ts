@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { DriveWatcher } from "../src/drive/watcher.ts";
+import { ExternalStore } from "../src/resources/external.ts";
 import type { DriveFile } from "../src/drive/client.ts";
 import { account, json, mockFetch, newStore } from "./helpers.ts";
 
@@ -146,8 +147,9 @@ test("changing the folder starts a new baseline", async (t) => {
   const { store, state, fake, handed, watcher } = drive();
   t.after(fake.restore);
   await watcher.poll();
-  store.setDriveFolder("another");
-  state.folder = "another";
+  const ext = new ExternalStore(store);
+  ext.update(ext.list()[0].id, { link: "https://drive.google.com/drive/folders/anotherFolder1" });
+  state.folder = "anotherFolder1";
   state.files = [{ id: "there", name: "T_11.2.26_9.00.am.mp4", size: 5, md5Checksum: "m" }];
   await watcher.poll();
   state.changes = [{ file: state.files[0] }];
@@ -164,7 +166,8 @@ test("a folder FreePoster can't open is reported, and fixing the link clears it"
   t.after(fake.restore);
   await new DriveWatcher(store, () => {}).poll();
   assert.match(store.driveConnection()!.error!, /folder/i);
-  store.setDriveFolder("1gz2qTGVjYyDM9vTB8Ik0DmaBWyMAISry");
+  const ext = new ExternalStore(store);
+  ext.update(ext.list()[0].id, { link: "https://drive.google.com/drive/folders/1gz2qTGVjYyDM9vTB8Ik0DmaBWyMAISry" });
   assert.equal(store.driveConnection()!.error, null);
 });
 
@@ -215,4 +218,102 @@ test("sync leaves posts that already went out", async (t) => {
   assert.equal(out!.cancelledPosts, 0);
   assert.ok(store.post(postId), "a published post is kept in the history");
   assert.equal(store.driveFiles().length, 0);
+});
+
+// ---- several watched folders (External Resources Folder rows with Watch on) ----
+
+const FA = "folderAAAAAAAAAA";
+const FB = "folderBBBBBBBBBB";
+const FC = "folderCCCCCCCCCC";
+const link = (id: string) => `https://drive.google.com/drive/folders/${id}`;
+
+/** A Drive stand-in with a listing per folder; `changes` items carry their own parents. */
+function multiDrive() {
+  const store = newStore();
+  store.saveDriveTokens({ accessToken: "at-1", refreshToken: "rt-1", expiresAt: Date.now() + 3_600_000 }, "me@example.com");
+  const ext = new ExternalStore(store);
+  const folders: Record<string, Partial<DriveFile>[]> = { [FA]: [], [FB]: [], [FC]: [] };
+  const state = { changes: [] as { file: Partial<DriveFile> & { parents: string[] } }[], tokens: 0, listed: [] as string[] };
+  const asDrive = (f: Partial<DriveFile>) => ({ mimeType: "video/mp4", createdTime: "2026-11-01T10:00:00Z", ...f, size: String(f.size ?? 0) });
+  const fake = mockFetch((url) => {
+    if (url.startsWith("https://www.googleapis.com/drive/v3/files?")) {
+      const folder = /'([^']+)' in parents/.exec(new URL(url).searchParams.get("q")!)![1];
+      state.listed.push(folder);
+      return json({ files: (folders[folder] ?? []).map(asDrive) });
+    }
+    if (url.includes("/changes/startPageToken")) return json({ startPageToken: `t${++state.tokens}` });
+    if (url.startsWith("https://www.googleapis.com/drive/v3/changes?")) {
+      const changes = state.changes.map((c) => ({ file: { ...asDrive(c.file), parents: c.file.parents } }));
+      state.changes = [];
+      return json({ changes, newStartPageToken: `t${++state.tokens}` });
+    }
+    return new Response("not found", { status: 404 });
+  });
+  const handed: DriveFile[] = [];
+  const watcher = new DriveWatcher(store, (f) => { handed.push(f); });
+  const watch = (slug: string, id: string, on = true) => {
+    const r = ext.add({ type: "folder", slug, link: link(id) });
+    if (typeof r === "string") throw new Error(r);
+    if (on) ext.update(r.id, { watch: true });
+    return ext.get(r.id)!;
+  };
+  return { store, ext, folders, state, fake, handed, watcher, watch };
+}
+
+test("each watched folder gets its own baseline; a new video is queued under the folder it arrived in", async (t) => {
+  const d = multiDrive();
+  t.after(d.fake.restore);
+  const a = d.watch("folda", FA);
+  const b = d.watch("foldb", FB);
+  d.folders[FA] = [{ id: "oldA", name: "OldA.mp4", size: 1, md5Checksum: "a" }];
+  d.folders[FB] = [{ id: "oldB", name: "OldB.mp4", size: 1, md5Checksum: "b" }];
+  await d.watcher.poll();
+  assert.equal(d.handed.length, 0);
+  assert.equal(d.store.driveFile("oldA")!.state, "ignored");
+  assert.equal(d.store.driveFile("oldB")!.state, "ignored");
+  d.state.changes = [{ file: { id: "newB", name: "New_11.2.26_9.00.am.mp4", size: 5, md5Checksum: "n", parents: [FB] } }];
+  await d.watcher.poll();
+  assert.deepEqual(d.handed.map((f) => f.id), ["newB"]);
+  assert.equal(d.store.driveFile("newB")!.externalId, b.id);
+  assert.notEqual(a.id, b.id);
+});
+
+test("turning on a third folder baselines only that folder", async (t) => {
+  const d = multiDrive();
+  t.after(d.fake.restore);
+  d.watch("folda", FA);
+  await d.watcher.poll();
+  d.folders[FC] = [{ id: "oldC", name: "OldC.mp4", size: 1, md5Checksum: "c" }];
+  d.state.listed = [];
+  d.watch("foldc", FC);
+  await d.watcher.poll();
+  assert.equal(d.store.driveFile("oldC")!.state, "ignored");
+  assert.deepEqual(d.handed, []);
+  assert.ok(d.state.listed.includes(FC));
+});
+
+test("a folder row with Watch off isn't listed or followed", async (t) => {
+  const d = multiDrive();
+  t.after(d.fake.restore);
+  d.watch("folda", FA);
+  d.watch("foldb", FB, false);
+  await d.watcher.poll();
+  d.state.changes = [{ file: { id: "inB", name: "B.mp4", size: 5, md5Checksum: "n", parents: [FB] } }];
+  await d.watcher.poll();
+  assert.ok(!d.state.listed.includes(FB));
+  assert.deepEqual(d.handed, []);
+});
+
+test("a video in two watched folders, or moved between them, is handed over once", async (t) => {
+  const d = multiDrive();
+  t.after(d.fake.restore);
+  d.watch("folda", FA);
+  d.watch("foldb", FB);
+  await d.watcher.poll();
+  d.state.changes = [{ file: { id: "both", name: "Both.mp4", size: 5, md5Checksum: "n", parents: [FA, FB] } }];
+  await d.watcher.poll();
+  d.state.changes = [{ file: { id: "both", name: "Both.mp4", size: 5, md5Checksum: "n", parents: [FB] } }]; // moved to B only
+  await d.watcher.poll();
+  assert.deepEqual(d.handed.map((f) => f.id), ["both"]);
+  assert.equal(d.store.driveFiles(10).filter((f) => f.driveId === "both").length, 1);
 });

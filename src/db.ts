@@ -214,6 +214,7 @@ export class Store {
     // The campaign holding a held file (null for files held before this was recorded), and when the user let it go.
     if (!driveColumns.some((c) => c.name === "held_by")) this.db.exec("ALTER TABLE drive_files ADD COLUMN held_by INTEGER");
     if (!driveColumns.some((c) => c.name === "released_at")) this.db.exec("ALTER TABLE drive_files ADD COLUMN released_at INTEGER");
+    if (!driveColumns.some((c) => c.name === "external_id")) this.db.exec("ALTER TABLE drive_files ADD COLUMN external_id INTEGER");
     const connColumns = this.db.prepare("PRAGMA table_info(drive_connection)").all() as { name: string }[];
     if (!connColumns.some((c) => c.name === "changes_token")) this.db.exec("ALTER TABLE drive_connection ADD COLUMN changes_token TEXT");
     // ...and before the outbox became the event feed every agent can read, not only a webhook.
@@ -926,7 +927,7 @@ export class Store {
     const cols = {
       name: "name", state: "state", size: "size", md5: "md5", scheduledAt: "scheduled_at", sourcePath: "source_path", sha256: "sha256",
       editId: "edit_id", postId: "post_id", title: "title", caption: "caption", note: "note", uploadedAt: "uploaded_at", reviewId: "review_id",
-      choice: "choice", filenameReviewAt: "filename_review_at", heldBy: "held_by", releasedAt: "released_at",
+      choice: "choice", filenameReviewAt: "filename_review_at", heldBy: "held_by", releasedAt: "released_at", externalId: "external_id",
     } as const;
     const keys = (Object.keys(f) as (keyof typeof cols)[]).filter((k) => k in cols);
     const values = keys.map((k) => (k === "choice" ? (f.choice ? JSON.stringify(f.choice) : null) : (f[k] ?? null)));
@@ -1130,6 +1131,7 @@ function toDriveFile(r: any): DriveFileRecord {
     filenameReviewAt: r.filename_review_at ?? null,
     heldBy: r.held_by ?? null,
     releasedAt: r.released_at ?? null,
+    externalId: r.external_id ?? null,
     choice: r.choice ? JSON.parse(r.choice) : null,
     createdAt: r.created_at,
     updatedAt: r.updated_at,

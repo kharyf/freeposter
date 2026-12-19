@@ -92,10 +92,12 @@ export class ExternalStore {
   /** Once: the Drive folder FreePoster watched before this table existed becomes its first row, still watched. */
   private seed() {
     if (this.store.pref(SEEDED_PREF)) return;
-    const folderId = this.store.driveConnection()?.folderId;
-    if (folderId) {
-      this.store.db.prepare("INSERT INTO external_resources (type, slug, link, watch, baseline_done, created_at) VALUES ('folder', ?, ?, 1, 1, ?)")
-        .run(DEFAULT_DRIVE_SLUG, `https://drive.google.com/drive/folders/${folderId}`, Date.now());
+    const conn = this.store.driveConnection();
+    if (conn?.folderId) {
+      const id = Number(this.store.db.prepare("INSERT INTO external_resources (type, slug, link, watch, baseline_done, created_at) VALUES ('folder', ?, ?, 1, ?, ?)")
+        .run(DEFAULT_DRIVE_SLUG, `https://drive.google.com/drive/folders/${conn.folderId}`, conn.baselineDone ? 1 : 0, Date.now()).lastInsertRowid);
+      // Videos that came from it before the table existed are its.
+      this.store.db.prepare("UPDATE drive_files SET external_id = ? WHERE external_id IS NULL").run(id);
     }
     this.store.setPref(SEEDED_PREF, true);
   }
@@ -133,7 +135,26 @@ export class ExternalStore {
     if (p) return p;
     this.store.db.prepare("UPDATE external_resources SET type = ?, slug = ?, link = ? WHERE id = ?").run(next.type, next.slug, next.link, id);
     if (f.watch !== undefined) this.store.db.prepare("UPDATE external_resources SET watch = ? WHERE id = ?").run(f.watch ? 1 : 0, id);
-    return this.get(id)!;
+    // A watched folder that changed, or starts being watched, starts a new baseline: what's in it now is never posted.
+    const now = this.get(id)!;
+    if (now.watch && (next.link !== r.link || (f.watch && !r.watch))) {
+      this.store.db.prepare("UPDATE external_resources SET baseline_done = 0 WHERE id = ?").run(id);
+      if (next.link !== r.link) this.store.setDriveError(null);
+    }
+    return now;
+  }
+
+  /** Live Google Drive folder rows with Watch on, with their folder id and whether their baseline is done. */
+  watched(): (ExternalResource & { folderId: string; baselineDone: boolean })[] {
+    const rows = this.store.db.prepare(`SELECT ${COLS}, baseline_done AS baselineDone FROM external_resources WHERE deleted_at IS NULL AND watch = 1 AND type = 'folder' ORDER BY id`).all() as any[];
+    return rows.flatMap((r) => {
+      const folderId = driveFolderIdFrom(r.link);
+      return folderId ? [{ ...row(r)!, folderId, baselineDone: Boolean(r.baselineDone) }] : [];
+    });
+  }
+
+  markBaseline(id: number): void {
+    this.store.db.prepare("UPDATE external_resources SET baseline_done = 1 WHERE id = ?").run(id);
   }
 
   /** Hides the row and frees its slug. Copies already taken stay, so queued edits still render. */
