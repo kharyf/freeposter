@@ -576,7 +576,7 @@ export class CampaignWorker {
         return this.checkEdit(t);
       case "reviewing":
         // A Slideshow row with a sound renders its slideshow first: in the background, so other tasks don't wait.
-        if (t.reviewId === null) return c.photos && c.instruction.sound ? this.spawn(t, () => this.requestReview(t, c)) : this.requestReview(t, c);
+        if (t.reviewId === null) return c.photos && this.soundsOf(t, c).local ? this.spawn(t, () => this.requestReview(t, c)) : this.requestReview(t, c);
         return this.followReview(t, c);
       case "scheduled":
         return this.followPost(t);
@@ -804,7 +804,7 @@ export class CampaignWorker {
       const targetSec = c.instruction.kind === "make" && !photo ? c.instruction.sec ?? undefined : undefined;
       const given = c.instruction.kind === "make" ? c.instruction.instructions : undefined;
       const instructions = photo
-        ? [c.instruction.kind === "make" && c.instruction.sound ? SLIDESHOW_VIDEO_NOTE : PHOTO_SCRIPT_NOTE, given?.replace(/(^|[\s(,;])@([a-z0-9][a-z0-9-]{0,31})/gi, "$1$2")].filter(Boolean).join("\n")
+        ? [this.soundsOf(this.campaigns.task(id)!, c).local ? SLIDESHOW_VIDEO_NOTE : PHOTO_SCRIPT_NOTE, given?.replace(/(^|[\s(,;])@([a-z0-9][a-z0-9-]{0,31})/gi, "$1$2")].filter(Boolean).join("\n")
         : given;
       // A Photo Style row's script also says what to draw, unlike the campaign's recent subjects.
       const subject = this.isPhotoStyleTask(c) ? { subject: { recent: this.campaigns.recentSubjects(this.campaigns.task(id)!.campaignId, RECENT_SUBJECTS) } } : {};
@@ -1224,12 +1224,24 @@ export class CampaignWorker {
     return undefined;
   }
 
+  /**
+   * The sound a task's post carries. A campaign's Phone sound (added by PhonePoster on the phone) wins: the row's
+   * library sound is then ignored, so a Slideshow row posts as photos. Otherwise it is the row's own sound.
+   */
+  private soundsOf(t: CampaignTask, c: TaskChoices): { local: string | null; phone: string | null } {
+    const phone = this.campaigns.campaign(t.campaignId)?.phoneSound || null;
+    return { phone, local: phone ? null : c.instruction.sound || null };
+  }
+
   private async requestReview(t: CampaignTask, c: TaskChoices) {
     const all = setAccounts(this.store, c.accountSetId ?? defaultSetId(this.store));
     if (!all.length) return this.fail(t.id, "the campaign's account set has no accounts to post to");
     // The row's sound (from the user's sound library): mixed into the video when its review's file is made. A
     // Slideshow row with a sound posts its photos as a slideshow video with it, made here, so it goes everywhere.
-    const sound = c.instruction.sound;
+    const { local: sound, phone } = this.soundsOf(t, c);
+    if (phone && !this.campaigns.campaign(t.campaignId)?.usePhonePoster) {
+      return this.fail(t.id, `the campaign's Phone sound (${phone}) is added by PhonePoster: turn Use PhonePoster on, or clear the Phone sound`);
+    }
     let slideshow: string | undefined;
     if (sound && c.photos) {
       let soundFile: string;
@@ -1272,7 +1284,7 @@ export class CampaignWorker {
       title: text.title,
       // What the review shows; the campaign places the post itself once it's approved.
       scheduledAt: !keep && planned !== null && planned > this.now() ? planned : null,
-      tiktok: accounts.some((a) => a.platform === "tiktok") ? defaultTikTok(this.store) : null,
+      tiktok: accounts.some((a) => a.platform === "tiktok") ? { ...defaultTikTok(this.store), ...(phone ? { phoneSound: phone } : {}) } : null,
       allowDuplicate: false,
       via: "campaign",
       expireAtSchedule: false,

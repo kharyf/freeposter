@@ -1,6 +1,6 @@
 import "./isolated-home.ts";
 import assert from "node:assert/strict";
-import { copyFileSync } from "node:fs";
+import { copyFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { defaultSetId } from "../src/accounts.ts";
@@ -323,4 +323,64 @@ test("a Slideshow row with a sound posts a video, and its caption is written for
   assert.doesNotMatch(s.told[0]!, /This is a photo carousel post/);
   assert.match(s.told[0]!, /short video of still images set to music/);
   assert.match(s.told[0]!, /A random dessert or flower/);
+});
+
+// ---- a campaign's Phone sound: its Slideshow rows post as photos carrying it ----
+
+async function phoneSetup(o: { usePhonePoster: boolean } = { usePhonePoster: true }) {
+  const s = await drawSetup();
+  s.store.upsertAccount(account("tiktok"));
+  // Photos to TikTok need photo hosting configured (the review checks it, PhonePoster or not).
+  const { config } = await import("../src/config.ts");
+  config.r2 = { accountId: "acct", accessKeyId: "key", secretAccessKey: "secret", bucket: "bucket", publicUrl: "https://media.example.com" };
+  const id = s.campaign({ photoStyle: s.style.id, sec: 7, sound: "pop", instructions: "flowers" });
+  s.cs.setPhoneSound(id, "Mackenzie");
+  s.cs.setUsePhonePoster(id, o.usePhonePoster);
+  return s;
+}
+
+test("a phone sound replaces the row's sound: the slideshow posts as photos carrying it", async () => {
+  const s = await phoneSetup();
+  await s.tick();
+  const t = s.only();
+  assert.equal(t.state, "reviewing", t.error ?? "");
+  assert.match(s.told[0]!, /This is a photo carousel post/);
+  assert.doesNotMatch(s.told[0]!, /short video of still images set to music/);
+  await s.tick(); // the review is asked for
+  await s.reviews.tick();
+  const r = s.reviews.reviews.get(s.cs.task(t.id)!.reviewId!)!;
+  assert.equal(r.state, "pending", r.error ?? "");
+  assert.equal(r.subjectKind, "photos");
+  assert.equal(r.draft.tiktok!.phoneSound, "Mackenzie");
+  assert.equal(r.draft.sound, undefined);
+  assert.ok(r.draft.accountIds.some((id) => s.store.account(id)!.platform === "tiktok"));
+  assert.deepEqual(readdirSync(join((s.worker as any).dir, `task-${t.id}`)).filter((f) => f.endsWith(".mp4")), [], "no slideshow video was made");
+});
+
+test("a phone sound needs Use PhonePoster", async () => {
+  const s = await phoneSetup({ usePhonePoster: false });
+  await s.tick();
+  await s.tick();
+  const t = s.only();
+  assert.equal(t.state, "failed");
+  assert.match(t.error!, /Phone sound \(Mackenzie\) is added by PhonePoster: turn Use PhonePoster on, or clear the Phone sound/);
+});
+
+test("a redo of a phone-sound slideshow keeps the sound", async () => {
+  const s = await phoneSetup();
+  await s.tick();
+  await s.tick();
+  await s.reviews.tick();
+  const t = s.only();
+  const out = await s.reviews.redo(s.cs.task(t.id)!.reviewId!, { via: "window", reason: null, note: "try another" });
+  assert.ok(out.ok, out.message);
+  await s.tick(); // the redo is seen
+  await s.tick(); // a new subject and drawing
+  await s.tick(); // its review
+  await s.reviews.tick();
+  const again = s.cs.task(t.id)!;
+  assert.equal(again.state, "reviewing", again.error ?? "");
+  const r = s.reviews.reviews.get(again.reviewId!)!;
+  assert.equal(r.subjectKind, "photos");
+  assert.equal(r.draft.tiktok!.phoneSound, "Mackenzie");
 });
