@@ -1239,7 +1239,8 @@ export class CampaignWorker {
     // The row's sound (from the user's sound library): mixed into the video when its review's file is made. A
     // Slideshow row with a sound posts its photos as a slideshow video with it, made here, so it goes everywhere.
     const { local: sound, phone } = this.soundsOf(t, c);
-    if (phone && !this.campaigns.campaign(t.campaignId)?.usePhonePoster) {
+    const usePhonePoster = Boolean(this.campaigns.campaign(t.campaignId)?.usePhonePoster);
+    if (phone && !usePhonePoster) {
       return this.fail(t.id, `the campaign's Phone sound (${phone}) is added by PhonePoster: turn Use PhonePoster on, or clear the Phone sound`);
     }
     let slideshow: string | undefined;
@@ -1291,6 +1292,7 @@ export class CampaignWorker {
       expiresInHours: REVIEW_HOURS,
       ...(keep ? { keep } : {}),
       ...(sound && !slideshow ? { sound } : {}),
+      ...(usePhonePoster ? { viaPhonePoster: true } : {}),
     };
     // Types that all allow it (the task's own snapshot of them; the review service checks them again itself): it's
     // approved without the user once its file is made, and placed like any approved post. Otherwise it waits.

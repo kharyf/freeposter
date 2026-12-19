@@ -73,6 +73,8 @@ export interface ReviewDraft {
   photos?: PhotoSet;
   /** a sound from the user's sound library, mixed into the video when its exact file is made */
   sound?: string;
+  /** the post goes through PhonePoster, so photos need no R2 hosting */
+  viaPhonePoster?: boolean;
 }
 
 export interface Review {

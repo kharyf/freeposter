@@ -60,6 +60,8 @@ export interface Draft {
   captionTopic?: string | null;
   /** a photo post's images (see Post.photos) */
   photos?: PhotoSet | null;
+  /** the post goes through PhonePoster (the phone), which uses local files: photos need no R2 hosting */
+  viaPhonePoster?: boolean;
 }
 
 /**
@@ -144,7 +146,7 @@ function checkPhotoDraft(store: Store, publishers: Record<Platform, Publisher>, 
     const reason = d.caption.trim() ? publishers[a.platform].validate({ ...d, id: 0, createdAt: 0 }, a) : null;
     if (reason) problems.push(`${name}: ${reason}`);
   }
-  if (accounts.some((a) => PULLS_BY_URL.has(a.platform)) && !r2Configured()) {
+  if (accounts.some((a) => PULLS_BY_URL.has(a.platform)) && !r2Configured() && !d.viaPhonePoster) {
     problems.push("set up photo hosting (R2) in Setup to post photos to TikTok, Instagram or Facebook");
   }
   if (problems.length) throw new Error(problems.join("\n"));

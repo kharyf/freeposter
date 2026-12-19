@@ -50,6 +50,8 @@ export interface ReviewRequest {
   expireAtSchedule?: boolean;
   /** a sound from the user's sound library, mixed into the video when the exact file is made (not for photos) */
   sound?: string;
+  /** the post goes through PhonePoster, so photos need no R2 hosting */
+  viaPhonePoster?: boolean;
 }
 
 export interface Prepared {
@@ -260,7 +262,7 @@ export class ReviewService {
     // Everything but the duplicate check, which needs the exact file's hash (it runs when the file is made).
     await checkDraft(this.store, this.deps.publishers, {
       sourcePath: source, sha256: "", caption: q.caption, title: q.title, accountIds: q.accountIds, tiktok: q.tiktok,
-      scheduledAt: q.scheduledAt, captionTopic, ...(photos ? { photos } : {}),
+      scheduledAt: q.scheduledAt, captionTopic, ...(photos ? { photos } : {}), ...(q.viaPhonePoster ? { viaPhonePoster: true } : {}),
     }, true);
 
     const now = Date.now();
@@ -272,6 +274,7 @@ export class ReviewService {
       accountIds: q.accountIds, caption: q.caption, title: q.title, scheduledAt: q.scheduledAt, tiktok: q.tiktok,
       allowDuplicate: q.allowDuplicate, captionTopic, ...(q.keep !== undefined ? { keep: q.keep } : {}), ...(autoTypes ? { autoTypes } : {}),
       ...(photos ? { photos } : {}),
+      ...(q.viaPhonePoster ? { viaPhonePoster: true } : {}),
       ...(q.sound && !photos ? { sound: q.sound } : {}),
     };
     const { review, superseded } = this.reviews.create({ subjectKind: q.subject.kind, subjectId, revision, sourcePath: source, draft, expiresAt, requestedVia: q.via });
@@ -406,7 +409,7 @@ export class ReviewService {
       // checks and the runner's per-image check work the same.
       return {
         sourcePath: photos.items[0].path, sha256: masterSha256, caption: r.draft.caption, title: r.draft.title, accountIds: r.draft.accountIds,
-        tiktok: r.draft.tiktok, scheduledAt: r.draft.scheduledAt, editId: null, requireEdit: false, captionTopic: null, cover: null, photos,
+        tiktok: r.draft.tiktok, scheduledAt: r.draft.scheduledAt, editId: null, requireEdit: false, captionTopic: null, cover: null, photos, ...(r.draft.viaPhonePoster ? { viaPhonePoster: true } : {}),
       };
     }
     return {

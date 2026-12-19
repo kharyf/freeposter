@@ -330,9 +330,6 @@ test("a Slideshow row with a sound posts a video, and its caption is written for
 async function phoneSetup(o: { usePhonePoster: boolean } = { usePhonePoster: true }) {
   const s = await drawSetup();
   s.store.upsertAccount(account("tiktok"));
-  // Photos to TikTok need photo hosting configured (the review checks it, PhonePoster or not).
-  const { config } = await import("../src/config.ts");
-  config.r2 = { accountId: "acct", accessKeyId: "key", secretAccessKey: "secret", bucket: "bucket", publicUrl: "https://media.example.com" };
   const id = s.campaign({ photoStyle: s.style.id, sec: 7, sound: "pop", instructions: "flowers" });
   s.cs.setPhoneSound(id, "Mackenzie");
   s.cs.setUsePhonePoster(id, o.usePhonePoster);
@@ -353,6 +350,7 @@ test("a phone sound replaces the row's sound: the slideshow posts as photos carr
   assert.equal(r.subjectKind, "photos");
   assert.equal(r.draft.tiktok!.phoneSound, "Mackenzie");
   assert.equal(r.draft.sound, undefined);
+  assert.equal(r.draft.viaPhonePoster, true, "no R2 photo hosting is needed: the phone posts local files");
   assert.ok(r.draft.accountIds.some((id) => s.store.account(id)!.platform === "tiktok"));
   assert.deepEqual(readdirSync(join((s.worker as any).dir, `task-${t.id}`)).filter((f) => f.endsWith(".mp4")), [], "no slideshow video was made");
 });
@@ -384,3 +382,20 @@ test("a redo of a phone-sound slideshow keeps the sound", async () => {
   assert.equal(r.subjectKind, "photos");
   assert.equal(r.draft.tiktok!.phoneSound, "Mackenzie");
 });
+
+test("a Use PhonePoster photo review can be approved with no R2 photo hosting", async () => {
+  const s = await phoneSetup();
+  await s.tick();
+  await s.tick();
+  await s.reviews.tick();
+  const { config } = await import("../src/config.ts");
+  assert.equal(config.r2.bucket, "", "R2 is not configured");
+  const t = s.only();
+  const reviewId = s.cs.task(t.id)!.reviewId!;
+  const out = await s.reviews.approve(reviewId, { via: "window" });
+  assert.ok(out.ok, out.message);
+  await s.tick();
+  assert.equal(s.cs.task(t.id)!.state, "scheduled", s.cs.task(t.id)!.error ?? "");
+});
+
+// A photo draft that doesn't go through PhonePoster still needs R2: see test/photo-posts.test.ts ("checkDraft needs R2 for TikTok, Instagram and Facebook but not for X").
