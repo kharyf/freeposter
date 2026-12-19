@@ -13,11 +13,13 @@
     /* Analytics chart series, one per platform in a fixed order (validated: adjacent CVD and normal-vision gates) */
     --s-tiktok: #2a78d6; --s-instagram: #eb6834; --s-facebook: #1baf7a; --s-x: #eda100; --s-youtube: #e87ba4;
     --tab: #ebe9e4; --tab-on: #d5d1c8;
+    /* @tags in text fields: a resource in the accent, a caption's ^@mention in teal (user, 2026-12-19) */
+    --tag: var(--accent); --mention: #0f7f8c;
   }
   @media (prefers-color-scheme: dark) {
     :root { --bg: #161615; --panel: #201f1d; --ink: #ecebe7; --muted: #a09d96; --line: #34322e; --accent: #6d95ff; --ok: #4cc283; --warn: #f0a640; --bad: #ff6b5e; --tiktok: #ddd; --x: #ddd;
       --s-tiktok: #3987e5; --s-instagram: #d95926; --s-facebook: #199e70; --s-x: #c98500; --s-youtube: #d55181;
-      --tab: #3a3936; --tab-on: #0e0e0d; }
+      --tab: #3a3936; --tab-on: #0e0e0d; --mention: #4fc3cf; }
   }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
@@ -73,7 +75,23 @@
   .ext td { padding: 3px 6px; vertical-align: top; }
   .ext td input, .ext td select { width: 100%; margin: 0; box-sizing: border-box; }
   .ext td.x { width: 1%; }
-  .ext .ext-err { color: var(--err, #c0392b); font-size: 12px; }
+  .ext .ext-err { color: var(--bad); font-size: 12px; }
+  /* tag-field.js: a mirror behind the field draws the coloured tags; the field's own text is transparent over it */
+  .tf-wrap { position: relative; display: block; }
+  .tf-mirror { position: absolute; inset: 0; overflow: hidden; white-space: pre-wrap; overflow-wrap: break-word; color: var(--ink); pointer-events: none; }
+  .tf-wrap.tf-line .tf-mirror { white-space: pre; }
+  .tf-field { position: relative; background: transparent !important; color: transparent !important; caret-color: var(--ink); }
+  .tf-field::placeholder { color: var(--muted); }
+  .tf-wrap:has(> .tf-field) { background: var(--bg); border-radius: 6px; }
+  .tf-tag { color: var(--tag); font-weight: 600; }
+  .tf-mention { color: var(--mention); font-weight: 600; }
+  .tf-unknown { color: var(--bad); text-decoration: underline wavy; text-decoration-skip-ink: none; }
+  .tf-list { position: absolute; left: 0; right: 0; top: 100%; z-index: 30; margin-top: 2px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 6px 18px rgba(0,0,0,.18); max-height: 240px; overflow: auto; font-size: 13px; }
+  .tf-item { padding: 6px 10px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tf-item.on, .tf-item:hover { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+  .tf-kind { display: inline-block; min-width: 64px; color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .04em; }
+  .tf-name { color: var(--muted); }
+  .tf-none { padding: 6px 10px; color: var(--muted); }
   .ext .ext-note { font-size: 12px; }
   .drive .check { display: flex; gap: 8px; align-items: center; font-weight: 400; margin: 4px 0; }
   .drive .check input { width: auto; margin: 0; }
@@ -782,7 +800,7 @@
             <label for="editSet">Resources from</label>
             <select id="editSet"></select>
             <label for="editInstructions">Instructions <span class="muted">(optional; write @tag to use a resource)</span></label>
-            <textarea id="editInstructions" maxlength="2000" placeholder="Three reasons to visit @beach @city @food with @song"></textarea>
+            <textarea id="editInstructions" data-tags="picker" data-tags-set-from="editSet" maxlength="2000" placeholder="Three reasons to visit @beach @city @food with @song"></textarea>
             <div id="editResources" class="chips" aria-label="Resources to use"></div>
           </div>
           <div class="opts">
@@ -814,7 +832,7 @@
         <input id="title" type="text" maxlength="100">
 
         <label for="caption">Caption <span class="muted" id="captionHint">(leave blank and your AI provider writes it, and the title if that's blank too)</span></label>
-        <textarea id="caption" placeholder="Blank: your AI provider writes it from what's said, or from the on-screen text, before it posts"></textarea>
+        <textarea id="caption" data-tags="mention" placeholder="Blank: your AI provider writes it from what's said, or from the on-screen text, before it posts"></textarea>
         <div class="field-note err" id="captionMention" role="alert" hidden></div>
         <div class="counters" id="counters"></div>
 
@@ -881,7 +899,7 @@
           <input type="text" id="styleName" maxlength="40" autocomplete="off" placeholder="Fast Cuts">
           <div id="styleNameNote" class="field-note muted">Its name in a Drive filename is written without spaces.</div>
           <label for="styleDesc">Description <span class="muted" style="font-weight:400">(optional)</span></label>
-          <textarea id="styleDesc" maxlength="500" placeholder="What this style does, shown on its card."></textarea>
+          <textarea id="styleDesc" data-tags="picker" maxlength="500" placeholder="What this style does, shown on its card."></textarea>
           <fieldset id="styleSteps"><legend>What the edit does</legend></fieldset>
           <label for="styleThumb">Thumbnail <span class="muted" style="font-weight:400">(optional)</span></label>
           <input type="file" id="styleThumb" accept="image/png,image/jpeg,image/webp">
@@ -982,6 +1000,7 @@
 <script src="/overlay-editor.js"></script>
 <script src="/photo-styles.js"></script>
 <script src="/console-view.js"></script>
+<script src="/tag-field.js"></script>
 <script>
 const COLORS = { tiktok: "var(--tiktok)", instagram: "var(--instagram)", facebook: "var(--facebook)", x: "var(--x)", youtube: "var(--youtube)" };
 const ICON_SVG = {
@@ -2052,7 +2071,7 @@ async function loadReviews() {
         <div class="why-title"></div>
         <label for="why-reason-${r.id}"></label>
         <select id="why-reason-${r.id}">${REASONS.map(([v, l]) => `<option value="${v}">${l}</option>`).join("")}</select>
-        <textarea></textarea>
+        <textarea class="why-note" data-tags="picker"></textarea>
         <div class="decide"><button type="button" class="go" data-decide="send"></button><button type="button" data-decide="cancel">Cancel</button></div>
       </div>`}
     </div>`).join(""));
@@ -2974,7 +2993,7 @@ function renderUpcoming(posts, planned = []) {
       <div class="cap">${captionText(p)}</div>
       <div data-text-editor="${p.id}" hidden>
         <input type="text" maxlength="100" data-edit-title value="${esc(p.title)}" aria-label="Title">
-        <textarea data-edit-caption aria-label="Caption">${esc(p.caption)}</textarea>
+        <textarea data-edit-caption data-tags="mention" aria-label="Caption">${esc(p.caption)}</textarea>
         <button type="button" data-save-text="${p.id}">Save text</button>
       </div>
       <div class="row muted" style="flex-wrap:wrap;margin-top:4px">${p.jobs.map((j) => `<span class="row">${icon(j.platform)}${esc(j.account)}</span>`).join("")}</div>
@@ -4430,7 +4449,7 @@ function cpEntryForm(kind, e) {
   const text = { hook: ["Words", "The words the video opens with"], angle: ["Description", "The problem the video claims to solve"], cta: ["Spoken text", "What the video says at the end"] }[kind];
   return `<div class="cp-form" data-cp-form="${e ? e.id : `new:${kind}`}">
     <div><label for="${p}name">Name</label><input type="text" id="${p}name" maxlength="100" value="${v(`${p}name`, e?.name)}"></div>
-    <div><label for="${p}text">${text[0]}</label><textarea id="${p}text" maxlength="2000" placeholder="${text[1]}">${v(`${p}text`, e?.text)}</textarea></div>
+    <div><label for="${p}text">${text[0]}</label><textarea id="${p}text" data-tags="picker" maxlength="2000" placeholder="${text[1]}">${v(`${p}text`, e?.text)}</textarea></div>
     ${kind === "angle" ? `<div><label for="${p}kw">Keywords</label><input type="text" id="${p}kw" value="${v(`${p}kw`, e?.keywords?.join(", "))}" placeholder="comma separated: myth, wrong, actually"></div>` : ""}
     ${kind === "cta" ? `<div><label for="${p}url">Link</label><input type="text" id="${p}url" maxlength="2000" value="${v(`${p}url`, e?.url)}" placeholder="https://…" inputmode="url"></div>` : ""}
     <div class="go">${e ? `<button type="button" data-cp-save="${e.id}">Save</button><button type="button" data-cp-cancel>Cancel</button>`
@@ -4659,7 +4678,7 @@ function cpRowHtml(c, r, withModel, withVideo, withPhotoStyle) {
     <td><div class="cp-days${marked && !r.days.length ? " cp-bad" : ""}" role="group" aria-label="Days">${days}</div></td>
     <td><input type="number" ${f("sec")}${flash === "sec" ? ` class="cp-flash"` : ""} min="${photoRow ? CP_PHOTOS[0] : CP_SEC[0]}" max="${photoRow ? CP_PHOTOS[1] : CP_SEC[1]}" step="1" value="${r.sec === null ? "" : esc(r.sec)}" aria-label="${photoRow ? "Number of photos" : "Length in seconds"}"
       title="${photoRow ? "Photos in the carousel (1 to 35); they're picked from the images tagged in Instructions" : r.photoStyle ? "Seconds of the video its drawn subject makes" : drive ? "Seconds; for a Drive file, recorded for analytics only" : "Seconds"}"></td>
-    <td><input type="text" class="cp-rtext" ${f("text")} maxlength="2000" value="${esc(r.text)}"
+    <td><input type="text" class="cp-rtext" data-tags="picker" data-tags-set="${c.accountSetId ?? ""}" ${f("text")} maxlength="2000" value="${esc(r.text)}"
       aria-label="${drive ? "File name" : "Instructions"}" placeholder="${drive ? "File name, e.g. Gatekeeping" : agent ? "Instructions for the agent (optional)" : r.photoStyle ? "What to draw, e.g. A random dessert or flower" : photoRow ? "Tag the photos to post, e.g. @storefront @menu" : "Instructions for the script (optional)"}"></td>
     <td><button type="button" class="cp-del" data-cp-del="${c.id}:${r.id}" data-focus="cp-del-${c.id}-${r.id}" title="Remove video" aria-label="Remove video">×</button></td>
   </tr>`;
@@ -4773,7 +4792,7 @@ function cpCardHtml(c) {
       <div class="cp-autorun ${c.autorun ? "on" : ""}">
         <label class="cp-switch" title="Lets the connected AI agent change this campaign"><input type="checkbox" id="cpAr${c.id}" data-cp-autorun="${c.id}" ${c.autorun ? "checked" : ""}> ⚠ Autorun</label>
         <label for="cpArText${c.id}" class="cp-ar-label">Instructions for the agent</label>
-        <textarea id="cpArText${c.id}" data-cp-ar-text="${c.id}" rows="3" maxlength="4000"
+        <textarea id="cpArText${c.id}" data-tags="picker" data-tags-set="${c.accountSetId ?? ""}" data-cp-ar-text="${c.id}" rows="3" maxlength="4000"
           placeholder="e.g. Keep every video under 30 seconds. Try a new hook each week. Never post on Sundays.">${esc(cpArDrafts[c.id] ?? c.autorunInstructions ?? "")}</textarea>
         <div class="cp-ar-hint muted">Saved when you leave the field. The agent reads these before changing this campaign; they can't widen what Autorun may do.</div>
       </div>

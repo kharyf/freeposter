@@ -450,7 +450,7 @@
       var l = item.l;
       var html = "<h3>" + esc(l.type === "text" ? "Text" : l.type === "emoji" ? "Emoji" : "Image") + " layer</h3><div class=\"oe-grid\">";
       if (l.type === "text") {
-        html += '<label class="oe-wide">Text <textarea data-oe-f="text" maxlength="' + MAX_TEXT + '" rows="2"></textarea></label>' +
+        html += '<label class="oe-wide">Text <textarea data-oe-f="text" data-tags="picker" maxlength="' + MAX_TEXT + '" rows="2"></textarea></label>' +
           '<p class="muted oe-wide oe-note">Placeholders like {hook} are filled only when an agent supplies overlay text for the post; otherwise the layer is left out of the video.</p>' +
           '<label class="oe-wide">Font <span class="oe-adds"><select data-oe-f="font"></select><button type="button" data-oe-font-add>Add font…</button>' +
           '<input type="file" accept=".ttf,.otf" hidden data-oe-font-file aria-label="Font file"></span></label>' +

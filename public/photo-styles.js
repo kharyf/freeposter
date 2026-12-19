@@ -220,9 +220,9 @@
       "<h3 data-ps-form-title>New Photo Style</h3>" +
       '<label for="psName">Name</label><input type="text" id="psName" maxlength="60" autocomplete="off" placeholder="Bubble wrap">' +
       '<label for="psDesc">Description <span class="muted" style="font-weight:400">(optional)</span></label>' +
-      '<textarea id="psDesc" maxlength="500" placeholder="What this style makes, shown on its card."></textarea>' +
+      '<textarea id="psDesc" data-tags="picker" maxlength="500" placeholder="What this style makes, shown on its card."></textarea>' +
       '<label for="psPrompt">Edit prompt</label>' +
-      '<textarea id="psPrompt" maxlength="2000" placeholder="Wrap the main subject in bubble wrap"></textarea>' +
+      '<textarea id="psPrompt" data-tags="picker" maxlength="2000" placeholder="Wrap the main subject in bubble wrap"></textarea>' +
       '<div class="muted">What WanGP changes in the photo. Needed when a slide uses Edited image.</div>' +
       '<div class="ps-warn" data-ps-nomodel hidden>' + esc(NO_MODEL) + "</div>" +
       "<div data-ps-slides></div>" +
@@ -375,7 +375,7 @@
       '<div id="psStyleFields" hidden>' +
       '<label for="psPhoto">Photo</label><select id="psPhoto"></select>' +
       '<label for="psPostPrompt">Edit prompt <span class="muted" style="font-weight:400">(for this post only)</span></label>' +
-      '<textarea id="psPostPrompt" maxlength="2000"></textarea>' +
+      '<textarea id="psPostPrompt" data-tags="picker" maxlength="2000"></textarea>' +
       '<div class="ps-warn" data-ps-nomodel hidden>' + esc(NO_MODEL) + "</div>" +
       '<div id="psPostSlides"></div>' +
       '<div class="ps-actions"><button type="button" class="primary" id="psMake">Make slides</button>' +
