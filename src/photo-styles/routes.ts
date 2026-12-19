@@ -1,7 +1,9 @@
 // Photo Styles over HTTP: the saved styles, and making slides from a style and a photo.
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { defaultSetId } from "../accounts.ts";
-import { expandTextTags, tagFieldProblem } from "../resources/fields.ts";
+import { expandTextTags, tagFieldProblem, tagsFor } from "../resources/fields.ts";
+import { mentionedTags } from "../resources/use.ts";
+import { modelTakesReferences } from "./model.ts";
 import { readFileSync } from "node:fs";
 import type { Store } from "../db.ts";
 import { wangpImageEditModel } from "../produce/tools.ts";
@@ -16,19 +18,31 @@ export function registerPhotoStyleRoutes(app: FastifyInstance, store: Store, dep
   /** A description shows a text resource's words for its @tag; only text resources can be tagged in it. */
   const shownProblem = (description: unknown) =>
     typeof description === "string" ? tagFieldProblem(store, "shown", description, defaultSetId(store)) : null;
+  /** A prompt takes images (sent to WanGP as references, when its edit model takes them) and text resources. */
+  const promptProblem = (prompt: unknown, setId = defaultSetId(store)): string | null => {
+    if (typeof prompt !== "string") return null;
+    const p = tagFieldProblem(store, "photo-prompt", prompt, setId);
+    if (p) return p;
+    const model = wangpImageEditModel();
+    const images = tagsFor(store, setId).filter((t) => t.kind === "image").map((t) => t.tag);
+    if (model && !modelTakesReferences(model) && mentionedTags(prompt).some((t) => images.includes(t))) {
+      return `the WanGP edit model ${model} can't take a reference image: tag only text resources, or pick a Qwen image-edit model in Setup`;
+    }
+    return null;
+  };
   app.get("/api/photo-styles", async () => ({
     styles: listPhotoStyles(store).map((s) => ({ ...s, description: expandTextTags(store, s.description, defaultSetId(store)) })),
     editModel: wangpImageEditModel(),
   }));
 
   app.post<{ Body: Parameters<typeof addPhotoStyle>[1] }>("/api/photo-styles", async (req, reply) => {
-    const shown = shownProblem(req.body?.description);
+    const shown = shownProblem(req.body?.description) ?? promptProblem(req.body?.prompt);
     if (shown) return reply.code(400).send({ error: shown });
     try { return addPhotoStyle(store, req.body ?? ({} as never)); } catch (err) { return fail(reply, err); }
   });
 
   app.put<{ Params: { id: string }; Body: Parameters<typeof updatePhotoStyle>[2] }>("/api/photo-styles/:id", async (req, reply) => {
-    const shown = shownProblem(req.body?.description);
+    const shown = shownProblem(req.body?.description) ?? promptProblem(req.body?.prompt);
     if (shown) return reply.code(400).send({ error: shown });
     try { return updatePhotoStyle(store, req.params.id, req.body ?? {}); } catch (err) {
       return fail(reply, err, err instanceof Error && err.message === "no such Photo Style" ? 404 : 400);
@@ -41,6 +55,8 @@ export function registerPhotoStyleRoutes(app: FastifyInstance, store: Store, dep
   });
 
   app.post<{ Body: MakeInput }>("/api/photo-styles/make", async (req, reply) => {
+    const bad = promptProblem(req.body?.prompt, typeof req.body?.setId === "number" ? req.body.setId : defaultSetId(store));
+    if (bad) return reply.code(400).send({ error: bad });
     try { return jobs.make(req.body ?? ({} as MakeInput)); } catch (err) { return fail(reply, err); }
   });
 

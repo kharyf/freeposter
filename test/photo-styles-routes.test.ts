@@ -11,6 +11,7 @@ import { registerPhotoStyleRoutes } from "../src/photo-styles/routes.ts";
 import { registerResourceRoutes } from "../src/resources/routes.ts";
 import { ResourceStore } from "../src/resources/store.ts";
 import { makeVideo, newStore, tmp } from "./helpers.ts";
+import { config } from "../src/config.ts";
 
 const dir = tmp();
 const greenPng = makeVideo(dir, "green.png", ["-f", "lavfi", "-i", "color=c=green:s=200x200", "-frames:v", "1"]);
@@ -28,7 +29,7 @@ async function server() {
   copyFileSync(photoPng, copy);
   const photo = await resources.addFile(1, copy, "cake.png", { tag: "cake" });
   if (typeof photo === "string") throw new Error(photo);
-  return { app, photo };
+  return { app, photo, store };
 }
 
 const slides = [{ source: { kind: "edited" }, layers: [] }, { source: { kind: "zoom", of: 0, percent: 50 }, layers: [] }];
@@ -107,4 +108,22 @@ test("the server serves the Photo Style jobs it is given, so the campaigns' runn
   assert.equal(res.statusCode, 200, res.body);
   assert.equal(res.json().id, "shared");
   await app.close();
+});
+
+test("a Photo Style prompt refuses video tags, and image tags when the edit model takes no references", async () => {
+  const { app, store } = await server();
+  const rs = new ResourceStore(store);
+  const clip = await rs.addFile(1, makeVideo(tmp(), "c.mp4", ["-f", "lavfi", "-i", "testsrc2=size=64x64:d=1"]), "c.mp4", { tag: "clip" });
+  assert.ok(typeof clip !== "string");
+  const save = (prompt: string) => app.inject({ method: "POST", url: "/api/photo-styles", payload: { name: `P${Math.random()}`, prompt, slides: [{ source: { kind: "edited" }, layers: [] }] } });
+  const bad = await save("wrap in @clip");
+  assert.equal(bad.statusCode, 400);
+  assert.match(bad.json().error, /only images and text resources can be tagged here/);
+  const was = config.produce.wangpImageEditModel;
+  config.produce.wangpImageEditModel = "flux_krea";
+  try {
+    const noRefs = await save("wrap in @cake");
+    assert.equal(noRefs.statusCode, 400);
+    assert.match(noRefs.json().error, /flux_krea/);
+  } finally { config.produce.wangpImageEditModel = was; }
 });

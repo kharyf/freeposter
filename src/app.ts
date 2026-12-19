@@ -130,7 +130,7 @@ export async function startApp(options: ServerOptions = {}): Promise<RunningApp>
   // Campaigns: today's instructions become tasks, made by plain code and sent for review like everything else.
   // One Photo Style runner for the Photo Styles page and the campaigns' drawn subjects, on the GPU lane.
   const gpu = <T>(fn: () => Promise<T>, o: { signal: AbortSignal }) => producer.waitForGpu(fn, o);
-  const photoStyleJobs = new PhotoStyleJobs({ resources: new ResourceStore(store), gpu });
+  const photoStyleJobs = new PhotoStyleJobs({ resources: new ResourceStore(store), store, gpu });
   const campaigns = new CampaignWorker({ store, productions: producer, reviews, ai, photoStyles: photoStyleJobs, gpu });
   // Agent films: while Claude is connected, FreePoster starts Claude Code here for each open brief, on the GPU lane.
   const launcher = new AgentLauncher({ store, campaigns: campaigns.campaigns, run: runProgram, borrowGpu: (fn) => producer.borrowGpu(fn) });

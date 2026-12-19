@@ -374,3 +374,16 @@ test("renderFile refuses a style with a fixed image slide", async () => {
   const style = { ...bubble(), slides: [{ source: { kind: "resource", resourceId: 1 }, layers: [] }] };
   await assert.rejects(s.jobs.renderFile(photoPng, style as never, { signal: new AbortController().signal, outDir: tmp() }), /can't hold a specific image/);
 });
+
+test("a prompt's tagged image goes to WanGP as image 2, and a tagged text resource is pasted in", async () => {
+  const got: { prompt: string; refs: string[] }[] = [];
+  const s = await setup({ edit: async (_base, prompt, out, o) => { got.push({ prompt, refs: (o as { refs?: string[] }).refs ?? [] }); await coverImage(greenPng, out); } });
+  const photo = await s.add(1, "cake");
+  const texture = await s.add(1, "texture");
+  s.resources.addText(1, "Style", "shiny", "style");
+  const made = s.jobs.make(input(photo.id, [{ source: { kind: "edited" }, layers: [] }], { prompt: "wrap it in @texture, @style" }));
+  const v = await settle(s.jobs, made.id);
+  assert.equal(v.state, "ready", v.error ?? "");
+  assert.equal(got[0].prompt, "wrap it in image 2, shiny");
+  assert.deepEqual(got[0].refs, [texture.path]);
+});

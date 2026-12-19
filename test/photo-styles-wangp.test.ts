@@ -7,6 +7,7 @@ import { probe } from "../src/media.ts";
 import { Fatal } from "../src/produce/adapters/errors.ts";
 import { cleanOldEdits, editImage, editKey, keptEditPath } from "../src/photo-styles/wangp-edit.ts";
 import { dataDir } from "../src/config.ts";
+import { modelTakesReferences } from "../src/photo-styles/model.ts";
 import { makeVideo, tmp } from "./helpers.ts";
 
 /**
@@ -167,4 +168,24 @@ test("wangpImageModel falls back to flux_krea only when WanGP has it", async () 
     writeFileSync(join(wan, "defaults", "flux_krea.json"), "{}");
     assert.equal(wangpImageModel(), "flux_krea");
   } finally { config.produce.wangpDir = before; }
+});
+
+test("editImage sends tagged reference images after the photo", async () => {
+  const base = basePhoto();
+  const ref = basePhoto();
+  const fake = fakeWanGP("ok");
+  await editImage(base, "wrap it in image 2", join(tmp(), "e.png"), { ...opts(fake.command), refs: [ref] });
+  assert.deepEqual(fake.runs()[1].settings.image_refs, [base, ref]);
+});
+
+test("a kept edit's key changes with its reference images", () => {
+  assert.equal(editKey("a", "p", "m"), editKey("a", "p", "m", []), "no references: the key it always had");
+  assert.notEqual(editKey("a", "p", "m", ["r1"]), editKey("a", "p", "m"));
+  assert.notEqual(editKey("a", "p", "m", ["r1"]), editKey("a", "p", "m", ["r2"]));
+});
+
+test("modelTakesReferences: the Qwen image-edit models and Flux Kontext do", () => {
+  assert.equal(modelTakesReferences("qwen_image_edit_plus2_20B"), true);
+  assert.equal(modelTakesReferences("flux_dev_kontext"), true);
+  assert.equal(modelTakesReferences("flux_krea"), false);
 });

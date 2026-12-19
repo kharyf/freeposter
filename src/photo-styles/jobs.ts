@@ -2,6 +2,11 @@
 // it) waits for the GPU lane and is kept under data/photo-styles/edits, so the same photo, prompt and model is edited
 // once. Jobs live in memory; their files sit in data/photo-styles/jobs/<id>/ and both go 24 h after the job settles.
 import { createHash, randomUUID } from "node:crypto";
+import { TAG_START } from "../mentions.ts";
+import { fetchExternal } from "../resources/external-fetch.ts";
+import { ExternalStore } from "../resources/external.ts";
+import { defaultSetId } from "../accounts.ts";
+import type { Store } from "../db.ts";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, unlinkSync, utimesSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { dataDir } from "../config.ts";
@@ -19,6 +24,8 @@ export interface JobView { id: string; state: JobState; progress: number; error:
 export interface MakeInput { setId: number; photoResourceId: number; styleName: string; prompt: string; slides: unknown; editAgain?: boolean }
 export interface JobDeps {
   resources: ResourceStore;
+  /** the store, for external resources tagged in a prompt (without it only the account set's resources are found) */
+  store?: Store;
   gpu: <T>(fn: () => Promise<T>, o: { signal: AbortSignal; onWaiting?: (w: boolean) => void }) => Promise<T>;
   edit?: typeof editImage;
   /** the image-edit model id (default: the Setup slot) */
@@ -207,6 +214,38 @@ export class PhotoStyleJobs {
     return [...added];
   }
 
+  /**
+   * The prompt WanGP gets: each tagged image becomes "image 2", "image 3"… (sent as reference images after the photo),
+   * each tagged text resource its words. A string is why it can't be used.
+   */
+  private async promptInputs(prompt: string, setId: number): Promise<{ prompt: string; refs: { path: string; sha256: string }[] } | string> {
+    const refs: { path: string; sha256: string }[] = [];
+    const set = setId || (this.deps.store ? defaultSetId(this.deps.store) : 1);
+    const ext = this.deps.store ? new ExternalStore(this.deps.store) : null;
+    let out = "";
+    let last = 0;
+    for (const m of prompt.matchAll(new RegExp(`(${TAG_START.source})@([a-z0-9][a-z0-9-]{0,31})(?![a-z0-9-])`, "gi"))) {
+      const tag = m[2].toLowerCase();
+      let words: string | null = null;
+      const r = this.deps.resources.byTag(set, tag);
+      if (r?.kind === "text") words = readFileSync(r.path, "utf8").trim();
+      else if (r?.kind === "image") { refs.push({ path: r.path, sha256: r.sha256 }); words = `image ${refs.length + 1}`; }
+      else if (r) return `@${tag} is ${r.kind}: a Photo Style prompt takes images and text resources`;
+      else {
+        const row = ext?.bySlug(tag);
+        if (!row) return `no resource tagged @${tag}`;
+        if (row.type !== "image") return `@${tag} is ${row.type}: a Photo Style prompt takes images and text resources`;
+        const files = await fetchExternal(this.deps.store!, row);
+        if (typeof files === "string") return files;
+        refs.push({ path: files[0].path, sha256: files[0].sha256 });
+        words = `image ${refs.length + 1}`;
+      }
+      out += prompt.slice(last, m.index! + m[1].length) + words;
+      last = m.index! + m[0].length;
+    }
+    return { prompt: out + prompt.slice(last), refs };
+  }
+
   private async run(job: Job, photoPath: string, sources: (Resource | null)[], slides: PhotoSlide[], edit: { prompt: string; model: string; again: boolean; keep?: boolean } | null) {
     const { signal } = job.controller;
     const view = job.view;
@@ -221,7 +260,9 @@ export class PhotoStyleJobs {
       const edited = join(job.dir, "edited.png");
       let drawFrom = 0;
       if (edit) {
-        const kept = keptEditPath(editKey(sha256File(base), edit.prompt, edit.model));
+        const inputs = await this.promptInputs(edit.prompt, job.setId);
+        if (typeof inputs === "string") throw new Error(inputs);
+        const kept = keptEditPath(editKey(sha256File(base), inputs.prompt, edit.model, inputs.refs.map((r) => r.sha256)));
         if (!edit.again && existsSync(kept)) {
           copyFileSync(kept, edited);
           view.editReused = true;
@@ -233,8 +274,8 @@ export class PhotoStyleJobs {
           // into place, so a failed or cancelled edit never leaves a kept file.
           await this.deps.gpu(async () => {
             view.state = "editing";
-            await (this.deps.edit ?? editImage)(base, edit.prompt, edited, {
-              model: () => edit.model, signal,
+            await (this.deps.edit ?? editImage)(base, inputs.prompt, edited, {
+              model: () => edit.model, signal, refs: inputs.refs.map((r) => r.path),
               onProgress: (f) => { view.progress = Math.max(0, Math.min(1, f)) * 0.8; },
             });
           }, { signal, onWaiting: (w) => { view.state = w ? "waiting-gpu" : "editing"; } });

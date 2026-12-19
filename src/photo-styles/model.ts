@@ -51,3 +51,12 @@ export function parseSlides(raw: unknown, o: { allowResource: boolean }): PhotoS
 
 /** Whether any slide uses the edited photo, so the style needs its prompt. */
 export const needsEdit = (slides: PhotoSlide[]): boolean => slides.some((s) => s.source.kind === "edited");
+
+/**
+ * Whether a WanGP image-edit model takes reference images after the photo (image_refs with "KI": the first image is the
+ * subject, the rest people or objects). Checked in WanGP's models/qwen (qwen_image_edit*: the plus models take them
+ * natively, the first stitches them) and flux kontext, which declares "KI" too.
+ */
+export function modelTakesReferences(model: string): boolean {
+  return /qwen_image_edit|kontext/i.test(model);
+}

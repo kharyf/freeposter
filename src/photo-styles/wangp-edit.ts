@@ -19,6 +19,8 @@ export interface EditOptions {
   command?: (args: string[]) => { bin: string; args: string[] };
   signal: AbortSignal;
   onProgress?: (fraction: number) => void;
+  /** reference images tagged in the prompt, sent after the photo (the prompt calls them image 2, image 3…) */
+  refs?: string[];
   /** deletes the work folder (default: rmSync recursive); a failure is logged, never thrown */
   remove?: (path: string) => void;
 }
@@ -27,9 +29,9 @@ export interface EditOptions {
 const KEEP_MS = 30 * 24 * 3600_000;
 const editsDir = () => join(dataDir, "photo-styles", "edits");
 
-/** sha256 of the base photo's sha256, the prompt and the model: the same three always give the same kept edit. */
-export const editKey = (baseSha: string, prompt: string, model: string) =>
-  createHash("sha256").update(`${baseSha}\n${prompt}\n${model}`).digest("hex");
+/** sha256 of the base photo's sha256, the prompt, the model and any reference images' sha256s: the same always give the same kept edit. */
+export const editKey = (baseSha: string, prompt: string, model: string, refShas: string[] = []) =>
+  createHash("sha256").update(`${baseSha}\n${prompt}\n${model}${refShas.length ? `\n${refShas.join(",")}` : ""}`).digest("hex");
 
 export const keptEditPath = (key: string) => join(editsDir(), `${key}.png`);
 
@@ -48,7 +50,7 @@ export async function editImage(base: string, prompt: string, outPath: string, o
     model_type: model,
     prompt,
     image_mode: 1,
-    image_refs: [resolve(base)],
+    image_refs: [resolve(base), ...(o.refs ?? []).map((r) => resolve(r))],
     video_prompt_type: "KI",
     remove_background_images_ref: 0,
     seed: -1,
