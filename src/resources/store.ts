@@ -10,6 +10,7 @@ import { config, dataDir } from "../config.ts";
 import type { Store } from "../db.ts";
 import { imageKind } from "../edit/styles.ts";
 import { hashFile } from "../review/media.ts";
+import { nameTaken } from "./external.ts";
 
 const run = promisify(execFile);
 
@@ -123,11 +124,12 @@ export class ResourceStore {
 
   /** A free tag in the set: the wanted one, or it with -2, -3… */
   private freeTag(setId: number, wanted: string): string {
-    if (!this.byTag(setId, wanted)) return wanted;
+    const free = (t: string) => !this.byTag(setId, t) && !nameTaken(this.store, t)?.endsWith("is already an external resource");
+    if (free(wanted)) return wanted;
     for (let n = 2; ; n++) {
       const suffix = `-${n}`;
       const t = wanted.slice(0, 32 - suffix.length).replace(/-+$/, "") + suffix;
-      if (!this.byTag(setId, t)) return t;
+      if (free(t)) return t;
     }
   }
 
@@ -137,6 +139,8 @@ export class ResourceStore {
     const problem = tagProblem(t);
     if (problem) throw new Error(problem);
     if (this.byTag(setId, t)) throw new Error(`the tag @${t} is already used in this account set`);
+    const taken = nameTaken(this.store, t);
+    if (taken?.endsWith("is already an external resource")) throw new Error(taken);
     return t;
   }
 
@@ -229,6 +233,8 @@ export class ResourceStore {
         if (problem) return problem;
         const other = this.byTag(r.setId, t);
         if (other && other.id !== id) return `the tag @${t} is already used in this account set`;
+        const taken = nameTaken(this.store, t);
+        if (taken?.endsWith("is already an external resource")) return taken;
         db.prepare("UPDATE resources SET tag = ? WHERE id = ?").run(t, id);
       }
     } catch (err) {
