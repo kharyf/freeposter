@@ -2735,3 +2735,25 @@ test("a hook's text-resource @tag reaches the script writer as its words", async
   assert.ok(s.asked.length >= 1, s.cs.task(task.id)!.error ?? "");
   assert.match(s.asked[0].prompt, /Hook: Stop right there/);
 });
+
+test("a Pure Gameplay row that tags a song fails, saying only text resources work there", async () => {
+  const s = gameplaySetup();
+  await new ResourceStore(s.store).addFile(1, makeVideo(tmp(), "song.mp3", ["-f", "lavfi", "-i", "sine=frequency=440", "-t", "1"]), "song.mp3", { tag: "song" });
+  const id = tableCampaign(s, [tableRow(s, { style: PURE_GAMEPLAY_ID, text: "footage: C:/games/run1.mp4\nwith @song" })]);
+  s.worker.materialize();
+  const [t] = s.cs.tasksOn(id, "2026-11-17");
+  await s.tick();
+  assert.equal(s.cs.task(t.id)!.state, "failed");
+  assert.equal(s.cs.task(t.id)!.error, "Pure Gameplay can't use @song (audio): tag only text resources in a Pure Gameplay row");
+  assert.deepEqual(s.written, []);
+});
+
+test("a Pure Gameplay row's text-resource tag reaches the script writer as its words", async () => {
+  const s = gameplaySetup();
+  new ResourceStore(s.store).addText(1, "Opener", "Show the final boss", "opener");
+  const id = tableCampaign(s, [tableRow(s, { style: PURE_GAMEPLAY_ID, text: "footage: C:/games/run1.mp4\n@opener" })]);
+  s.worker.materialize();
+  await s.tick();
+  assert.ok(s.written.length >= 1, JSON.stringify(s.cs.tasksOn(id, "2026-11-17").map((t) => t.error)));
+  assert.match(s.written[0].instructions ?? "", /Show the final boss/);
+});

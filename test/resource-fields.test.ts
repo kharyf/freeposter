@@ -68,3 +68,10 @@ test("GET /api/tags lists the set's resources and the external ones", async () =
   assert.deepEqual(by.trip, ["folder", true]);
   assert.equal((await app.inject("/api/tags?set=nope")).statusCode, 400);
 });
+
+test("a Pure Gameplay row takes only text resources", async () => {
+  const { store } = await setup();
+  assert.equal(tagFieldProblem(store, "gameplay", "with @line", 1), null);
+  assert.equal(tagFieldProblem(store, "gameplay", "with @song", 1), "Pure Gameplay can't use @song (audio): tag only text resources in a Pure Gameplay row");
+  assert.equal(tagFieldProblem(store, "gameplay", "with @trip", 1), "Pure Gameplay can't use @trip (folder): tag only text resources in a Pure Gameplay row");
+});

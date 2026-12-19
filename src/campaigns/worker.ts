@@ -20,7 +20,7 @@
 // run only while no GPU shot is running, one at a time, and no GPU shot starts while they run.
 // One task failing never stops another: each step is caught per task, and a failure is told to the user.
 import { createHash, randomUUID } from "node:crypto";
-import { expandTextTags } from "../resources/fields.ts";
+import { expandTextTags, tagFieldProblem } from "../resources/fields.ts";
 import { escapeMentions } from "../mentions.ts";
 import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -690,7 +690,11 @@ export class CampaignWorker {
     const c = this.choices(id);
     const text = c.instruction.kind === "make" ? c.instruction.instructions ?? "" : "";
     const autorun = this.campaigns.campaign(t.campaignId)?.autorunInstructions ?? "";
+    const setId = c.accountSetId ?? defaultSetId(this.store);
+    const tagged = tagFieldProblem(this.store, "gameplay", this.tagText(id, c), setId);
+    if (tagged) { this.fail(id, tagged); return null; }
     const directives = parseDirectives(text);
+    directives.rest = expandTextTags(this.store, directives.rest, setId); // a text resource's @tag reads as its words
     let voice: string;
     try { voice = pickVoice(this.store, directives.voice ?? parseDirectives(autorun).voice); } catch (err) { this.fail(id, (err as Error).message); return null; }
     if (directives.cut !== null && directives.cut !== "raw" && directives.cut !== "narrated") { this.fail(id, "cut must be raw or narrated"); return null; }
