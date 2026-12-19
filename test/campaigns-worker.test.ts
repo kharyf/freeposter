@@ -14,7 +14,8 @@ import type { Script, writeScript } from "../src/campaigns/script.ts";
 import { DAYS, type CompiledCampaign, type Day, type MakeInstruction, type PostInstruction } from "../src/campaigns/spec.ts";
 import { ROW_INSTRUCTION_BASE, type Row } from "../src/campaigns/rows.ts";
 import { CampaignStore, filesHeldBy } from "../src/campaigns/store.ts";
-import { CampaignWorker, localAt, type CampaignWorkerDeps, type TaskChoices } from "../src/campaigns/worker.ts";
+import { CampaignWorker, localAt, rowTagText, type CampaignWorkerDeps, type TaskChoices } from "../src/campaigns/worker.ts";
+import { ResourceStore } from "../src/resources/store.ts";
 import type { FootageFile } from "../src/edit/gameplay/directives.ts";
 import type { Moment } from "../src/edit/gameplay/footage-index.ts";
 import { readGameplayManifest } from "../src/edit/gameplay/manifest.ts";
@@ -2669,4 +2670,56 @@ test("retry plays the same file again; redo plays a different one", async () => 
   await s.tick();
   assert.equal(s.cs.task(t.id)!.state, "editing", s.cs.task(t.id)!.error ?? "");
   assert.notEqual(manifestOf().raw!.file, first, "redo plays another file");
+});
+
+// ---- @tags in a video row, and the Autorun fallback ----
+
+async function withSong(s: ReturnType<typeof setup>) {
+  const rs = new ResourceStore(s.store);
+  const song = await rs.addFile(1, makeVideo(tmp(), "song.mp3", ["-f", "lavfi", "-i", "sine=frequency=440", "-t", "2"]), "song.mp3", { tag: "song" });
+  const logo = await rs.addFile(1, makeVideo(tmp(), "logo.png", ["-f", "lavfi", "-i", "color=red:s=32x32", "-frames:v", "1"]), "logo.png", { tag: "logo" });
+  assert.ok(typeof song !== "string" && typeof logo !== "string");
+}
+
+async function editOf(s: ReturnType<typeof setup>, id: number) {
+  s.worker.materialize();
+  const [task] = s.cs.tasksOn(id, "2026-11-17");
+  await s.tick();
+  s.finishProduction(task.id);
+  await s.tick();
+  const t = s.cs.task(task.id)!;
+  assert.ok(t.editId, `${t.state} ${t.error ?? ""}`);
+  return s.store.edit(t.editId)!;
+}
+
+test("rowTagText: a row's own tags, else the Autorun ones", () => {
+  assert.equal(rowTagText("with @logo", "use @song"), "with @logo");
+  assert.equal(rowTagText("no tags here", "use @song and @logo"), "@song @logo");
+  assert.equal(rowTagText("", ""), "");
+});
+
+test("a video row's @tag puts the media in its edit", async () => {
+  const s = setup();
+  await withSong(s);
+  const id = s.campaign({ tue: [s.make(1, null, { instructions: "upbeat, with @song" })] });
+  const edit = await editOf(s, id);
+  assert.deepEqual(edit.settings.resources?.map((r) => [r.tag, r.as]), [["song", "music"]]);
+});
+
+test("a video row with no tags uses the Autorun instructions' tags", async () => {
+  const s = setup();
+  await withSong(s);
+  const id = s.campaign({ tue: [s.make(1, null, { instructions: "upbeat" })] });
+  s.cs.setAutorunInstructions(id, "always use @song");
+  const edit = await editOf(s, id);
+  assert.deepEqual(edit.settings.resources?.map((r) => r.tag), ["song"]);
+});
+
+test("a row's own tags replace the Autorun ones", async () => {
+  const s = setup();
+  await withSong(s);
+  const id = s.campaign({ tue: [s.make(1, null, { instructions: "with @logo" })] });
+  s.cs.setAutorunInstructions(id, "always use @song");
+  const edit = await editOf(s, id);
+  assert.deepEqual(edit.settings.resources?.map((r) => r.tag), ["logo"]);
 });

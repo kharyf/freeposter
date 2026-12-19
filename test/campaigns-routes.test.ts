@@ -496,3 +496,14 @@ test("campaign route lists the Photo Styles a Slideshow row can name", async () 
   assert.equal(res.statusCode, 200, res.body);
   assert.deepEqual(res.json().photoStyles, [{ id: ps.id, name: "BubbleWrap" }]);
 });
+
+test("Autorun Instructions and rows refuse an @tag that names no resource", async () => {
+  const { send, campaignId, row } = setup();
+  const bad = await send("PUT", `/api/campaigns/${campaignId}/autorun-instructions`, { text: "always use @nope" });
+  assert.equal(bad.statusCode, 400);
+  assert.match(bad.json().error + JSON.stringify(bad.json().problems ?? []), /no resource tagged @nope/);
+  assert.equal((await send("PUT", `/api/campaigns/${campaignId}/autorun-instructions`, { text: "mail me@x.com, thanks ^@bob" })).statusCode, 200);
+  const rows = await send("PUT", `/api/campaigns/${campaignId}/rows`, { rows: [{ ...row({ text: "with @nope" }), id: null }] });
+  assert.equal(rows.statusCode, 400);
+  assert.match(JSON.stringify(rows.json()), /no resource tagged @nope/);
+});

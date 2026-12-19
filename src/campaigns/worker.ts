@@ -38,7 +38,7 @@ import type { PhotoStyleJobs } from "../photo-styles/jobs.ts";
 import { listPhotoStyles } from "../photo-styles/store.ts";
 import { drawImage } from "../photo-styles/wangp-draw.ts";
 import { ResourceStore } from "../resources/store.ts";
-import { mentionedTags } from "../resources/use.ts";
+import { mentionedTags, resolveAllResources } from "../resources/use.ts";
 import { queueEvent } from "../notify.ts";
 import type { ProductionSpec } from "../produce/spec.ts";
 import { dayKey, lineTime, localAt, parseDay } from "./time.ts";
@@ -61,7 +61,7 @@ import { readGameplayManifest, writeGameplayManifest, type ManifestEndCard } fro
 import { pickRawFile, rawLength, rawSeed } from "../edit/gameplay/raw.ts";
 import { END_CARD_SEC } from "../edit/gameplay/render.ts";
 import { allowedVoices, pickVoice } from "../edit/gameplay/voices.ts";
-import { PURE_GAMEPLAY_ID } from "../edit/settings.ts";
+import { PURE_GAMEPLAY_ID, type EditSettings, type ResourceUse } from "../edit/settings.ts";
 import { DAYS, type MakeInstruction, type Pick as ValuePick, type PostInstruction } from "./spec.ts";
 import { CampaignStore, campaignTaskFor, driveFileTaken, mayPostUnseen, postNames, type Campaign, type CampaignTask, type LibraryEntry, type LibraryKind, type TaskState } from "./store.ts";
 
@@ -250,6 +250,15 @@ const RECENT_SUBJECTS = 50;
 const DRAW_SUFFIX = "alone, centred, on a pure white background, studio photo, vertical 9:16";
 
 const log = (t: { id: number }, msg: string) => console.log(`[campaign task ${t.id}] ${msg}`);
+
+/**
+ * The text whose @tags a row's video uses: the row's own instructions when they tag anything, else its campaign's
+ * Autorun instructions' tags (the same fallback as footage:, voice: and end card:).
+ */
+export function rowTagText(rowText: string, autorunInstructions: string): string {
+  if (mentionedTags(rowText).length) return rowText;
+  return mentionedTags(autorunInstructions).map((t) => `@${t}`).join(" ");
+}
 
 export class CampaignWorker {
   store: Store;
@@ -797,7 +806,7 @@ export class CampaignWorker {
     if (this.isGameplayTask(c)) return this.makeGameplay(id);
     if (!c.script) {
       // A Slideshow row that can't post (no image tagged, or its Photo Style deleted) fails before any AI is spent on its caption.
-      const unusable = this.isPhotoStyleTask(c) ? this.photoStyleProblem(c) : this.isPhotoTask(c) ? await this.taggedImages(c) : [];
+      const unusable = this.isPhotoStyleTask(c) ? this.photoStyleProblem(c) : this.isPhotoTask(c) ? await this.taggedImages(id, c) : [];
       if (typeof unusable === "string") return this.fail(id, unusable);
       if (!this.ai) throw new Error("no AI provider is set up to write the script");
       log({ id }, "writing the script");
@@ -893,9 +902,9 @@ export class CampaignWorker {
   private async pickPhotos(id: number) {
     const c = this.choices(id);
     const ins = c.instruction as MakeInstruction;
-    const images = await this.taggedImages(c);
+    const images = await this.taggedImages(id, c);
     if (typeof images === "string") return this.fail(id, images);
-    const tags = mentionedTags(ins.instructions);
+    const tags = mentionedTags(this.tagText(id, c));
     const want = Math.max(1, ins.sec ?? images.length);
     let chosen = images;
     if (images.length > want) {
@@ -912,14 +921,29 @@ export class CampaignWorker {
     log({ id }, `${chosen.length} ${chosen.length === 1 ? "photo" : "photos"} picked (${tags.map((t) => `@${t}`).join(", ")})`);
   }
 
+  /** The text whose @tags a task uses: its row's instructions, or its campaign's Autorun instructions' tags. */
+  private tagText(id: number, c: TaskChoices): string {
+    const own = c.instruction.kind === "make" ? c.instruction.instructions ?? "" : "";
+    const t = this.campaigns.task(id);
+    return rowTagText(own, t ? this.campaigns.campaign(t.campaignId)?.autorunInstructions ?? "" : "");
+  }
+
+  /** The resources a task's @tags put in its edit, or why they can't be used. */
+  private async taggedResources(id: number, settings: EditSettings): Promise<ResourceUse[] | string> {
+    const c = this.choices(id);
+    const text = this.tagText(id, c);
+    if (!mentionedTags(text).length) return [];
+    return resolveAllResources(new ResourceStore(this.store), this.store, c.accountSetId ?? defaultSetId(this.store), [], text, settings.look);
+  }
+
   /**
    * A Slideshow row's tagged images in tagged order, or why it can't post: an account set's image resources, an external
    * Image row's copy, or an external folder's images (in name order). An external image has resourceId 0.
    */
-  private async taggedImages(c: TaskChoices): Promise<PhotoRef[] | string> {
+  private async taggedImages(id: number, c: TaskChoices): Promise<PhotoRef[] | string> {
     const setId = c.accountSetId ?? defaultSetId(this.store);
     const rs = new ResourceStore(this.store);
-    const tags = mentionedTags(c.instruction.kind === "make" ? c.instruction.instructions : undefined);
+    const tags = mentionedTags(this.tagText(id, c));
     if (!tags.length) return "a Slideshow row posts a photo carousel of the images its instructions tag: write @tag for each image (from Resources) in the row's instructions";
     const ext = new ExternalStore(this.store);
     const images: PhotoRef[] = [];
@@ -995,7 +1019,10 @@ export class CampaignWorker {
     if (!style) return this.fail(id, `the editing style ${styleId ?? "(none)"} no longer exists`);
     const hash = await hashFile(video);
     if (this.replaced(id)) return; // its row changed while the video was being read
-    const edit = this.store.createEdit(video, hash, style.settings);
+    const resources = await this.taggedResources(id, style.settings);
+    if (typeof resources === "string") return this.fail(id, resources);
+    if (this.replaced(id)) return;
+    const edit = this.store.createEdit(video, hash, resources.length ? { ...style.settings, resources } : style.settings);
     this.campaigns.updateTask(id, { state: "editing", editId: edit.id });
     log({ id }, `edit ${edit.id} (${style.name})`);
   }

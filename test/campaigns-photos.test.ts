@@ -435,3 +435,14 @@ test("a Slideshow row tagging an external Video fails, naming it", async () => {
   assert.match(t.error!, /@clip is a video: a Slideshow row posts images only/);
   assert.deepEqual(s.asked, [], "no caption is written for a row that can't post");
 });
+
+test("a Slideshow row with no tags posts the Autorun instructions' images", async () => {
+  const s = await setup();
+  const beach = await s.image("beach");
+  const id = s.campaign({ sec: 1, instructions: "nice photos please" });
+  s.cs.setAutorunInstructions(id, "use @beach");
+  await s.tick();
+  const t = s.only();
+  assert.equal(t.state, "reviewing", t.error ?? "");
+  assert.deepEqual((t.choices as any).photos.items.map((i: { resourceId: number }) => i.resourceId), [beach.id]);
+});

@@ -1,6 +1,8 @@
 // The Campaigns tab's HTTP API. Everything here is the user's own window: Autorun, Stop / Start Campaign, the kill
 // switch's Resume and the library's CTAs are only changeable from here, never from an agent's MCP tools.
 import type { FastifyInstance, FastifyReply } from "fastify";
+import { tagFieldProblem } from "../resources/fields.ts";
+import { defaultSetId } from "../accounts.ts";
 import { accountSets } from "../accounts.ts";
 import { budget, todayUse } from "../ai/budget.ts";
 import { claudeConnected, googleConnected } from "../ai/router.ts";
@@ -154,6 +156,12 @@ function campaignRoutes(app: FastifyInstance, store: Store, worker?: CampaignWor
     await worker?.ai?.ensureModels();
     const r = parseRows(bodyOf(req).rows, campaignVocabulary(store, cs, modelIds(worker?.ai), disabledModelIds(worker?.ai), videoModelIds(worker?.ai)), new Set(c.rows.map((x) => x.id)));
     if (!r.ok) return bad(reply, "the table couldn't be saved", r.problems);
+    const setId = c.accountSetId ?? defaultSetId(store);
+    const tagProblems = r.value.flatMap((row, i) => {
+      const p = tagFieldProblem(store, "media", row.text, setId);
+      return p ? [`row ${i + 1}: ${p}`] : [];
+    });
+    if (tagProblems.length) return bad(reply, "the table couldn't be saved", tagProblems);
     cs.setRows(c.id, r.value);
     try {
       worker?.materialize();
@@ -191,6 +199,8 @@ function campaignRoutes(app: FastifyInstance, store: Store, worker?: CampaignWor
     if (!c) return;
     const text = bodyOf(req).text;
     if (typeof text !== "string" || text.length > AUTORUN_INSTRUCTIONS_MAX) return bad(reply, `text must be at most ${AUTORUN_INSTRUCTIONS_MAX} characters`);
+    const tagged = tagFieldProblem(store, "media", text, c.accountSetId ?? defaultSetId(store));
+    if (tagged) return bad(reply, tagged);
     cs.setAutorunInstructions(c.id, text.trim());
     return view(cs.campaign(c.id)!);
   });
