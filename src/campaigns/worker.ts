@@ -20,6 +20,7 @@
 // run only while no GPU shot is running, one at a time, and no GPU shot starts while they run.
 // One task failing never stops another: each step is caught per task, and a failure is told to the user.
 import { createHash, randomUUID } from "node:crypto";
+import { expandTextTags } from "../resources/fields.ts";
 import { escapeMentions } from "../mentions.ts";
 import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -738,7 +739,7 @@ export class CampaignWorker {
       if (!this.ai) throw new Error("no AI provider is set up to write the script");
       log({ id }, "writing the gameplay script");
       const targetSec = this.gameplayTarget(c, prep.endCard);
-      const written = await this.withRowModels(id, c, (model) => this.gameplay.write({ ai: this.ai! }, { hook: c.hook ?? null, angle: c.angle ?? null, cta: c.cta ?? null }, prep.moments,
+      const written = await this.withRowModels(id, c, (model) => this.gameplay.write({ ai: this.ai! }, this.spoken(c), prep.moments,
         { targetSec, instructions: [prep.directives.rest, c.redoNote ? `Redo: ${c.redoNote}` : ""].filter(Boolean).join("\n"), quoted: prep.directives.quoted, model }));
       if (!written) return;
       if (this.replaced(id)) return; // its row changed while the script was being written
@@ -767,7 +768,7 @@ export class CampaignWorker {
     if (!script) {
       if (!this.ai) throw new Error("no AI provider is set up to write the caption");
       log({ id }, "writing the raw cut's caption");
-      const written = await this.withRowModels(id, c, (model) => this.gameplay.writeRaw({ ai: this.ai! }, { hook: c.hook ?? null, angle: c.angle ?? null, cta: c.cta ?? null },
+      const written = await this.withRowModels(id, c, (model) => this.gameplay.writeRaw({ ai: this.ai! }, this.spoken(c),
         {
           instructions: [prep.directives.rest, c.redoNote ? `Redo: ${c.redoNote}` : ""].filter(Boolean).join("\n"), model,
           hint: briefCaptionHint(this.store, c.accountSetId),
@@ -820,7 +821,7 @@ export class CampaignWorker {
         : given;
       // A Photo Style row's script also says what to draw, unlike the campaign's recent subjects.
       const subject = this.isPhotoStyleTask(c) ? { subject: { recent: this.campaigns.recentSubjects(this.campaigns.task(id)!.campaignId, RECENT_SUBJECTS) } } : {};
-      const written = await this.withRowModels(id, c, (m) => this.write({ ai: this.ai! }, { hook: c.hook ?? null, angle: c.angle ?? null, cta: c.cta ?? null }, targetSec, instructions, m, subject));
+      const written = await this.withRowModels(id, c, (m) => this.write({ ai: this.ai! }, this.spoken(c), targetSec, instructions, m, subject));
       if (!written) return;
       script = written.value;
       const note = written.note;
@@ -919,6 +920,13 @@ export class CampaignWorker {
     this.setChoices(id, { photos, ...(short ? { notes: [...(c.notes ?? []), short] } : {}) });
     this.campaigns.updateTask(id, { state: "reviewing", reviewId: null });
     log({ id }, `${chosen.length} ${chosen.length === 1 ? "photo" : "photos"} picked (${tags.map((t) => `@${t}`).join(", ")})`);
+  }
+
+  /** The task's hook, angle and CTA as the script writer gets them: a text resource's @tag in them reads as its words. */
+  private spoken(c: TaskChoices): { hook: LibraryEntry | null; angle: LibraryEntry | null; cta: LibraryEntry | null } {
+    const setId = c.accountSetId ?? defaultSetId(this.store);
+    const fill = (e: LibraryEntry | null | undefined) => (e ? { ...e, text: expandTextTags(this.store, e.text, setId) } : null);
+    return { hook: fill(c.hook), angle: fill(c.angle), cta: fill(c.cta) };
   }
 
   /** The text whose @tags a task uses: its row's instructions, or its campaign's Autorun instructions' tags. */

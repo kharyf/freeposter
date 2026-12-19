@@ -1,5 +1,6 @@
 import multipart from "@fastify/multipart";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
+import { expandTextTags, tagFieldProblem } from "./resources/fields.ts";
 import { captionProblem, postedCaption } from "./mentions.ts";
 import { timingSafeEqual } from "node:crypto";
 import { execFile } from "node:child_process";
@@ -162,7 +163,7 @@ export function buildServer(store: Store, runner: Runner, publishers: Record<Pla
       id: s.id,
       name: s.name,
       token: styleToken(s),
-      description: s.description,
+      description: expandTextTags(store, s.description, defaultSetId(store)), // a text resource's @tag shows its words
       builtIn: s.builtIn,
       /** a Slideshow style: a campaign row with it posts photos, its length counting them */
       photos: isPhotoStyle(s),
@@ -918,6 +919,8 @@ export function buildServer(store: Store, runner: Runner, publishers: Record<Pla
       try { layers = fields.layers ? JSON.parse(fields.layers) : undefined; } catch { throw new Error("layers must be JSON"); }
       const imageProblem = image ? thumbnailProblem(image) : null;
       if (imageProblem) throw new Error(imageProblem);
+      const shown = tagFieldProblem(store, "shown", fields.description ?? "", defaultSetId(store));
+      if (shown) throw new Error(shown);
       const made = createStyle(store, { name: fields.name ?? "", description: fields.description, steps: steps as never, layers });
       if (typeof made === "string") throw new Error(made);
       if (image) saveThumbnail(made.id, image);

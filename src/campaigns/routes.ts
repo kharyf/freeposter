@@ -320,6 +320,8 @@ function campaignRoutes(app: FastifyInstance, store: Store, worker?: CampaignWor
     if (!KINDS.includes(b.kind as LibraryKind)) return bad(reply, "kind must be hook, angle or cta");
     if (!short(b.name, 100)) return bad(reply, "name is required (at most 100 characters)");
     if (!short(b.text, 2000)) return bad(reply, "text is required (at most 2000 characters)");
+    const shown = tagFieldProblem(store, "shown", b.text as string, defaultSetId(store));
+    if (shown) return bad(reply, shown);
     const kw = keywords(b.keywords);
     if (!kw) return bad(reply, "keywords must be a list of up to 20 words");
     if (b.kind === "cta" && !httpUrl(b.url)) return bad(reply, "a CTA needs a link that starts with http:// or https://");
@@ -334,7 +336,12 @@ function campaignRoutes(app: FastifyInstance, store: Store, worker?: CampaignWor
     const b = bodyOf(req);
     const patch: { name?: string; text?: string; keywords?: string[]; url?: string } = {};
     if (b.name !== undefined) { if (!short(b.name, 100)) return bad(reply, "name must be 1 to 100 characters"); patch.name = (b.name as string).trim(); }
-    if (b.text !== undefined) { if (!short(b.text, 2000)) return bad(reply, "text must be 1 to 2000 characters"); patch.text = (b.text as string).trim(); }
+    if (b.text !== undefined) {
+      if (!short(b.text, 2000)) return bad(reply, "text must be 1 to 2000 characters");
+      const shown = tagFieldProblem(store, "shown", b.text as string, defaultSetId(store));
+      if (shown) return bad(reply, shown);
+      patch.text = (b.text as string).trim();
+    }
     if (b.keywords !== undefined) { const kw = keywords(b.keywords); if (!kw) return bad(reply, "keywords must be a list of up to 20 words"); patch.keywords = kw; }
     if (b.url !== undefined) {
       if (entry.kind !== "cta") return bad(reply, "only a CTA has a link");

@@ -40,7 +40,8 @@ const fadeFor = (l: { start: number; fadeSec: number }, end: number) => Math.max
  * placeholder, a deleted file, an emoji that couldn't be downloaded) is left out with a note rather than failing
  * the render, since one bad layer shouldn't cost the whole video.
  */
-export async function resolveLayers(s: EditSettings, videoSec: number, o: { fetcher?: Fetcher } = {}): Promise<{ steps: DrawStep[]; notes: string[] }> {
+/** o.expand fills a text resource's words in for its @tag in a text layer (resources/fields.ts expandTextTags). */
+export async function resolveLayers(s: EditSettings, videoSec: number, o: { fetcher?: Fetcher; expand?: (text: string) => string } = {}): Promise<{ steps: DrawStep[]; notes: string[] }> {
   const notes: string[] = [];
   const skipped = new Set<string>();
   const steps: DrawStep[] = [];
@@ -57,6 +58,7 @@ export async function resolveLayers(s: EditSettings, videoSec: number, o: { fetc
     const l: Layer | undefined = filled.layers[0];
     if (!l || l.start >= videoSec) continue;
     const timed = { ...l, end: Math.min(l.end ?? videoSec, videoSec) };
+    if (timed.type === "text" && o.expand) timed.text = o.expand(timed.text);
     if (timed.type === "text") {
       // overlayText is only length-checked when saved, so the filled text gets the checks a written layer gets.
       const problem = textProblem(timed.text);

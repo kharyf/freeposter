@@ -22,7 +22,7 @@ export interface Extras {
 export const MAX_CONTEXT = 6000;
 
 /** `videoSec` is the length of the video the layers go on (not counting an end clip): it decides which layers are too late to show. */
-export async function extrasOf(s: EditSettings, readText: (path: string) => string, videoSec: number, o: { fetcher?: Fetcher } = {}): Promise<Extras> {
+export async function extrasOf(s: EditSettings, readText: (path: string) => string, videoSec: number, o: { fetcher?: Fetcher; expand?: (text: string) => string } = {}): Promise<Extras> {
   const uses = s.resources ?? [];
   const pathOf = (role: string) => uses.find((u) => u.as === role)?.path ?? null;
   const texts: string[] = [];

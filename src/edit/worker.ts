@@ -1,6 +1,7 @@
 // Runs queued edits one at a time, beside the job runner: transcribe (cached per source file), then render.
 // Edits are slow (minutes); they never hold up posting, and a quit or crash just starts the edit over.
 import { createHash } from "node:crypto";
+import { expandTextTags } from "../resources/fields.ts";
 import { existsSync, mkdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { campaignTaskFor } from "../campaigns/store.ts";
@@ -21,7 +22,8 @@ import { fancyTemplates } from "./fancy/templates.ts";
 import { planFaceTrack, type FaceKey } from "./reframe.ts";
 import { planSegments, renderEdit } from "./render.ts";
 import { applyExtras, extrasOf, hasMediaExtras } from "./extras.ts";
-import { isFancy, isPureGameplay, isSlideshow } from "./settings.ts";
+import { isFancy, isPureGameplay, isSlideshow, type EditSettings } from "./settings.ts";
+import { defaultSetId } from "../accounts.ts";
 import { makeGameplayEdit } from "./gameplay/edit.ts";
 import { cliPath, runCli, type RunCli, type speakLine } from "./gameplay/voicestudio.ts";
 import { isManifestSource } from "./create.ts";
@@ -157,7 +159,7 @@ export class EditWorker {
       const editedSec = edit.settings.layers?.length
         ? planSegments(transcript, edit.settings, (await probe(edit.sourcePath)).durationSec).reduce((t, g) => t + g.end - g.start, 0)
         : 0;
-      const extras = await extrasOf(edit.settings, (p) => readFileSync(p, "utf8"), editedSec);
+      const extras = await extrasOf(edit.settings, (p) => readFileSync(p, "utf8"), editedSec, { expand: this.expander(edit.settings) });
       const media = hasMediaExtras(extras);
       let durationSec: number;
       if (existsSync(out)) {
@@ -214,6 +216,11 @@ export class EditWorker {
       `Edit ${edit.id} failed: ${(err as Error).message}`);
   }
 
+  /** Fills a text resource's words in for its @tag in an overlay text layer, from the edit's account set. */
+  private expander(s: EditSettings): (text: string) => string {
+    return (text) => expandTextTags(this.store, text, s.setId ?? defaultSetId(this.store));
+  }
+
   /** The Pure Gameplay look: speak the script, time it, cut the planned footage to it (gameplay/edit.ts). */
   private async processGameplay(edit: Edit) {
     this.store.updateEdit(edit.id, { state: "editing" });
@@ -248,7 +255,7 @@ export class EditWorker {
     const cuts = join(this.dir, `${edit.key}.cuts.json`);
     writeFileSync(cuts, JSON.stringify(segments));
 
-    const extras = await extrasOf(s, (p) => readFileSync(p, "utf8"), editedSec);
+    const extras = await extrasOf(s, (p) => readFileSync(p, "utf8"), editedSec, { expand: this.expander(s) });
     const media = hasMediaExtras(extras);
     log(edit, "planning graphics");
     // Notes from the user change what the AI plans, so they are part of the plan's cache name.
@@ -391,7 +398,7 @@ export class EditWorker {
       });
       log(edit, "editing");
       const out = join(this.dir, `${edit.key}.mp4`);
-      const extras = await extrasOf(s, (p) => readFileSync(p, "utf8"), plan.durationSec);
+      const extras = await extrasOf(s, (p) => readFileSync(p, "utf8"), plan.durationSec, { expand: this.expander(s) });
       const base = extras.overlay || extras.layers.length ? join(this.dir, `${edit.key}.base.mp4`) : out;
       let { durationSec } = await renderSlideshow({
         slides, text: plan.slides, captionsAss, speechPath, musicPath: music, totalSec: plan.durationSec, outPath: base, signal,

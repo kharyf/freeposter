@@ -2723,3 +2723,15 @@ test("a row's own tags replace the Autorun ones", async () => {
   const edit = await editOf(s, id);
   assert.deepEqual(edit.settings.resources?.map((r) => r.tag), ["logo"]);
 });
+
+test("a hook's text-resource @tag reaches the script writer as its words", async () => {
+  const s = setup();
+  new ResourceStore(s.store).addText(1, "Opener", "Stop right there", "opener");
+  const hook = s.cs.addEntry({ kind: "hook", name: "tagged", text: "@opener" });
+  const id = s.campaign({ tue: [s.make(1, null, { hook: { pick: "named", id: hook } })] });
+  s.worker.materialize();
+  const [task] = s.cs.tasksOn(id, "2026-11-17");
+  await s.tick();
+  assert.ok(s.asked.length >= 1, s.cs.task(task.id)!.error ?? "");
+  assert.match(s.asked[0].prompt, /Hook: Stop right there/);
+});

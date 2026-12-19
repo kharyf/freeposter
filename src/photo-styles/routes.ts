@@ -1,5 +1,7 @@
 // Photo Styles over HTTP: the saved styles, and making slides from a style and a photo.
 import type { FastifyInstance, FastifyReply } from "fastify";
+import { defaultSetId } from "../accounts.ts";
+import { expandTextTags, tagFieldProblem } from "../resources/fields.ts";
 import { readFileSync } from "node:fs";
 import type { Store } from "../db.ts";
 import { wangpImageEditModel } from "../produce/tools.ts";
@@ -11,13 +13,23 @@ export function registerPhotoStyleRoutes(app: FastifyInstance, store: Store, dep
   const fail = (reply: FastifyReply, err: unknown, code = 400) => reply.code(code).send({ error: err instanceof Error ? err.message : String(err) });
   const noJob = (reply: FastifyReply) => reply.code(404).send({ error: "no such job" });
 
-  app.get("/api/photo-styles", async () => ({ styles: listPhotoStyles(store), editModel: wangpImageEditModel() }));
+  /** A description shows a text resource's words for its @tag; only text resources can be tagged in it. */
+  const shownProblem = (description: unknown) =>
+    typeof description === "string" ? tagFieldProblem(store, "shown", description, defaultSetId(store)) : null;
+  app.get("/api/photo-styles", async () => ({
+    styles: listPhotoStyles(store).map((s) => ({ ...s, description: expandTextTags(store, s.description, defaultSetId(store)) })),
+    editModel: wangpImageEditModel(),
+  }));
 
   app.post<{ Body: Parameters<typeof addPhotoStyle>[1] }>("/api/photo-styles", async (req, reply) => {
+    const shown = shownProblem(req.body?.description);
+    if (shown) return reply.code(400).send({ error: shown });
     try { return addPhotoStyle(store, req.body ?? ({} as never)); } catch (err) { return fail(reply, err); }
   });
 
   app.put<{ Params: { id: string }; Body: Parameters<typeof updatePhotoStyle>[2] }>("/api/photo-styles/:id", async (req, reply) => {
+    const shown = shownProblem(req.body?.description);
+    if (shown) return reply.code(400).send({ error: shown });
     try { return updatePhotoStyle(store, req.params.id, req.body ?? {}); } catch (err) {
       return fail(reply, err, err instanceof Error && err.message === "no such Photo Style" ? 404 : 400);
     }
