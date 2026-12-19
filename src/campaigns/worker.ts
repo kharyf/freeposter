@@ -20,6 +20,7 @@
 // run only while no GPU shot is running, one at a time, and no GPU shot starts while they run.
 // One task failing never stops another: each step is caught per task, and a failure is told to the user.
 import { createHash, randomUUID } from "node:crypto";
+import { escapeMentions } from "../mentions.ts";
 import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { defaultSetId, defaultTikTok, setAccounts } from "../accounts.ts";
@@ -1295,7 +1296,7 @@ export class CampaignWorker {
     const q: ReviewRequest = {
       subject,
       accountIds: accounts.map((a) => a.id),
-      caption: text.caption,
+      caption: escapeMentions(text.caption), // a script's mention is written ^@name, as captions write them
       title: text.title,
       // What the review shows; the campaign places the post itself once it's approved.
       scheduledAt: !keep && planned !== null && planned > this.now() ? planned : null,

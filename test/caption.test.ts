@@ -116,3 +116,9 @@ test("the fallback is #fyp with the file's name as the title", () => {
   assert.equal(fallbackText("a<b>".padEnd(150, "x")).title.length, 100);
   assert.equal(fallbackText("<>").title, "Video");
 });
+
+test("a plain @name the AI writes is stored as a ^@ mention", async () => {
+  const { opts } = claude({ title: "Thanks", caption: "thanks @bob for the tip" });
+  const out = await writeCaption({ topic: "Thanks", transcript, accounts }, publishers, opts);
+  assert.equal(out!.caption, "thanks ^@bob for the tip");
+});

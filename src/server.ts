@@ -1,5 +1,6 @@
 import multipart from "@fastify/multipart";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
+import { captionProblem, postedCaption } from "./mentions.ts";
 import { timingSafeEqual } from "node:crypto";
 import { execFile } from "node:child_process";
 import { createReadStream, existsSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
@@ -1049,9 +1050,11 @@ export function buildServer(store: Store, runner: Runner, publishers: Record<Pla
     if (body.caption !== undefined || body.title !== undefined) {
       const caption = String(body.caption ?? post.caption);
       const title = String(body.title ?? post.title);
+      const mention = captionProblem(caption);
+      if (mention) return reply.code(400).send({ error: mention });
       const problems = store.jobsForPost(id).flatMap((j) => {
         const account = store.account(j.accountId);
-        const reason = account && publishers[j.platform].validate({ ...post, caption, title }, account);
+        const reason = account && publishers[j.platform].validate({ ...post, caption: postedCaption(caption), title }, account);
         return reason ? [`${publishers[j.platform].label} (${account!.name}): ${reason}`] : [];
       });
       if (problems.length) return reply.code(400).send({ error: problems.join("\n") });

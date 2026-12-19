@@ -1,5 +1,6 @@
 import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { postedCaption } from "./mentions.ts";
 import { config, dataDir } from "./config.ts";
 import type { Store } from "./db.ts";
 import { AuthError, FatalError, RetryableError } from "./http.ts";
@@ -151,7 +152,7 @@ export class Runner {
       const progress = { ...job.progress };
       const ctx = {
         account,
-        post,
+        post: { ...post, caption: postedCaption(post.caption) }, // ^@name goes out as the platform's @name
         videoPath: video.path,
         videoSize: video.size,
         durationSec,
@@ -287,7 +288,7 @@ export class Runner {
     const progress = { ...job.progress };
     const ctx: PhotoPublishContext = {
       account: await this.freshAccount(account),
-      post,
+      post: { ...post, caption: postedCaption(post.caption) }, // ^@name goes out as the platform's @name
       photos,
       host: this.host,
       progress,

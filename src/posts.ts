@@ -1,5 +1,6 @@
 // Creating and showing posts: shared by the web page's upload route and the MCP endpoint.
 import { isManifestSource } from "./edit/create.ts";
+import { captionProblem, postedCaption } from "./mentions.ts";
 import { publicSettings } from "./edit/settings.ts";
 import { createHash } from "node:crypto";
 import { createWriteStream, unlinkSync } from "node:fs";
@@ -86,6 +87,8 @@ export class DuplicateError extends Error {}
  * and unless allowed, a repeat of the same file), so nothing is half-posted because of a caption problem.
  */
 export async function checkDraft(store: Store, publishers: Record<Platform, Publisher>, d: Draft, allowDuplicate = false) {
+  const mention = captionProblem(d.caption);
+  if (mention) throw new Error(mention);
   if (!d.accountIds.length) throw new Error("pick at least one account");
   const accounts = d.accountIds.map((id) => store.account(id));
   if (accounts.some((a) => !a)) throw new Error("unknown account selected");
@@ -109,7 +112,7 @@ export async function checkDraft(store: Store, publishers: Record<Platform, Publ
     const p = publishers[a.platform];
     const head = sharedFrom(store, a);
     if (head) problems.push(`${p.label} (${a.name}): Meta shares posts from ${head.name} to this account, so post to ${head.name} instead`);
-    const reason = p.validate({ ...d, ...text, id: 0, createdAt: 0 }, a);
+    const reason = p.validate({ ...d, caption: postedCaption(d.caption), ...text, id: 0, createdAt: 0 }, a);
     if (reason) problems.push(`${p.label} (${a.name}): ${reason}`);
     const max = p.maxDurationSec(a);
     if (durationSec > max + 0.05) problems.push(`${p.label} (${a.name}): accepts up to ${max}s; the video is ${durationSec.toFixed(1)}s`);
@@ -143,7 +146,7 @@ function checkPhotoDraft(store: Store, publishers: Record<Platform, Publisher>, 
     }
     const cap = PHOTO_LIMITS[a.platform].maxImages;
     if (count > cap) problems.push(`${name}: takes at most ${cap} images; this post has ${count}`);
-    const reason = d.caption.trim() ? publishers[a.platform].validate({ ...d, id: 0, createdAt: 0 }, a) : null;
+    const reason = d.caption.trim() ? publishers[a.platform].validate({ ...d, caption: postedCaption(d.caption), id: 0, createdAt: 0 }, a) : null;
     if (reason) problems.push(`${name}: ${reason}`);
   }
   if (accounts.some((a) => PULLS_BY_URL.has(a.platform)) && !r2Configured() && !d.viaPhonePoster) {

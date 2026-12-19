@@ -1,6 +1,7 @@
 // Briefs: what an agent film waits as. A task for an agent holds a brief; an agent claims it under a time-limited
 // lease and delivers a finished video file, which is checked here before the worker takes it on.
 import { randomUUID } from "node:crypto";
+import { captionProblem, postedCaption } from "../mentions.ts";
 import { existsSync, statSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import { defaultSetId, defaultTikTok, setAccounts } from "../accounts.ts";
@@ -251,6 +252,8 @@ function checkSubmit(cs: CampaignStore, t: CampaignTask | undefined, taskId: num
  */
 export function captionProblems(brief: Brief, caption: string | undefined, title: string | undefined): string[] {
   const problems = foreignLinks([caption ?? "", title ?? ""], { hook: brief.hook, angle: brief.angle, cta: brief.cta.text, url: brief.cta.url });
+  const mention = captionProblem(caption ?? "");
+  if (mention) problems.push(mention);
   const url = brief.cta.url;
   if (url && !hasLink(caption ?? "", url)) problems.push(`caption must include ${url}; write the caption, with the link`);
   return problems;
@@ -276,7 +279,7 @@ export function accountCaptionProblems(
   const problems: string[] = [];
   for (const a of accounts) {
     const p = publishers[a.platform];
-    const reason = p.validate(post, a);
+    const reason = p.validate({ ...post, caption: postedCaption(post.caption) }, a);
     if (reason) problems.push(`${p.label} (${a.name}): ${reason}`);
   }
   return problems;

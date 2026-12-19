@@ -3,6 +3,7 @@
 // still frames instead, so the AI can read its text overlays; the video file itself never leaves this computer.
 // When the AI can't tell what a video is about, it gets FALLBACK_CAPTION.
 import { askAi } from "./ai/router.ts";
+import { escapeMentions, postedCaption } from "./mentions.ts";
 import { askClaude, type ClaudeRun } from "./claude.ts";
 import { config } from "./config.ts";
 import { sampleFrames } from "./media.ts";
@@ -105,7 +106,7 @@ function problems(text: { title: string; caption: string }, accounts: Account[],
     tiktok: { privacyLevel: "SELF_ONLY", disableComment: false, disableDuet: false, disableStitch: false, brandContent: false, brandOrganic: false },
   };
   for (const a of accounts) {
-    const reason = publishers[a.platform].validate(post, a);
+    const reason = publishers[a.platform].validate({ ...post, caption: postedCaption(post.caption) }, a);
     if (reason) found.add(reason);
   }
   return [...found];
@@ -146,7 +147,8 @@ export async function writeCaption(
       throw new Error(`caption writing failed: ${(err as Error).message}`);
     }
     if (!spoken && text?.understood !== true) return null;
-    text = { title: String(text?.title ?? "").trim(), caption: String(text?.caption ?? "").trim() };
+    // A mention the AI writes anyway is stored the way captions write mentions: ^@name.
+    text = { title: String(text?.title ?? "").trim(), caption: escapeMentions(String(text?.caption ?? "").trim()) };
     last = problems(text, input.accounts, publishers);
     if (!last.length) return text;
     history.push(`Your earlier answer:\n${JSON.stringify(text)}\n\nThat doesn't fit: ${last.join("; ")}. Write it again so it does.`);
