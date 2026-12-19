@@ -1,6 +1,6 @@
 import "./isolated-home.ts";
 import assert from "node:assert/strict";
-import { copyFileSync, readdirSync } from "node:fs";
+import { copyFileSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { defaultSetId } from "../src/accounts.ts";
@@ -14,7 +14,8 @@ import { publishers } from "../src/platforms/index.ts";
 import { ProductionStore } from "../src/produce/store.ts";
 import { ResourceStore } from "../src/resources/store.ts";
 import { ReviewService } from "../src/review/service.ts";
-import { account, makeVideo, newStore, tmp } from "./helpers.ts";
+import { account, json, makeVideo, mockFetch, newStore, tmp } from "./helpers.ts";
+import { ExternalStore } from "../src/resources/external.ts";
 
 process.env.TZ = "America/New_York";
 /** Tuesday 17 November 2026, 08:00 local */
@@ -399,3 +400,38 @@ test("a Use PhonePoster photo review can be approved with no R2 photo hosting", 
 });
 
 // A photo draft that doesn't go through PhonePoster still needs R2: see test/photo-posts.test.ts ("checkDraft needs R2 for TikTok, Instagram and Facebook but not for X").
+
+const pngBody = () => { const b = readFileSync(pngPath); return new Response(new Uint8Array(b), { status: 200, headers: { "content-length": String(b.length) } }); };
+
+test("a Slideshow row picks from internal images and an external Drive folder's images, in tagged order", async () => {
+  const s = await setup();
+  const beach = await s.image("beach");
+  s.store.saveDriveTokens({ accessToken: "tok", refreshToken: "r", expiresAt: Date.now() + 3_600_000 }, "me@example.com");
+  new ExternalStore(s.store).add({ type: "folder", slug: "trip", link: "https://drive.google.com/drive/folders/1AbCdEfGhIjK" });
+  const m = mockFetch((url) => {
+    if (url.includes("/files?")) return json({ files: ["1", "2", "3"].map((n) => ({ id: `tripfile00${n}`, name: `${n}.png`, mimeType: "image/png", size: "100", md5Checksum: `m${n}` })) });
+    return pngBody();
+  });
+  try {
+    s.campaign({ sec: 2, instructions: "@beach @trip" });
+    await s.tick();
+    const t = s.only();
+    assert.equal(t.state, "reviewing", t.error ?? "");
+    const items = (t.choices as any).photos.items as { resourceId: number; path: string }[];
+    assert.equal(items.length, 2);
+    assert.equal(items[0].resourceId, beach.id, "tagged order: the internal image first");
+    assert.equal(items[1].resourceId, 0, "an external image has no resource id");
+    assert.match(items[1].path, /external/);
+  } finally { m.restore(); }
+});
+
+test("a Slideshow row tagging an external Video fails, naming it", async () => {
+  const s = await setup();
+  new ExternalStore(s.store).add({ type: "video", slug: "clip", link: "https://example.com/clip.mp4" });
+  s.campaign({ sec: 1, instructions: "@clip" });
+  await s.tick();
+  const t = s.only();
+  assert.equal(t.state, "failed");
+  assert.match(t.error!, /@clip is a video: a Slideshow row posts images only/);
+  assert.deepEqual(s.asked, [], "no caption is written for a row that can't post");
+});

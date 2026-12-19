@@ -30,7 +30,9 @@ import { AnalyticsStore } from "../analytics/store.ts";
 import { dataDir } from "../config.ts";
 import type { Store } from "../db.ts";
 import { campaignOnly, isPhotoStyle, styleById } from "../edit/styles.ts";
-import { isPhotoProfile, PHOTO_PLATFORM_NAMES, photoSetFrom, type PhotoSet } from "../photos.ts";
+import { isPhotoProfile, PHOTO_PLATFORM_NAMES, photoSetFrom, photoSetFromItems, type PhotoRef, type PhotoSet } from "../photos.ts";
+import { ExternalStore } from "../resources/external.ts";
+import { fetchExternal } from "../resources/external-fetch.ts";
 import type { PhotoStyleJobs } from "../photo-styles/jobs.ts";
 import { listPhotoStyles } from "../photo-styles/store.ts";
 import { drawImage } from "../photo-styles/wangp-draw.ts";
@@ -794,7 +796,7 @@ export class CampaignWorker {
     if (this.isGameplayTask(c)) return this.makeGameplay(id);
     if (!c.script) {
       // A Slideshow row that can't post (no image tagged, or its Photo Style deleted) fails before any AI is spent on its caption.
-      const unusable = this.isPhotoStyleTask(c) ? this.photoStyleProblem(c) : this.isPhotoTask(c) ? this.taggedImages(c) : [];
+      const unusable = this.isPhotoStyleTask(c) ? this.photoStyleProblem(c) : this.isPhotoTask(c) ? await this.taggedImages(c) : [];
       if (typeof unusable === "string") return this.fail(id, unusable);
       if (!this.ai) throw new Error("no AI provider is set up to write the script");
       log({ id }, "writing the script");
@@ -887,21 +889,19 @@ export class CampaignWorker {
    * tagged. Its length is how many photos it posts: with more tagged, that many are picked at random (kept in their
    * tagged order), so its posts vary; with fewer, all of them. Then it goes for review as a photo post.
    */
-  private pickPhotos(id: number) {
+  private async pickPhotos(id: number) {
     const c = this.choices(id);
     const ins = c.instruction as MakeInstruction;
-    const setId = c.accountSetId ?? defaultSetId(this.store);
-    const rs = new ResourceStore(this.store);
-    const images = this.taggedImages(c);
+    const images = await this.taggedImages(c);
     if (typeof images === "string") return this.fail(id, images);
     const tags = mentionedTags(ins.instructions);
     const want = Math.max(1, ins.sec ?? images.length);
     let chosen = images;
     if (images.length > want) {
-      const pool = images.map((rid, i) => ({ rid, i, key: this.random() }));
-      chosen = pool.sort((a, b) => a.key - b.key).slice(0, want).sort((a, b) => a.i - b.i).map((p) => p.rid);
+      const pool = images.map((ref, i) => ({ ref, i, key: this.random() }));
+      chosen = pool.sort((a, b) => a.key - b.key).slice(0, want).sort((a, b) => a.i - b.i).map((p) => p.ref);
     }
-    const photos = photoSetFrom(rs, setId, chosen, 0);
+    const photos = photoSetFromItems(chosen, 0);
     if (typeof photos === "string") return this.fail(id, photos);
     const short = images.length < want
       ? `only ${images.length} ${images.length === 1 ? "image is" : "images are"} tagged, so it posts ${images.length === 1 ? "that one" : `those ${images.length}`} (its length asks for ${want})`
@@ -911,18 +911,32 @@ export class CampaignWorker {
     log({ id }, `${chosen.length} ${chosen.length === 1 ? "photo" : "photos"} picked (${tags.map((t) => `@${t}`).join(", ")})`);
   }
 
-  /** A Slideshow row's tagged images (resource ids, in tagged order), or why it can't post. */
-  private taggedImages(c: TaskChoices): number[] | string {
+  /**
+   * A Slideshow row's tagged images in tagged order, or why it can't post: an account set's image resources, an external
+   * Image row's copy, or an external folder's images (in name order). An external image has resourceId 0.
+   */
+  private async taggedImages(c: TaskChoices): Promise<PhotoRef[] | string> {
     const setId = c.accountSetId ?? defaultSetId(this.store);
     const rs = new ResourceStore(this.store);
     const tags = mentionedTags(c.instruction.kind === "make" ? c.instruction.instructions : undefined);
     if (!tags.length) return "a Slideshow row posts a photo carousel of the images its instructions tag: write @tag for each image (from Resources) in the row's instructions";
-    const images: number[] = [];
+    const ext = new ExternalStore(this.store);
+    const images: PhotoRef[] = [];
     for (const tag of tags) {
       const r = rs.byTag(setId, tag);
-      if (!r) return `no resource tagged @${tag} in the campaign's account set`;
-      if (r.kind !== "image") return `@${tag} is ${r.kind === "video" ? "a video" : r.kind}: a Slideshow row posts images only`;
-      images.push(r.id);
+      if (r) {
+        if (r.kind !== "image") return `@${tag} is ${r.kind === "video" ? "a video" : r.kind}: a Slideshow row posts images only`;
+        images.push({ resourceId: r.id, path: r.path, sha256: r.sha256 });
+        continue;
+      }
+      const row = ext.bySlug(tag);
+      if (!row) return `no resource tagged @${tag} in the campaign's account set`;
+      if (row.type === "video" || row.type === "audio") return `@${tag} is ${row.type === "video" ? "a video" : "audio"}: a Slideshow row posts images only`;
+      const files = await fetchExternal(this.store, row);
+      if (typeof files === "string") return files;
+      const imgs = files.filter((f) => f.kind === "image");
+      if (!imgs.length) return `@${tag} has no images: a Slideshow row posts images only`;
+      for (const f of imgs) if (!images.some((i) => !i.resourceId && i.sha256 === f.sha256)) images.push({ resourceId: 0, path: f.path, sha256: f.sha256 });
     }
     return images;
   }

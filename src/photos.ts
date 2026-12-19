@@ -89,6 +89,16 @@ export const PHOTO_PLATFORM_NAMES: Record<Platform, string> = { tiktok: "TikTok"
 
 export const isPhotoProfile = (p: Platform): p is PhotoProfile => p in PHOTO_LIMITS;
 
+/** A photo set from images already chosen (internal or external copies), with photoSetFrom's limits. */
+export function photoSetFromItems(items: PhotoRef[], coverIndex: number): PhotoSet | string {
+  if (!items.length) return "pick at least one image";
+  if (items.length > MAX_PHOTOS) return `a photo post takes at most ${MAX_PHOTOS} images`;
+  // A resource is used once; an external copy (resourceId 0) once by its contents.
+  if (new Set(items.map((i) => (i.resourceId ? `r${i.resourceId}` : i.sha256))).size !== items.length) return "each image can be used once per post";
+  if (!Number.isInteger(coverIndex) || coverIndex < 0 || coverIndex >= items.length) return "the cover must be one of the post's images";
+  return { items, coverIndex };
+}
+
 /** The images a photo post uses, from one account set's image resources, in the order given. A string is why not. */
 export function photoSetFrom(rs: ResourceStore, setId: number, resourceIds: number[], coverIndex: number): PhotoSet | string {
   if (!resourceIds.length) return "pick at least one image";
