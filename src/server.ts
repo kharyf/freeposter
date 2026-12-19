@@ -17,6 +17,8 @@ import { randomToken } from "./crypto.ts";
 import type { SignIn, Store } from "./db.ts";
 import { sendFile } from "./send-file.ts";
 import { registerResourceRoutes, setIdFrom } from "./resources/routes.ts";
+import { ExternalStore } from "./resources/external.ts";
+import { registerExternalRoutes } from "./resources/external-routes.ts";
 import { registerOverlayRoutes } from "./edit/overlays/routes.ts";
 import { registerGameplayRoutes, type VoiceStudioDeps } from "./edit/gameplay/routes.ts";
 import type { PhotoStyleJobs } from "./photo-styles/jobs.ts";
@@ -863,6 +865,7 @@ export function buildServer(store: Store, runner: Runner, publishers: Record<Pla
   const sendVideo = (req: FastifyRequest, reply: FastifyReply, path: string) => sendFile(req, reply, path, "video/mp4");
 
   registerResourceRoutes(app, store, resources);
+  registerExternalRoutes(app, store, new ExternalStore(store));
   registerOverlayRoutes(app, store);
   registerGameplayRoutes(app, store, options.voiceStudio);
   registerPhotoStyleRoutes(app, store, { resources, gpu: producer ? (fn, o) => producer.waitForGpu(fn, o) : (fn) => fn(), ...(options.photoStyleJobs ? { jobs: options.photoStyleJobs } : {}) });
