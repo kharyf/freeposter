@@ -13,6 +13,8 @@ import type { EditSettings } from "./settings.ts";
 import { filterPath, type Transcript } from "./transcribe.ts";
 
 const PUNCH = 1.06;
+/** The most of ffmpeg's stderr kept for an error message, in characters. */
+const STDERR_TAIL = 8000;
 
 function filterGraph(segs: Segment[], s: EditSettings, opts: { reframe: { width: number; height: number; x: number; cmds: string } | null; ass: string | null; audioIn: string; hasAudio: boolean }) {
   const n = segs.length;
@@ -57,7 +59,11 @@ export function runFfmpeg(args: string[], editedSec: number, onProgress?: (fract
     let cancelled = false;
     const onAbort = () => { cancelled = true; killTree(ff.pid); };
     signal?.addEventListener("abort", onAbort, { once: true });
-    ff.stderr.on("data", (d) => (stderr += d));
+    // Only the tail: ffmpeg can repeat an error every frame, and keeping all of it overflows V8's string limit.
+    ff.stderr.on("data", (d) => {
+      stderr += d;
+      if (stderr.length > 2 * STDERR_TAIL) stderr = stderr.slice(-STDERR_TAIL);
+    });
     ff.stdout.on("data", (d: Buffer) => {
       const us = String(d).match(/out_time_us=(\d+)/g)?.at(-1)?.split("=")[1];
       if (us && editedSec > 0) onProgress?.(Math.min(1, Number(us) / 1e6 / editedSec));
@@ -67,7 +73,7 @@ export function runFfmpeg(args: string[], editedSec: number, onProgress?: (fract
       signal?.removeEventListener("abort", onAbort);
       if (cancelled) reject(new Error("cancelled"));
       else if (code === 0) resolve();
-      else reject(new Error(`edit failed: ${stderr.trim() || `ffmpeg exited ${code}`}`));
+      else reject(new Error(`edit failed: ${stderr.slice(-STDERR_TAIL).trim() || `ffmpeg exited ${code}`}`));
     });
   });
 }
