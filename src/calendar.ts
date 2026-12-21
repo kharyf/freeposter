@@ -7,7 +7,7 @@ import { accountSets, setToken } from "./accounts.ts";
 import { lookByKey } from "./campaigns/looks.ts";
 import { ROW_INSTRUCTION_BASE } from "./campaigns/rows.ts";
 import { DAYS, type MakeInstruction, type PostInstruction } from "./campaigns/spec.ts";
-import { PRODUCING, type CampaignStore, type TaskState } from "./campaigns/store.ts";
+import { driveFileTaken, PRODUCING, type Campaign, type CampaignStore, type TaskState } from "./campaigns/store.ts";
 import { dayKey, lineTime, localAt } from "./campaigns/time.ts";
 import type { Store } from "./db.ts";
 import { styleById } from "./edit/styles.ts";
@@ -108,6 +108,70 @@ function lineName(ins: MakeInstruction | PostInstruction): string {
   return first ? (first.length > 60 ? `${first.slice(0, 59)}…` : first) : "New video";
 }
 
+/** A planned line's calendar key. */
+const planKey = (campaignId: number, day: string, instructionIndex: number, copy: number) => `plan:${campaignId}:${day}:${instructionIndex}:${copy}`;
+
+/** How far ahead a held Drive file's slot is looked for (rows repeat weekly). */
+const HELD_SEARCH_DAYS = 8;
+
+/**
+ * Where each held Drive file no task has taken yet shows on the calendar: the slot that will take it. Its holding
+ * campaign's (runnable) queued post tasks still waiting for a file, then its post lines not made yet whose time is still
+ * ahead, up to HELD_SEARCH_DAYS; files and slots are matched by name, the newest-uploaded file to the earliest slot
+ * (the order the worker takes them). Keyed by driveId; slotKey is the campaign entry it stands in for.
+ */
+export function heldSlots(store: Store, cs: CampaignStore, now: number): Map<string, { at: number; slotKey: string }> {
+  const out = new Map<string, { at: number; slotKey: string }>();
+  const byCampaign = new Map<number, DriveFileRecord[]>();
+  for (const f of store.driveFilesIn(["held"])) {
+    if (f.heldBy == null || driveFileTaken(store, f.driveId)) continue;
+    byCampaign.set(f.heldBy, [...(byCampaign.get(f.heldBy) ?? []), f]);
+  }
+  for (const [campaignId, files] of byCampaign) {
+    const c = cs.campaign(campaignId);
+    if (!c || !cs.isRunnable(c) || !c.compiled) continue;
+    const slots = campaignSlots(store, cs, c, now);
+    const names = new Set(files.map((f) => (f.choice?.name ?? "").toLowerCase()));
+    for (const name of names) {
+      const mine = files.filter((f) => (f.choice?.name ?? "").toLowerCase() === name)
+        .sort((a, b) => (b.uploadedAt ?? b.createdAt) - (a.uploadedAt ?? a.createdAt));
+      const free = slots.filter((x) => x.name === name);
+      mine.forEach((f, i) => { if (free[i]) out.set(f.driveId, { at: free[i].at, slotKey: free[i].key }); });
+    }
+  }
+  return out;
+}
+
+/** A campaign's upcoming post slots, earliest first: queued post tasks with no Drive file yet, then lines not made yet. */
+function campaignSlots(store: Store, cs: CampaignStore, c: Campaign, now: number): { at: number; key: string; name: string }[] {
+  const slots: { at: number; key: string; name: string }[] = [];
+  const queued = store.db.prepare("SELECT id FROM campaign_tasks WHERE campaign_id = ? AND kind = 'post' AND post_id IS NULL AND state = 'queued'").all(c.id) as { id: number }[];
+  for (const { id } of queued) {
+    const t = cs.task(id)!;
+    const ch = t.choices as { postTime?: string | null; instruction?: MakeInstruction | PostInstruction; driveId?: string };
+    if (ch.driveId || typeof ch.postTime !== "string" || ch.instruction?.kind !== "post") continue;
+    const at = localAt(t.date, ch.postTime);
+    if (at >= now) slots.push({ at, key: `task:${id}`, name: ch.instruction.name.toLowerCase() });
+  }
+  if (!cs.killed()) {
+    const today = new Date(now);
+    for (let i = 0; i < HELD_SEARCH_DAYS; i++) {
+      const d = new Date(today.getFullYear(), today.getMonth(), today.getDate() + i);
+      const key = dayKey(d.getTime());
+      const made = new Set(cs.tasksOn(c.id, key).map((t) => `${t.instructionIndex}:${t.copy}`));
+      (c.compiled!.days[DAYS[d.getDay()]] ?? []).forEach((ins, index) => {
+        if (ins.kind !== "post") return;
+        const instructionIndex = ins.row !== undefined ? ROW_INSTRUCTION_BASE + ins.row : index;
+        const hhmm = lineTime(ins, 0, c.defaultPostTimes);
+        if (made.has(`${instructionIndex}:0`) || !hhmm) return;
+        const at = localAt(key, hhmm);
+        if (at >= now) slots.push({ at, key: planKey(c.id, key, instructionIndex, 0), name: ins.name.toLowerCase() });
+      });
+    }
+  }
+  return slots.sort((a, b) => a.at - b.at);
+}
+
 /** "HH:MM" a line's copy posts at, or null when it makes a video to keep (or has no time to post at). */
 
 /**
@@ -130,13 +194,13 @@ export function campaignPlan(store: Store, cs: CampaignStore, from: number, to: 
       const t = cs.task(id)!;
       const ch = t.choices as { postTime?: string | null; instruction?: MakeInstruction | PostInstruction; driveId?: string };
       if (typeof ch.postTime !== "string" || !ch.instruction) continue;
-      // A held Drive file with a time of its own is on the calendar already.
-      if (ch.driveId && store.driveFile(ch.driveId)?.scheduledAt) continue;
+      // A held Drive file it has taken shows here, at its slot (not at the time the file arrived).
+      const file = ch.driveId ? store.driveFile(ch.driveId) : undefined;
       const at = localAt(t.date, ch.postTime);
       if (at < from || at >= to) continue;
       out.push({
         ...base, key: `task:${t.id}`, at, name: lineName(ch.instruction), style: lineStyle(store, ch.instruction),
-        status: TASK_STATUS[t.state] ?? t.state, note: `Being made by campaign ${c.name}.`,
+        status: TASK_STATUS[t.state] ?? t.state, note: `Being made by campaign ${c.name}.${file ? ` Drive file ${file.name}.` : ""}`,
         making: PRODUCING.includes(t.state) || t.id === makingTaskId,
       });
     }
@@ -160,7 +224,7 @@ export function campaignPlan(store: Store, cs: CampaignStore, from: number, to: 
           const at = localAt(key, hhmm);
           if (at < from || at >= to || at < now) continue;
           out.push({
-            ...base, key: `plan:${c.id}:${key}:${instructionIndex}:${copy}`, at, name: lineName(ins), style: lineStyle(store, ins),
+            ...base, key: planKey(c.id, key, instructionIndex, copy), at, name: lineName(ins), style: lineStyle(store, ins),
             status: "planned", note: `Planned by campaign ${c.name}. It's made up to 48 hours before its time and it waits for your review, so it can post later than this.`,
           });
         }
@@ -197,7 +261,27 @@ export function calendar(store: Store, from: number, to: number, cs?: CampaignSt
     };
   });
 
-  const waiting: CalendarEntry[] = store.driveFilesBetween(from, to).map((f) => ({
+  // A held file shows at the campaign slot that will post it (standing in for that slot's entry); one a task has taken
+  // shows as that task. One with no upcoming slot stays at the time it arrived, saying so.
+  const slots = cs ? heldSlots(store, cs, now) : new Map<string, { at: number; slotKey: string }>();
+  const standsIn = new Set<string>();
+  const held: CalendarEntry[] = [];
+  for (const f of cs ? store.driveFilesIn(["held"]) : []) {
+    const holder = f.heldBy == null ? undefined : cs!.campaign(f.heldBy);
+    if (holder && cs!.isRunnable(holder) && driveFileTaken(store, f.driveId)) continue;
+    const slot = slots.get(f.driveId);
+    const at = slot?.at ?? f.scheduledAt;
+    if (slot) standsIn.add(slot.slotKey);
+    if (at === null || at < from || at >= to) continue;
+    held.push({
+      key: `drive:${f.driveId}`, at, name: f.choice?.name ?? f.name, source: "drive", ...fromDrive(f),
+      ...(holder ? { campaign: { id: holder.id, name: holder.name } } : {}),
+      status: DRIVE_STATUS.held!, stopped: false, accounts: [],
+      note: slot ? f.note : `Held by campaign ${holder?.name ?? "(deleted)"}: no upcoming slot names it.`,
+    });
+  }
+
+  const waiting: CalendarEntry[] = store.driveFilesBetween(from, to).filter((f) => !cs || f.state !== "held").map((f) => ({
     key: `drive:${f.driveId}`,
     at: f.scheduledAt!,
     name: f.choice?.name ?? f.name,
@@ -209,6 +293,6 @@ export function calendar(store: Store, from: number, to: number, cs?: CampaignSt
     note: f.note,
   }));
 
-  const planned = cs ? campaignPlan(store, cs, from, to, now, makingTaskId) : [];
-  return [...posts, ...waiting, ...planned].sort((a, b) => a.at - b.at || a.key.localeCompare(b.key));
+  const planned = cs ? campaignPlan(store, cs, from, to, now, makingTaskId).filter((e) => !standsIn.has(e.key)) : [];
+  return [...posts, ...held, ...waiting, ...planned].sort((a, b) => a.at - b.at || a.key.localeCompare(b.key));
 }

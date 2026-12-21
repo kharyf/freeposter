@@ -165,3 +165,67 @@ test("a planned note says every video is made up to 48 hours before its time", (
     assert.doesNotMatch(e.note ?? "", /made on its day/);
   }
 });
+
+// ---- a held Drive file shows at the campaign slot that will post it (user, 2026-12-20) ----
+
+/** A campaign with a Drive row posting InvestF1H1 at 11:34 on the given days from now, and a way to hold files for it. */
+function heldSetup(daysAhead: number[]) {
+  const days = daysAhead.map((n) => DAYS[new Date(dayFromNow(n)).getDay()]);
+  const s = setup([row({ origin: "drive", text: "InvestF1H1", time: "11:34", days, style: "basic" })]);
+  const arrivedAt = Date.now() - 60 * 60_000;
+  const hold = (driveId: string, uploadedAt = arrivedAt) => s.store.upsertDriveFile(driveId, {
+    name: "InvestF1H1_RAW.mp4", state: "held", size: 1, heldBy: s.id, note: "held by campaign Launch", scheduledAt: uploadedAt, uploadedAt,
+    choice: { name: "InvestF1H1", styleId: null, setId: 1, raw: true, latest: uploadedAt },
+  });
+  return { ...s, arrivedAt, hold };
+}
+
+test("a held Drive file shows at its campaign slot, once", () => {
+  const { store, cs, hold, arrivedAt } = heldSetup([2]);
+  hold("f1");
+  const from = dayFromNow(0), to = dayFromNow(3);
+  const entries = calendar(store, from, to, cs);
+  const slot = localAt(dayKey(dayFromNow(2)), "11:34");
+  const file = entries.find((e) => e.key === "drive:f1");
+  assert.equal(file?.at, slot);
+  assert.equal(file?.status, "held for its campaign");
+  assert.equal(entries.filter((e) => e.at === slot).length, 1, "the slot's planned entry isn't shown as well");
+  assert.equal(entries.some((e) => e.at === arrivedAt), false, "not at its arrival time");
+});
+
+test("two held files with one name take the next slots, newest first", () => {
+  const { store, cs, hold, arrivedAt } = heldSetup([2, 3]);
+  hold("older", arrivedAt - 60_000);
+  hold("newer", arrivedAt);
+  const at = (k: string) => calendar(store, dayFromNow(0), dayFromNow(5), cs).find((e) => e.key === k)?.at;
+  assert.equal(at("drive:newer"), localAt(dayKey(dayFromNow(2)), "11:34"));
+  assert.equal(at("drive:older"), localAt(dayKey(dayFromNow(3)), "11:34"));
+});
+
+test("a held file whose slot is outside the range isn't shown at its arrival instead", () => {
+  const { store, cs, hold } = heldSetup([2]);
+  hold("f1");
+  assert.equal(calendar(store, dayFromNow(0), dayFromNow(1), cs).some((e) => e.key === "drive:f1"), false);
+});
+
+test("a held file with no upcoming slot stays at its arrival, saying so", () => {
+  const { store, cs, id, hold, arrivedAt } = heldSetup([2]);
+  hold("f1");
+  cs.setEnabled(id, false);
+  const file = calendar(store, dayFromNow(0), dayFromNow(3), cs).find((e) => e.key === "drive:f1");
+  assert.equal(file?.at, arrivedAt);
+  assert.equal(file?.note, "Held by campaign Launch: no upcoming slot names it.");
+});
+
+test("a task that has taken a held file shows at its slot, not at the file's arrival", () => {
+  const { store, cs, id, hold } = heldSetup([2]);
+  hold("f1");
+  const day = dayKey(dayFromNow(2));
+  const instruction = cs.campaign(id)!.compiled!.days[DAYS[new Date(dayFromNow(2)).getDay()]]![0];
+  const tid = cs.addTask({ campaignId: id, date: day, dayIndex: new Date(dayFromNow(2)).getDay(), instructionIndex: ROW_INSTRUCTION_BASE + 1, copy: 0, kind: "post",
+    choices: { postTime: "11:34", instruction, driveId: "f1" } })!;
+  cs.updateTask(tid, { state: "reviewing" });
+  const entries = calendar(store, dayFromNow(0), dayFromNow(3), cs);
+  assert.equal(entries.find((e) => e.key === `task:${tid}`)?.at, localAt(day, "11:34"));
+  assert.equal(entries.some((e) => e.key === "drive:f1"), false, "the file isn't shown on its own as well");
+});
