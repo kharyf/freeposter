@@ -41,6 +41,9 @@ import { drawImage } from "../photo-styles/wangp-draw.ts";
 import { ResourceStore } from "../resources/store.ts";
 import { mentionedTags, resolveAllResources } from "../resources/use.ts";
 import { queueEvent } from "../notify.ts";
+import { transcriptText, type InstructedCaptionInput } from "../caption.ts";
+import type { Transcript } from "../edit/transcribe.ts";
+import type { Account } from "../types.ts";
 import type { ProductionSpec } from "../produce/spec.ts";
 import { dayKey, lineTime, localAt, parseDay } from "./time.ts";
 import type { Production, ProductionStore } from "../produce/store.ts";
@@ -96,6 +99,10 @@ export interface CampaignWorkerDeps {
   gpu?: <T>(fn: () => Promise<T>, o: { signal: AbortSignal }) => Promise<T>;
   /** Pure Gameplay's footage, index and script writer (stand-ins in tests) */
   gameplay?: { resolve?: typeof resolveFootage; index?: typeof indexFootage; write?: typeof writeGameplayScript; writeRaw?: typeof writeRawCaption };
+  /** a held Drive file's speech, for Override Description (the edit pipeline's cached transcript; default: none) */
+  transcribe?: (sourcePath: string, sha256: string) => Promise<Transcript>;
+  /** Override Description's writer: a caption from the campaign's Autorun instructions (without it the override is skipped) */
+  instructedCaption?: (input: InstructedCaptionInput) => Promise<string>;
 }
 
 /** A task's resolved instruction, frozen when it was made. */
@@ -278,6 +285,8 @@ export class CampaignWorker {
   draw: NonNullable<CampaignWorkerDeps["drawImage"]>;
   gpu: NonNullable<CampaignWorkerDeps["gpu"]>;
   gameplay: Required<NonNullable<CampaignWorkerDeps["gameplay"]>>;
+  transcribe: NonNullable<CampaignWorkerDeps["transcribe"]>;
+  instructedCaption: CampaignWorkerDeps["instructedCaption"];
   /** long steps (the script, the audio) running in this process, by task id */
   work = new Map<number, Promise<void>>();
   running: Promise<void> | undefined;
@@ -312,6 +321,8 @@ export class CampaignWorker {
       write: deps.gameplay?.write ?? writeGameplayScript, writeRaw: deps.gameplay?.writeRaw ?? writeRawCaption,
     };
     this.dir = deps.dir ?? join(dataDir, "campaigns");
+    this.transcribe = deps.transcribe ?? (async () => ({ words: [], language: null }) as unknown as Transcript);
+    this.instructedCaption = deps.instructedCaption;
     this.reviews.ownedByCampaign = (s) => this.owns(s);
     this.reviews.agentFilm = (r) => this.agentFilmReview(r.id);
     this.reviews.campaignRedo = (r) => this.campaignRedoText(r.id);
@@ -1323,6 +1334,7 @@ export class CampaignWorker {
     const text = file ? { caption: file.caption ?? "", title: file.title ?? "" }
       : delivery ? { caption: delivery.caption ?? "", title: delivery.title ?? "" } : this.scriptOf(t);
     if (!text) return this.fail(t.id, "its script is missing");
+    const caption = await this.overrideCaption(t, c, text, file, delivery, accounts);
     // An agent's film with no style is reviewed as it was delivered.
     // An agent's film goes under its look's name (or the kept video's), not its bare file name.
     const filmName = delivery ? lookByKey(this.store, delivery.manifest.look)?.name ?? c.libraryName ?? delivery.manifest.look : undefined;
@@ -1335,7 +1347,7 @@ export class CampaignWorker {
     const q: ReviewRequest = {
       subject,
       accountIds: accounts.map((a) => a.id),
-      caption: escapeMentions(text.caption), // a script's mention is written ^@name, as captions write them
+      caption: escapeMentions(caption), // a script's mention is written ^@name, as captions write them
       title: text.title,
       // What the review shows; the campaign places the post itself once it's approved.
       scheduledAt: !keep && planned !== null && planned > this.now() ? planned : null,
@@ -1734,6 +1746,40 @@ export class CampaignWorker {
     // Handed to the secondary model, the task is still open: nothing has failed yet.
     if (r.ok && !r.handedTo) this.tell(this.campaigns.task(taskId)!, "campaign.failed", `the agent gave up: ${reason}`);
     return r;
+  }
+
+  /**
+   * Override Description: with the campaign's switch on and Autorun instructions to follow, the caption is written
+   * again from them and what the video says. Any skip or failure keeps the caption it has (told to the user), so the
+   * post is never held up. The title is left alone.
+   */
+  private async overrideCaption(
+    t: CampaignTask, c: TaskChoices, text: { caption: string; title: string },
+    file: { sourcePath: string | null; sha256: string | null } | undefined, delivery: Delivery | undefined, accounts: Account[],
+  ): Promise<string> {
+    const campaign = this.campaigns.campaign(t.campaignId);
+    const instructions = campaign?.autorunInstructions.trim() ?? "";
+    if (!campaign?.overrideDescription || !instructions) return text.caption;
+    if (!this.instructedCaption) {
+      log(t, "Override Description is on, but no caption writer is set up; the description is kept");
+      return text.caption;
+    }
+    try {
+      const words = file
+        ? (file.sourcePath && file.sha256 ? transcriptText(await this.transcribe(file.sourcePath, file.sha256)) : "")
+        : delivery ? (delivery.script?.lines.map((l) => l.text).join(" ") ?? "")
+        : this.scriptOf(t)?.lines.join(" ") || (c.instruction.kind === "make" ? c.instruction.instructions ?? "" : "");
+      const written = await this.instructedCaption({ instructions, words, caption: text.caption, title: text.title, accounts });
+      log(t, "description written from the Autorun instructions (Override Description)");
+      return written;
+    } catch (err) {
+      const error = (err as Error).message;
+      log(t, `Override Description couldn't write a description, so the old one is kept: ${error}`);
+      const { name, what } = this.describe(t);
+      queueEvent(this.store, "campaign.description_kept", `campaign.description_kept:${t.id}`, { campaign_id: t.campaignId, task_id: t.id, date: t.date, error },
+        `Campaign "${name}" kept the old description for ${what}: ${error}`);
+      return text.caption;
+    }
   }
 
   private tell(t: CampaignTask, type: "campaign.failed" | "campaign.missed", error: string) {

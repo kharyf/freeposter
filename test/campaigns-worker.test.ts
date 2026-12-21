@@ -6,6 +6,8 @@ import { before, test } from "node:test";
 import type { AiService } from "../src/ai/router.ts";
 import type { Question } from "../src/ai/providers.ts";
 import { checkBudget } from "../src/ai/budget.ts";
+import type { InstructedCaptionInput } from "../src/caption.ts";
+import type { Transcript } from "../src/edit/transcribe.ts";
 import { AnalyticsStore } from "../src/analytics/store.ts";
 import { claimBrief, openBriefs, submitBrief, submitGameplayBrief } from "../src/campaigns/briefs.ts";
 import { syncLooks } from "../src/campaigns/looks.ts";
@@ -43,7 +45,7 @@ const TUE = at(2026, 11, 17, 8);
 
 const emptyDays = () => Object.fromEntries(DAYS.map((d) => [d, []])) as unknown as CompiledCampaign["days"];
 
-function setup(opts: { cap?: number; defaults?: string[]; writeScript?: typeof writeScript; gameplay?: CampaignWorkerDeps["gameplay"] } = {}) {
+function setup(opts: { cap?: number; defaults?: string[]; writeScript?: typeof writeScript; gameplay?: CampaignWorkerDeps["gameplay"]; transcribe?: CampaignWorkerDeps["transcribe"]; instructedCaption?: CampaignWorkerDeps["instructedCaption"] } = {}) {
   const store = newStore();
   store.upsertAccount(account("x"));
   const cs = new CampaignStore(store);
@@ -89,6 +91,8 @@ function setup(opts: { cap?: number; defaults?: string[]; writeScript?: typeof w
     music: async (prompt, sec) => { audio.push(`music:${prompt}:${sec}`); return clips[0]; },
     ...(opts.writeScript ? { writeScript: opts.writeScript } : {}),
     ...(opts.gameplay ? { gameplay: opts.gameplay } : {}),
+    ...(opts.transcribe ? { transcribe: opts.transcribe } : {}),
+    ...(opts.instructedCaption ? { instructedCaption: opts.instructedCaption } : {}),
     dir: tmp(),
   });
   const make = (count: number, post: MakeInstruction["post"], extra: Partial<MakeInstruction> = {}): MakeInstruction => ({
@@ -2756,4 +2760,85 @@ test("a Pure Gameplay row's text-resource tag reaches the script writer as its w
   await s.tick();
   assert.ok(s.written.length >= 1, JSON.stringify(s.cs.tasksOn(id, "2026-11-17").map((t) => t.error)));
   assert.match(s.written[0].instructions ?? "", /Show the final boss/);
+});
+
+// ---- Override Description ----
+
+const RULES = "One inspirational sentence. Always #vanticpartner.";
+
+/** A Drive-row campaign with a held RAW file captioned "Launch day", sent to review by one tick; the writer and transcript are stand-ins. */
+async function overrideSetup(o: { on: boolean; instructions?: string; words?: string[]; write?: (i: InstructedCaptionInput) => Promise<string> }) {
+  const written: InstructedCaptionInput[] = [];
+  const s = setup({
+    transcribe: async () => ({ words: (o.words ?? ["we", "launch", "today"]).map((text, i) => ({ text, start: i, end: i + 1 })), language: "en" }) as unknown as Transcript,
+    instructedCaption: async (i) => { written.push(i); return o.write ? o.write(i) : "Launch with heart. #vanticpartner"; },
+  });
+  s.clock.now = at(2026, 11, 17, 10); // Tue 10:00
+  const id = tableCampaign(s, [tableRow(s, { id: 1, origin: "drive", text: "Launch", days: ["thu"], time: "09:00" })]);
+  s.cs.setAutorunInstructions(id, o.instructions ?? RULES);
+  s.cs.setOverrideDescription(id, o.on);
+  s.store.upsertDriveFile("f1", {
+    name: "Launch_RAW.mp4", state: "held", size: 1, sourcePath: clips[5], sha256: await hashFile(clips[5]), caption: "Launch day", title: "Launch",
+    uploadedAt: s.clock.now - 3_600_000, choice: { name: "Launch", styleId: null, setId: 1, raw: true, latest: s.clock.now + 4 * 86_400_000 }, heldBy: id, note: "held by campaign Table",
+  });
+  s.worker.materialize();
+  const [t] = s.cs.tasksOn(id, "2026-11-19");
+  await s.tick();
+  await s.tick();
+  const task = s.cs.task(t.id)!;
+  assert.equal(task.state, "reviewing", task.error ?? "");
+  const review = s.reviews.reviews.get(task.reviewId!)!;
+  return { s, id, task, review, written };
+}
+
+test("Override Description rewrites a held Drive file's description from the Autorun instructions", async () => {
+  const { review, written } = await overrideSetup({ on: true });
+  assert.equal(review.draft.caption, "Launch with heart. #vanticpartner");
+  assert.equal(review.draft.title, "Launch", "the title is left alone");
+  assert.equal(written.length, 1);
+  assert.equal(written[0].words, "we launch today");
+  assert.equal(written[0].caption, "Launch day");
+  assert.equal(written[0].instructions, RULES);
+});
+
+test("Override Description off leaves the description alone", async () => {
+  const { review, written } = await overrideSetup({ on: false });
+  assert.equal(review.draft.caption, "Launch day");
+  assert.equal(written.length, 0);
+});
+
+test("Override Description with empty instructions leaves the description alone", async () => {
+  const { review, written } = await overrideSetup({ on: true, instructions: "   " });
+  assert.equal(review.draft.caption, "Launch day");
+  assert.equal(written.length, 0);
+});
+
+test("a failed rewrite keeps the old description and says so", async () => {
+  const { s, review } = await overrideSetup({ on: true, write: async () => { throw new Error("caption writing failed: no provider"); } });
+  assert.equal(review.draft.caption, "Launch day", "the post isn't blocked");
+  const events = s.store.feed(0, 100, ["campaign.description_kept"]).map((e) => JSON.parse(e.body));
+  assert.equal(events.length, 1);
+  assert.match(events[0].error, /no provider/);
+});
+
+test("a Drive file with no speech is still rewritten", async () => {
+  const { review, written } = await overrideSetup({ on: true, words: [] });
+  assert.equal(written.length, 1);
+  assert.equal(written[0].words, "");
+  assert.equal(review.draft.caption, "Launch with heart. #vanticpartner");
+});
+
+test("a scripted video's description is rewritten from its script", async () => {
+  const written: InstructedCaptionInput[] = [];
+  const s = setup({ instructedCaption: async (i) => { written.push(i); return "Plan with purpose. #vanticpartner"; } });
+  const id = s.campaign({ tue: [s.make(1, { at: "18:00" })] });
+  s.cs.setAutorunInstructions(id, RULES);
+  s.cs.setOverrideDescription(id, true);
+  s.worker.materialize();
+  const [task] = s.cs.tasksOn(id, "2026-11-17");
+  await s.toReview(task.id);
+  const r = s.reviews.reviews.get(s.cs.task(task.id)!.reviewId!)!;
+  assert.equal(r.draft.caption, "Plan with purpose. #vanticpartner");
+  assert.equal(written.length, 1);
+  assert.match(written[0].words, /One tap and it is done\./);
 });

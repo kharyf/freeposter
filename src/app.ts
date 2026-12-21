@@ -8,7 +8,7 @@ import { loadKey } from "./crypto.ts";
 import { Store } from "./db.ts";
 import { syncShippedFonts } from "./edit/overlays/fonts.ts";
 import { migrateFancyStyle } from "./edit/styles.ts";
-import { writeCaption } from "./caption.ts";
+import { writeCaption, writeInstructedCaption } from "./caption.ts";
 import { Captioner } from "./captioner.ts";
 import { downloadFile } from "./drive/client.ts";
 import { Intake } from "./drive/intake.ts";
@@ -131,7 +131,12 @@ export async function startApp(options: ServerOptions = {}): Promise<RunningApp>
   // One Photo Style runner for the Photo Styles page and the campaigns' drawn subjects, on the GPU lane.
   const gpu = <T>(fn: () => Promise<T>, o: { signal: AbortSignal }) => producer.waitForGpu(fn, o);
   const photoStyleJobs = new PhotoStyleJobs({ resources: new ResourceStore(store), store, gpu });
-  const campaigns = new CampaignWorker({ store, productions: producer, reviews, ai, photoStyles: photoStyleJobs, gpu });
+  const campaigns = new CampaignWorker({
+    store, productions: producer, reviews, ai, photoStyles: photoStyleJobs, gpu,
+    // Override Description: a held Drive file's speech (cached by the edit pipeline) and the caption writer.
+    transcribe: (sourcePath, sha256) => editor.speechFor({ sourcePath, sha256 }),
+    instructedCaption: (input) => writeInstructedCaption(input, publishers),
+  });
   // Agent films: while Claude is connected, FreePoster starts Claude Code here for each open brief, on the GPU lane.
   const launcher = new AgentLauncher({ store, campaigns: campaigns.campaigns, run: runProgram, borrowGpu: (fn) => producer.borrowGpu(fn) });
   // Stop Campaign (for the launch's own campaign) and the kill switch end a running launch.
