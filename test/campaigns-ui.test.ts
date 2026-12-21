@@ -24,3 +24,17 @@ test("ticking Override Description saves it through its route", () => {
   assert.ok(html.includes("`/api/campaigns/${id}/override-description`"), "and calls the route");
   assert.ok(html.includes(".cp-ar-switches"), "the row has its style");
 });
+
+/** The held-files list's markup function. */
+const held = (() => {
+  const start = html.indexOf("function cpHeldHtml(");
+  assert.ok(start >= 0, "cpHeldHtml exists");
+  return html.slice(start, html.indexOf("\nfunction ", start + 1));
+})();
+
+test("releasing a file from a campaign's folder says it is set aside, not posted by its filename", () => {
+  assert.ok(held.includes("f.campaignFolder"), "the list knows which files came from a campaign's folder");
+  assert.ok(held.includes('title="Set it aside: files from a campaign\'s folder never post by their filename"'), "its button says so");
+  assert.ok(held.includes("data-cp-release-aside"), "and marks the button for the confirm text");
+  assert.ok(html.includes("Set this Drive file aside?\\n\\nIt came from a campaign's folder, so it never posts by its filename: nothing is posted."), "the confirm says nothing is posted");
+});

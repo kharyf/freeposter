@@ -376,7 +376,7 @@ test("the Campaigns tab lists a campaign's held Drive files and can release one,
   store.upsertDriveFile("d1", { name: "Gatekeeping_RAW.mp4", state: "held", heldBy: campaignId, note: "held by campaign Weekday Growth" });
   store.upsertDriveFile("d2", { name: "Other.mp4", state: "processing" });
   const listed = (await send("GET", "/api/campaigns")).json().campaigns.find((c: any) => c.id === campaignId);
-  assert.deepEqual(listed.held, [{ driveId: "d1", name: "Gatekeeping_RAW.mp4", taken: false, released: false }]);
+  assert.deepEqual(listed.held, [{ driveId: "d1", name: "Gatekeeping_RAW.mp4", taken: false, released: false, campaignFolder: false }]);
   const url = "/api/campaigns/held/d1/release";
   assert.equal((await app.inject({ method: "POST", url, headers: { ...OWN, origin: "https://evil.example" } })).statusCode, 403);
   assert.equal(store.driveFile("d1")!.releasedAt, null, "a refused request changes nothing");

@@ -337,10 +337,10 @@ export function releaseHeldFile(store: Store, driveId: string, now = Date.now())
   return { ok: true };
 }
 
-/** The held Drive files a campaign holds, for the Campaigns tab. */
-export function filesHeldBy(store: Store, campaignId: number): { driveId: string; name: string; taken: boolean; released: boolean }[] {
+/** The held Drive files a campaign holds, for the Campaigns tab. campaignFolder: from a campaign's folder, so releasing it sets it aside. */
+export function filesHeldBy(store: Store, campaignId: number): { driveId: string; name: string; taken: boolean; released: boolean; campaignFolder: boolean }[] {
   return store.driveFilesIn(["held"]).filter((f) => f.heldBy === campaignId)
-    .map((f) => ({ driveId: f.driveId, name: f.name, taken: driveFileTaken(store, f.driveId), released: Boolean(f.releasedAt) }));
+    .map((f) => ({ driveId: f.driveId, name: f.name, taken: driveFileTaken(store, f.driveId), released: Boolean(f.releasedAt), campaignFolder: !isDefaultFolder(store, f.externalId) }));
 }
 
 /** Whether a campaign task has taken this held Drive file to post (in any state since: it's never released). */

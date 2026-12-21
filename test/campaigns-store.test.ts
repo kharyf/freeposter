@@ -1,7 +1,7 @@
 import "./isolated-home.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { CampaignStore, confirmedForText, holderFor, sourceFolders, taggedFolders } from "../src/campaigns/store.ts";
+import { CampaignStore, confirmedForText, filesHeldBy, holderFor, sourceFolders, taggedFolders } from "../src/campaigns/store.ts";
 import { ExternalStore } from "../src/resources/external.ts";
 import { DAYS, type CompiledCampaign } from "../src/campaigns/spec.ts";
 import { compileRows, ROW_ID_PREF, ROW_IDS_MIGRATED_PREF, ROW_INSTRUCTION_BASE, rowIdHex, type Row } from "../src/campaigns/rows.ts";
@@ -345,4 +345,13 @@ test("a deleted folder row or a non-folder slug doesn't count as a tag", () => {
   ext.remove(vantic);
   assert.deepEqual(taggedFolders(store, cs.campaign(gone)!), []);
   assert.equal(holderFor(store, "Other", vantic), undefined);
+});
+
+test("filesHeldBy says which held files came from a campaign's folder", () => {
+  const { store, defaultId, vantic, camp } = folders();
+  const id = camp("from @vanticoutputs");
+  const choice = { name: "InvestF1H1", styleId: null, setId: 1, raw: true, latest: 0 };
+  store.upsertDriveFile("v1", { name: "InvestF1H1_RAW.mp4", state: "held", size: 1, externalId: vantic, heldBy: id, choice });
+  store.upsertDriveFile("h1", { name: "InvestF1H1_RAW.mp4", state: "held", size: 1, externalId: defaultId, heldBy: id, choice });
+  assert.deepEqual(filesHeldBy(store, id).map((f) => [f.driveId, f.campaignFolder]), [["v1", true], ["h1", false]]);
 });
