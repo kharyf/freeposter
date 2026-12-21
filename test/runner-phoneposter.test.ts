@@ -236,3 +236,30 @@ test("only one PhonePoster job runs at a time, across platforms", async () => {
   assert.equal(s.job(a).state, "published");
   assert.equal(s.job(b).state, "published");
 });
+
+test("only the platforms the campaign hands to PhonePoster go through it; an Instagram request carries no TikTok comment or sound setting", async () => {
+  const store = newStore();
+  const tiktok = store.upsertAccount(account("tiktok"));
+  const ig = store.upsertAccount(account("instagram"));
+  const apiCalls: string[] = [];
+  const runner = new Runner(store, { tiktok: publisher("tiktok", apiCalls), instagram: publisher("instagram", apiCalls) } as Record<Platform, Publisher>, dir);
+  const requests: PhonePosterRequest[] = [];
+  const asked: [number, Platform][] = [];
+  runner.phonePoster = {
+    uses: (postId, platform) => (asked.push([postId, platform]), platform === "instagram"),
+    post: async (r) => (requests.push(r), answer({ url: null, urlError: "PhonePoster doesn't read Instagram links yet" })),
+  };
+  const postId = store.createPost({
+    caption: "hi", title: "", sourcePath: video, sha256: sha256(video), tiktok: { ...TIKTOK, disableComment: true, phoneSound: "Mackenzie" },
+  } as never, [tiktok.id, ig.id]);
+  store.db.prepare("UPDATE jobs SET next_run_at = 0").run();
+  await Promise.all(runner.tick());
+  const byPlatform = Object.fromEntries(store.jobsForPost(postId).map((j) => [j.platform, j]));
+  assert.ok(asked.some(([p, pl]) => p === postId && pl === "instagram"));
+  assert.equal(byPlatform.instagram!.state, "published");
+  assert.deepEqual(requests.map((r) => [r.platform, r.account, r.allowComments, r.sound]), [["instagram", ig.name, true, undefined]]);
+  // TikTok goes to its API, which refuses a Phone sound it can't add.
+  assert.equal(byPlatform.tiktok!.state, "failed");
+  assert.match(byPlatform.tiktok!.error ?? "", /Phone sound/);
+  assert.deepEqual(apiCalls, []);
+});

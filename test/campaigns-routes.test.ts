@@ -102,6 +102,21 @@ test("campaigns: create, list, and the settings routes", async () => {
   assert.equal(res.statusCode, 400);
   assert.match(res.json().error, /on must be true or false/);
   assert.equal((await send("PUT", "/api/campaigns/999/phoneposter", { on: true })).statusCode, 404);
+  // Phone platforms: which of the campaign's platforms go through the phone, out of those PhonePoster can post to.
+  assert.deepEqual(c.phonePlatforms, ["tiktok"]);
+  assert.deepEqual(c.phonePlatformsSupported, ["tiktok", "instagram"]);
+  res = await send("PUT", `/api/campaigns/${id}/phone-platforms`, { platforms: ["instagram", "tiktok", "instagram"] });
+  assert.equal(res.statusCode, 200);
+  assert.deepEqual(res.json().phonePlatforms, ["tiktok", "instagram"], "deduplicated, in the supported order");
+  assert.deepEqual(cs.campaign(id)!.phonePlatforms, ["tiktok", "instagram"]);
+  assert.deepEqual((await send("PUT", `/api/campaigns/${id}/phone-platforms`, { platforms: [] })).json().phonePlatforms, []);
+  for (const platforms of [["facebook"], "tiktok", [5]]) {
+    res = await send("PUT", `/api/campaigns/${id}/phone-platforms`, { platforms });
+    assert.equal(res.statusCode, 400, JSON.stringify(platforms));
+    assert.match(res.json().error, /platforms must be a list of tiktok, instagram/);
+  }
+  assert.deepEqual(cs.campaign(id)!.phonePlatforms, []);
+  assert.equal((await send("PUT", "/api/campaigns/999/phone-platforms", { platforms: [] })).statusCode, 404);
   assert.equal((await send("PUT", `/api/campaigns/${id}/account-set`, { accountSetId: 1 })).statusCode, 200);
   assert.equal(cs.campaign(id)!.accountSetId, 1);
   // the old settings and text routes are gone

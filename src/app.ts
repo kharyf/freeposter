@@ -72,9 +72,9 @@ export async function startApp(options: ServerOptions = {}): Promise<RunningApp>
   // A published job starts its metrics polling and, for a recorded video, its labels (never affecting publishing,
   // and neither stopping the other).
   runner.onPublished = (jobId) => { void onPublished({ store, ai, schedule: (id) => poller.schedule(id) }, jobId); };
-  // A campaign with Use PhonePoster on posts every video through PhonePoster (the phone), not the platforms' APIs.
+  // A campaign with Use PhonePoster on posts the platforms it ticks through PhonePoster (the phone), not their APIs.
   let phoneCampaigns: CampaignStore | undefined;
-  runner.phonePoster = { uses: (postId) => (phoneCampaigns ??= new CampaignStore(store)).usesPhonePoster(postId), post: (r) => postViaPhonePoster(r) };
+  runner.phonePoster = { uses: (postId, platform) => (phoneCampaigns ??= new CampaignStore(store)).usesPhonePoster(postId, platform), post: (r) => postViaPhonePoster(r) };
   // Posts published before labels existed (or whose labelling never finished) get a bare row, so Analytics shows them.
   try {
     const added = backfillLabels(store);

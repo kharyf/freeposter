@@ -32,7 +32,7 @@ import { AnalyticsStore } from "../analytics/store.ts";
 import { dataDir } from "../config.ts";
 import type { Store } from "../db.ts";
 import { campaignOnly, isPhotoStyle, styleById } from "../edit/styles.ts";
-import { isPhotoProfile, PHOTO_PLATFORM_NAMES, photoSetFrom, photoSetFromItems, type PhotoRef, type PhotoSet } from "../photos.ts";
+import { isPhotoProfile, PHOTO_PLATFORM_NAMES, photoSetFrom, photoSetFromItems, PULLS_BY_URL, type PhotoRef, type PhotoSet } from "../photos.ts";
 import { ExternalStore } from "../resources/external.ts";
 import { fetchExternal } from "../resources/external-fetch.ts";
 import type { PhotoStyleJobs } from "../photo-styles/jobs.ts";
@@ -1304,9 +1304,15 @@ export class CampaignWorker {
     // The row's sound (from the user's sound library): mixed into the video when its review's file is made. A
     // Slideshow row with a sound posts its photos as a slideshow video with it, made here, so it goes everywhere.
     const { local: sound, phone } = this.soundsOf(t, c);
-    const usePhonePoster = Boolean(this.campaigns.campaign(t.campaignId)?.usePhonePoster);
+    const campaign = this.campaigns.campaign(t.campaignId);
+    const usePhonePoster = Boolean(campaign?.usePhonePoster);
+    // The platforms whose posts go through the phone: none with Use PhonePoster off.
+    const viaPhone = new Set(usePhonePoster ? campaign!.phonePlatforms : []);
     if (phone && !usePhonePoster) {
       return this.fail(t.id, `the campaign's Phone sound (${phone}) is added by PhonePoster: turn Use PhonePoster on, or clear the Phone sound`);
+    }
+    if (phone && !viaPhone.has("tiktok")) {
+      return this.fail(t.id, `the campaign's Phone sound (${phone}) is added by PhonePoster on TikTok: tick TikTok under Use PhonePoster, or clear the Phone sound`);
     }
     let slideshow: string | undefined;
     if (sound && c.photos) {
@@ -1358,7 +1364,8 @@ export class CampaignWorker {
       expiresInHours: REVIEW_HOURS,
       ...(keep ? { keep } : {}),
       ...(sound && !slideshow ? { sound } : {}),
-      ...(usePhonePoster ? { viaPhonePoster: true } : {}),
+      // Photos need no R2 hosting only when every platform that would pull them by URL gets them from the phone.
+      ...(usePhonePoster && accounts.every((a) => !PULLS_BY_URL.has(a.platform) || viaPhone.has(a.platform)) ? { viaPhonePoster: true } : {}),
     };
     // Types that all allow it (the task's own snapshot of them; the review service checks them again itself): it's
     // approved without the user once its file is made, and placed like any approved post. Otherwise it waits.

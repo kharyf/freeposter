@@ -228,6 +228,34 @@ test("Use PhonePoster: off for a new campaign, switched on and off, and found fr
   assert.equal(cs.usesPhonePoster(42), false);
 });
 
+test("Phone platforms: TikTok until the user picks; a post goes through the phone only for a ticked platform", () => {
+  const cs = new CampaignStore(newStore());
+  const id = mk(cs);
+  assert.deepEqual(cs.campaign(id)!.phonePlatforms, ["tiktok"], "what Use PhonePoster meant before platforms could be picked");
+  const t = cs.addTask(task(id))!;
+  cs.updateTask(t, { postId: 42 });
+  cs.setUsePhonePoster(id, true);
+  assert.equal(cs.usesPhonePoster(42, "tiktok"), true);
+  assert.equal(cs.usesPhonePoster(42, "instagram"), false);
+  cs.setPhonePlatforms(id, ["instagram"]);
+  assert.deepEqual(cs.campaign(id)!.phonePlatforms, ["instagram"]);
+  assert.equal(cs.usesPhonePoster(42, "tiktok"), false);
+  assert.equal(cs.usesPhonePoster(42, "instagram"), true);
+  cs.setUsePhonePoster(id, false);
+  assert.equal(cs.usesPhonePoster(42, "instagram"), false, "ticked platforms mean nothing with Use PhonePoster off");
+  cs.setPhonePlatforms(id, []);
+  assert.deepEqual(cs.campaign(id)!.phonePlatforms, []);
+});
+
+test("a campaign stored before phone platforms existed reads as TikTok", () => {
+  const store = newStore();
+  const cs = new CampaignStore(store);
+  const id = mk(cs);
+  store.db.exec("ALTER TABLE campaigns DROP COLUMN phone_platforms");
+  new CampaignStore(store);
+  assert.deepEqual(new CampaignStore(store).campaign(id)!.phonePlatforms, ["tiktok"]);
+});
+
 test("Use PhonePoster follows the campaign that placed the post, not the one its kept video came from", () => {
   const cs = new CampaignStore(newStore());
   const maker = mk(cs);

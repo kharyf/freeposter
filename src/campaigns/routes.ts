@@ -10,6 +10,8 @@ import { DEFAULT_CLAUDE_MODEL_ID } from "../claude.ts";
 import type { Store } from "../db.ts";
 import { trustedRequest } from "../mcp.ts";
 import { listPhotoStyles } from "../photo-styles/store.ts";
+import { PHONE_PLATFORMS } from "../phoneposter.ts";
+import type { Platform } from "../types.ts";
 import { AUTORUN_INSTRUCTIONS_MAX, campaignVocabulary, disabledModelIds, modelIds, undoChange, videoModelIds } from "./autorun.ts";
 import { lemoIsInstalled, lemoSyncedAt, syncLemoLibrary } from "./lemo-library.ts";
 import { allLooks } from "./looks.ts";
@@ -66,7 +68,7 @@ function campaignRoutes(app: FastifyInstance, store: Store, worker?: CampaignWor
   /** The campaign as the tab shows it. */
   const view = (c: Campaign) => ({
     id: c.id, name: c.name, rows: c.rows, compiled: c.compiled, enabled: c.enabled, autorun: c.autorun, autorunInstructions: c.autorunInstructions,
-    runnable: cs.isRunnable(c), accountSetId: c.accountSetId, usePhonePoster: c.usePhonePoster, phoneSound: c.phoneSound, overrideDescription: c.overrideDescription, excluded: cs.excluded(c.id), held: filesHeldBy(store, c.id),
+    runnable: cs.isRunnable(c), accountSetId: c.accountSetId, usePhonePoster: c.usePhonePoster, phonePlatforms: c.phonePlatforms, phonePlatformsSupported: PHONE_PLATFORMS, phoneSound: c.phoneSound, overrideDescription: c.overrideDescription, excluded: cs.excluded(c.id), held: filesHeldBy(store, c.id),
   });
   /** Resolves `:id` to a campaign, or answers 400/404 itself. */
   const campaignOf = (params: unknown, reply: FastifyReply): Campaign | undefined => {
@@ -205,13 +207,25 @@ function campaignRoutes(app: FastifyInstance, store: Store, worker?: CampaignWor
     return view(cs.campaign(c.id)!);
   });
 
-  /** Use PhonePoster: every post of this campaign goes through the phone (PhonePoster) instead of the platforms' APIs. */
+  /** Use PhonePoster: this campaign's posts to its phone platforms go through the phone (PhonePoster) instead of their APIs. */
   app.put("/api/campaigns/:id/phoneposter", async (req, reply) => {
     const c = campaignOf(req.params, reply);
     if (!c) return;
     const on = bodyOf(req).on;
     if (typeof on !== "boolean") return bad(reply, "on must be true or false");
     cs.setUsePhonePoster(c.id, on);
+    return view(cs.campaign(c.id)!);
+  });
+
+  /** Phone platforms: which platforms' posts go through the phone while Use PhonePoster is on (any of PHONE_PLATFORMS). */
+  app.put("/api/campaigns/:id/phone-platforms", async (req, reply) => {
+    const c = campaignOf(req.params, reply);
+    if (!c) return;
+    const platforms = bodyOf(req).platforms;
+    if (!Array.isArray(platforms) || !platforms.every((p) => PHONE_PLATFORMS.includes(p as Platform))) {
+      return bad(reply, `platforms must be a list of ${PHONE_PLATFORMS.join(", ")}`);
+    }
+    cs.setPhonePlatforms(c.id, PHONE_PLATFORMS.filter((p) => platforms.includes(p)));
     return view(cs.campaign(c.id)!);
   });
 

@@ -696,6 +696,16 @@
   .cp-idle { color: var(--warn); font-size: 12px; margin-top: 6px; }
   .cp-idle ul { margin: 2px 0 0; padding-left: 18px; }
   .cp-settings label { margin-top: 0; } .cp-settings .cp-pp { align-self: end; display: flex; align-items: center; gap: 6px; padding-bottom: 8px; }
+  /* Use PhonePoster, its platform toggles and Phone sound share one row, in that order (wrapping only when narrow). */
+  .cp-settings .cp-pp-row { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 0 16px; }
+  .cp-pp-row .cp-pp { white-space: nowrap; }
+  .cp-pp-platforms { display: inline-flex; gap: 8px; border: 0; margin: 0; padding: 0 0 8px; min-width: 0; }
+  .cp-pp-platforms legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .cp-pp-plat { display: inline-flex; align-items: center; gap: 2px; margin: 0; font-weight: 400; cursor: pointer; }
+  .cp-pp-plat input { width: auto; margin: 0; }
+  .cp-pp-plat .picon { width: 18px; height: 18px; }
+  .cp-pp-plat:has(input:disabled) { opacity: .35; cursor: not-allowed; }
+  .cp-pp-off .cp-pp-plat:has(input:enabled) { opacity: .6; }
   .cp-buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; align-items: center; }
   .cp-buttons .go { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
   .cp-card h3 { font-size: 13px; font-weight: 600; margin: 16px 0 6px; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
@@ -1013,6 +1023,9 @@ const ICON_SVG = {
 };
 /** The platform's logo, in its brand color, as an inline SVG. */
 const icon = (platform) => `<svg class="picon" viewBox="0 0 24 24" role="img" aria-label="${esc(platform)}" style="color:${COLORS[platform]}">${ICON_SVG[platform] ?? `<circle cx="12" cy="12" r="6" fill="currentColor"/>`}</svg>`;
+/** The campaign card's PhonePoster platform toggles, in this order; the campaign says which PhonePoster can post to. */
+const CP_PP_PLATFORMS = ["tiktok", "instagram", "facebook", "x", "youtube"];
+const CP_PP_NAMES = { tiktok: "TikTok", instagram: "Instagram", facebook: "Facebook", x: "X", youtube: "YouTube" };
 const LIMITS = [["X", 280, "x"], ["TikTok", 2200, "tiktok"], ["Instagram", 2200, "instagram"], ["YouTube", 5000, "youtube"]];
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -4804,8 +4817,16 @@ function cpCardHtml(c) {
     </div>
     <div class="cp-settings">
       <div><label for="cpSet${c.id}">Account set</label><select id="cpSet${c.id}" data-cp-set="${c.id}">${setOpts.join("")}</select></div>
-      <label class="cp-switch cp-pp" title="Post every video of this campaign through PhonePoster (the phone) instead of the platforms' APIs"><input type="checkbox" id="cpPp${c.id}" data-cp-pp="${c.id}" ${c.usePhonePoster ? "checked" : ""}> Use PhonePoster</label>
+      <div class="cp-pp-row">
+      <label class="cp-switch cp-pp" title="Post this campaign's videos for the ticked platforms through PhonePoster (the phone) instead of the platforms' APIs"><input type="checkbox" id="cpPp${c.id}" data-cp-pp="${c.id}" ${c.usePhonePoster ? "checked" : ""}> Use PhonePoster</label>
+      <fieldset class="cp-pp cp-pp-platforms${c.usePhonePoster ? "" : " cp-pp-off"}"><legend>Platforms PhonePoster posts to</legend>${CP_PP_PLATFORMS.map((p) => {
+        const name = CP_PP_NAMES[p];
+        const ok = (c.phonePlatformsSupported || []).includes(p);
+        const tip = !ok ? `PhonePoster can't post to ${name} yet` : `Post this campaign's ${name} videos through PhonePoster${c.usePhonePoster ? "" : " (once Use PhonePoster is on)"}`;
+        return `<label class="cp-pp-plat" title="${esc(tip)}"><input type="checkbox" data-cp-ppp="${c.id}" value="${p}" aria-label="${esc(name)}" ${(c.phonePlatforms || []).includes(p) ? "checked" : ""} ${ok ? "" : "disabled"}>${icon(p)}</label>`;
+      }).join("")}</fieldset>
       <label class="cp-switch cp-pp" title="A sound saved in the TikTok account's Favorites, added on the phone by PhonePoster. It replaces each row's Sound. Empty: rows use their own Sound.">Phone sound <input type="text" id="cpPs${c.id}" data-cp-ps="${c.id}" maxlength="100" value="${esc(c.phoneSound || "")}" placeholder="none"></label>
+      </div>
     </div>
     ${cpTableHtml(c)}
     ${noteHtml}
@@ -5107,6 +5128,12 @@ $("cpList").addEventListener("change", async (e) => {
     const on = t.checked;
     const r = await cpBusy(t, () => cpCall("PUT", `/api/campaigns/${id}/phoneposter`, { on }));
     return cpApply(id, r, r.ok ? (on ? "PhonePoster on." : "PhonePoster off.") : null);
+  }
+  if (t.dataset.cpPpp !== undefined) {
+    const id = Number(t.dataset.cpPpp);
+    const platforms = [...document.querySelectorAll(`input[data-cp-ppp="${id}"]:checked`)].map((x) => x.value);
+    const r = await cpBusy(t, () => cpCall("PUT", `/api/campaigns/${id}/phone-platforms`, { platforms }));
+    return cpApply(id, r, r.ok ? "PhonePoster platforms saved." : null);
   }
   if (t.dataset.cpPs !== undefined) {
     const id = Number(t.dataset.cpPs);

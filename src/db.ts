@@ -549,14 +549,14 @@ export class Store {
   }
 
   /** The jobs claimNextJob could claim now (its due-and-waiting rule), for a caller deciding which to skip. */
-  dueJobs(): Pick<Job, "id" | "postId" | "progress">[] {
+  dueJobs(): Pick<Job, "id" | "postId" | "progress" | "platform">[] {
     return (this.db
       .prepare(
-        `SELECT id, post_id, progress FROM jobs WHERE state IN ('queued', 'retry', 'waiting_quota') AND next_run_at <= ?
+        `SELECT id, post_id, progress, platform FROM jobs WHERE state IN ('queued', 'retry', 'waiting_quota') AND next_run_at <= ?
          AND post_id NOT IN (SELECT id FROM posts WHERE caption_topic IS NOT NULL)`,
       )
-      .all(Date.now()) as { id: number; post_id: number; progress: string }[])
-      .map((r) => ({ id: r.id, postId: r.post_id, progress: JSON.parse(r.progress) as Record<string, unknown> }));
+      .all(Date.now()) as { id: number; post_id: number; progress: string; platform: Platform }[])
+      .map((r) => ({ id: r.id, postId: r.post_id, progress: JSON.parse(r.progress) as Record<string, unknown>, platform: r.platform }));
   }
 
   /** Waiting-for-quota jobs don't consume attempts. */

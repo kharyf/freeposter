@@ -38,3 +38,22 @@ test("releasing a file from a campaign's folder says it is set aside, not posted
   assert.ok(held.includes("data-cp-release-aside"), "and marks the button for the confirm text");
   assert.ok(html.includes("Set this Drive file aside?\\n\\nIt came from a campaign's folder, so it never posts by its filename: nothing is posted."), "the confirm says nothing is posted");
 });
+
+test("the campaign card has a platform check toggle per platform, between Use PhonePoster and Phone sound", () => {
+  const pp = card.indexOf("data-cp-pp=");
+  const plat = card.indexOf("data-cp-ppp=");
+  const sound = card.indexOf("data-cp-ps=");
+  assert.ok(pp >= 0 && plat > pp && sound > plat, "Use PhonePoster, then the platform toggles, then Phone sound");
+  assert.ok(card.includes("CP_PP_PLATFORMS.map("), "one toggle for each platform");
+  assert.ok(card.includes("${icon(p)}"), "each shows the platform's icon");
+  assert.ok(card.includes("(c.phonePlatforms || []).includes(p)"), "ticked for the platforms the campaign hands to the phone");
+  assert.ok(card.includes("(c.phonePlatformsSupported || []).includes(p)"), "and enabled only where PhonePoster can post");
+  assert.match(html, /const CP_PP_PLATFORMS = \["tiktok", "instagram", "facebook", "x", "youtube"\];/);
+});
+
+test("ticking a platform saves the campaign's ticked platforms through their route", () => {
+  assert.ok(html.includes("t.dataset.cpPpp"), "the change handler reads the toggles");
+  assert.ok(html.includes("`/api/campaigns/${id}/phone-platforms`"), "and calls the route");
+  assert.ok(html.includes('input[data-cp-ppp="${id}"]:checked'), "sending every ticked toggle of that campaign");
+  assert.ok(html.includes(".cp-pp-platforms"), "the toggles have their style");
+});

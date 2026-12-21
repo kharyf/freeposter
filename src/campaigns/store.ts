@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import type { Store } from "../db.ts";
 import { DEFAULT_DRIVE_SLUG, ExternalStore } from "../resources/external.ts";
 import { mentionedTags } from "../resources/use.ts";
-import type { DriveFileRecord } from "../types.ts";
+import type { DriveFileRecord, Platform } from "../types.ts";
 import { retimeRows } from "./retime.ts";
 import { compileRows, isLemo, migrateRow, ROW_ID_PREF, ROW_IDS_MIGRATED_PREF, ROW_INSTRUCTION_BASE, type Row } from "./rows.ts";
 import type { CompiledCampaign } from "./spec.ts";
@@ -125,8 +125,10 @@ export interface Campaign {
   /** the user's own instructions for the agent running Autorun on this campaign ("" for none) */
   autorunInstructions: string;
   accountSetId: number | null;
-  /** every post of this campaign goes through PhonePoster (the phone) instead of the platforms' APIs */
+  /** this campaign's posts to the phonePlatforms go through PhonePoster (the phone) instead of the platforms' APIs */
   usePhonePoster: boolean;
+  /** the platforms whose posts go through PhonePoster while usePhonePoster is on (TikTok until the user picks) */
+  phonePlatforms: Platform[];
   /** the title of a sound in the TikTok account's Favorites that PhonePoster adds on the phone ("" for none) */
   phoneSound: string;
   /** descriptions are written from the Autorun instructions when a video goes to review; only the user changes this */
@@ -185,7 +187,7 @@ const toType = (r: any): VideoType => ({ id: r.id, name: r.name, color: r.color,
 const toCampaign = (r: any): Campaign => ({
   id: r.id, name: r.name, rows: r.rows ? (JSON.parse(r.rows) as Record<string, unknown>[]).map(migrateRow) as unknown as Row[] : [], text: r.text, textSha: r.text_sha, compiled: r.compiled ? JSON.parse(r.compiled) : null,
   compiledSha: r.compiled_sha, confirmedAt: r.confirmed_at, enabled: Boolean(r.enabled), autorun: Boolean(r.autorun),
-  autorunInstructions: r.autorun_instructions ?? "", accountSetId: r.account_set_id, usePhonePoster: Boolean(r.use_phoneposter), phoneSound: r.phone_sound ?? "", overrideDescription: Boolean(r.override_description), defaultPostTimes: JSON.parse(r.default_post_times), dailyPostCap: r.daily_post_cap,
+  autorunInstructions: r.autorun_instructions ?? "", accountSetId: r.account_set_id, usePhonePoster: Boolean(r.use_phoneposter), phonePlatforms: JSON.parse(r.phone_platforms ?? '["tiktok"]'), phoneSound: r.phone_sound ?? "", overrideDescription: Boolean(r.override_description), defaultPostTimes: JSON.parse(r.default_post_times), dailyPostCap: r.daily_post_cap,
   createdAt: r.created_at, updatedAt: r.updated_at,
 });
 const toTask = (r: any): CampaignTask => ({
@@ -376,6 +378,8 @@ export class CampaignStore {
     }
     if (!campaignColumns.some((c) => c.name === "autorun_instructions")) store.db.exec("ALTER TABLE campaigns ADD COLUMN autorun_instructions TEXT NOT NULL DEFAULT ''");
     if (!campaignColumns.some((c) => c.name === "use_phoneposter")) store.db.exec("ALTER TABLE campaigns ADD COLUMN use_phoneposter INTEGER NOT NULL DEFAULT 0");
+    // TikTok: the only platform PhonePoster posted to before platforms could be picked, so Use PhonePoster keeps its meaning.
+    if (!campaignColumns.some((c) => c.name === "phone_platforms")) store.db.exec(`ALTER TABLE campaigns ADD COLUMN phone_platforms TEXT NOT NULL DEFAULT '["tiktok"]'`);
     if (!campaignColumns.some((c) => c.name === "phone_sound")) store.db.exec("ALTER TABLE campaigns ADD COLUMN phone_sound TEXT NOT NULL DEFAULT ''");
     if (!campaignColumns.some((c) => c.name === "override_description")) store.db.exec("ALTER TABLE campaigns ADD COLUMN override_description INTEGER NOT NULL DEFAULT 0");
     this.migrateLooks();
@@ -605,16 +609,21 @@ export class CampaignStore {
     this.db.prepare("UPDATE campaigns SET override_description = ?, updated_at = ? WHERE id = ?").run(on ? 1 : 0, Date.now(), id);
   }
 
+  setPhonePlatforms(id: number, platforms: Platform[]) {
+    this.db.prepare("UPDATE campaigns SET phone_platforms = ?, updated_at = ? WHERE id = ?").run(JSON.stringify(platforms), Date.now(), id);
+  }
+
   /**
-   * Whether this post goes through PhonePoster: its campaign has Use PhonePoster on. The campaign is
-   * the one whose task placed the post (the newest task holding it: a kept video's own task gets the
-   * post id too, after the post line that placed it).
+   * Whether this post goes through PhonePoster: its campaign has Use PhonePoster on, and, given a platform, ticks it
+   * (without one: Use PhonePoster alone). The campaign is the one whose task placed the post (the newest task holding
+   * it: a kept video's own task gets the post id too, after the post line that placed it).
    */
-  usesPhonePoster(postId: number): boolean {
+  usesPhonePoster(postId: number, platform?: Platform): boolean {
     const r = this.db.prepare(
-      `SELECT c.use_phoneposter AS on_ FROM campaign_tasks t JOIN campaigns c ON c.id = t.campaign_id WHERE t.post_id = ? ORDER BY t.id DESC LIMIT 1`,
-    ).get(postId) as { on_: number } | undefined;
-    return r?.on_ === 1;
+      `SELECT c.use_phoneposter AS on_, c.phone_platforms AS platforms FROM campaign_tasks t JOIN campaigns c ON c.id = t.campaign_id WHERE t.post_id = ? ORDER BY t.id DESC LIMIT 1`,
+    ).get(postId) as { on_: number; platforms: string } | undefined;
+    if (r?.on_ !== 1) return false;
+    return platform === undefined || (JSON.parse(r.platforms) as Platform[]).includes(platform);
   }
 
   /** The campaign that placed this post (the newest task holding it, as in usesPhonePoster), or null. */

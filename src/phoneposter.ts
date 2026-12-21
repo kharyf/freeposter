@@ -1,10 +1,14 @@
 // PhonePoster (the sibling CLI that posts by driving the apps on a USB-connected phone) as a posting backend:
-// a campaign with Use PhonePoster on hands every post to `phoneposter post … --json` and reads its one-line answer.
+// a campaign with Use PhonePoster on hands its posts to the platforms it ticks to `phoneposter post … --json` and reads its
+// one-line answer.
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { codeDir, config } from "./config.ts";
 import type { Platform } from "./types.ts";
+
+/** The platforms PhonePoster can post to (a campaign ticks which of them go through the phone). */
+export const PHONE_PLATFORMS: readonly Platform[] = ["tiktok", "instagram"];
 
 export type PhonePosterExec = (cmd: string, args: string[], opts: { cwd: string; timeoutMs: number }) =>
   Promise<{ code: number | null; stdout: string; stderr: string; timedOut: boolean }>;

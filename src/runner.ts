@@ -35,10 +35,11 @@ export class Runner {
   /** called once a job is published (the metrics poller schedules its first look) */
   onPublished: (jobId: number) => void = () => {};
   /**
-   * PhonePoster (posting through the phone): `uses` says whether a post's campaign has Use PhonePoster on, `post`
-   * runs PhonePoster for one post. Null: every post goes through the platforms' APIs.
+   * PhonePoster (posting through the phone): `uses` says whether a post's campaign hands this platform's posts to
+   * PhonePoster (Use PhonePoster on, with the platform ticked), `post` runs PhonePoster for one post. Null: every post
+   * goes through the platforms' APIs.
    */
-  phonePoster: { uses: (postId: number) => boolean; post: (r: PhonePosterRequest) => Promise<PhonePosterResult> } | null = null;
+  phonePoster: { uses: (postId: number, platform: Platform) => boolean; post: (r: PhonePosterRequest) => Promise<PhonePosterResult> } | null = null;
   /** One phone posts one video at a time, whatever the platform. */
   phoneBusy = false;
 
@@ -90,11 +91,11 @@ export class Runner {
   /**
    * Whether a job posts through PhonePoster: one PhonePoster has already tried always does (its ref is in its
    * progress, so a toggle switched off since can't send it to the API too); one not started yet does when its
-   * post's campaign has Use PhonePoster on now.
+   * post's campaign hands its platform to PhonePoster now.
    */
-  isPhoneJob(job: Pick<Job, "postId" | "progress">): boolean {
+  isPhoneJob(job: Pick<Job, "postId" | "progress" | "platform">): boolean {
     if (typeof job.progress.phoneposter === "string") return true;
-    return Object.keys(job.progress).length === 0 && Boolean(this.phonePoster?.uses(job.postId));
+    return Object.keys(job.progress).length === 0 && Boolean(this.phonePoster?.uses(job.postId, job.platform));
   }
 
   /** The due PhonePoster jobs, while the phone is busy (none otherwise). */
@@ -141,7 +142,7 @@ export class Runner {
 
       if (phone) return await this.runPhone(job, post, account, publisher);
       if (job.platform === "tiktok" && post.tiktok?.phoneSound) {
-        throw new FatalError(`this post's Phone sound (${post.tiktok.phoneSound}) is added on the phone; turn Use PhonePoster on for its campaign`);
+        throw new FatalError(`this post's Phone sound (${post.tiktok.phoneSound}) is added on the phone; turn Use PhonePoster on for its campaign, with TikTok ticked`);
       }
       if (post.photos) return await this.runPhotos(job, post, account, publisher);
 
@@ -209,11 +210,13 @@ export class Runner {
     const ref = `freeposter-job-${job.id}`;
     this.store.saveProgress(job.id, { phoneposter: ref });
     log(job, `posting through PhonePoster (${ref})`);
+    // A post's TikTok settings (its Phone sound, comments off) are TikTok's: other apps get neither.
+    const tiktok = job.platform === "tiktok";
     const r = await this.phonePoster.post({
-      files, sound: post.tiktok?.phoneSound, platform: job.platform, account: account.name, caption: post.caption,
+      files, sound: tiktok ? post.tiktok?.phoneSound : undefined, platform: job.platform, account: account.name, caption: post.caption,
       // Everyone: a campaign post's Only me is only there because the TikTok API demands it of posts FreePoster makes
       // on its own (nobody can choose another), and the phone doesn't post through that API.
-      visibility: "public", allowComments: !(post.tiktok?.disableComment ?? false), ref,
+      visibility: "public", allowComments: tiktok ? !(post.tiktok?.disableComment ?? false) : true, ref,
     });
     const said = r.error ? ` (${r.error})` : "";
     switch (r.outcome) {

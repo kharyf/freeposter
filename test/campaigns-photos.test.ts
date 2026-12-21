@@ -334,7 +334,7 @@ async function phoneSetup(o: { usePhonePoster: boolean } = { usePhonePoster: tru
   const id = s.campaign({ photoStyle: s.style.id, sec: 7, sound: "pop", instructions: "flowers" });
   s.cs.setPhoneSound(id, "Mackenzie");
   s.cs.setUsePhonePoster(id, o.usePhonePoster);
-  return s;
+  return { ...s, id };
 }
 
 test("a phone sound replaces the row's sound: the slideshow posts as photos carrying it", async () => {
@@ -363,6 +363,26 @@ test("a phone sound needs Use PhonePoster", async () => {
   const t = s.only();
   assert.equal(t.state, "failed");
   assert.match(t.error!, /Phone sound \(Mackenzie\) is added by PhonePoster: turn Use PhonePoster on, or clear the Phone sound/);
+});
+
+test("a phone sound needs TikTok ticked under Use PhonePoster", async () => {
+  const s = await phoneSetup();
+  s.cs.setPhonePlatforms(s.id, ["instagram"]);
+  await s.tick();
+  await s.tick();
+  const t = s.only();
+  assert.equal(t.state, "failed");
+  assert.match(t.error!, /Phone sound \(Mackenzie\) is added by PhonePoster on TikTok: tick TikTok under Use PhonePoster, or clear the Phone sound/);
+});
+
+test("photos skip R2 hosting only when every platform that pulls them by URL goes through the phone", async () => {
+  const s = await phoneSetup();
+  s.store.upsertAccount(account("instagram"));
+  await s.tick();
+  await s.tick();
+  await s.reviews.tick();
+  const t = s.only();
+  assert.match(t.error ?? s.reviews.reviews.get(s.cs.task(t.id)!.reviewId!)?.error ?? "", /photo hosting \(R2\)/, "Instagram still pulls the photos from R2");
 });
 
 test("a redo of a phone-sound slideshow keeps the sound", async () => {
