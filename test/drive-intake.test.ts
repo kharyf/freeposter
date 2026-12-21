@@ -1119,3 +1119,41 @@ test("resume corrects a held tagged-folder file recorded under the default set",
   assert.equal(s.store.driveFile("f1")!.choice!.setId, h.set.id);
   assert.equal(s.store.driveFile("f1")!.state, "held");
 });
+
+// ---- a campaign's post line takes Drive files only from its source folders ----
+
+test("a post line of a campaign tagging a folder doesn't take a same-named held file from the FreePoster folder", async () => {
+  const s = setup();
+  s.clock.now = morning();
+  folder(s, "vanticoutputs");
+  const home = folder(s, "defaultgoogledrive");
+  const h = vanticCampaign(s, "InvestF1H1");
+  s.store.upsertDriveFile("home1", { name: "InvestF1H1_RAW.mp4", state: "held", size: 1, uploadedAt: s.clock.now, externalId: home, sourcePath: clip, sha256: "x", caption: "Hi",
+    choice: { name: "InvestF1H1", styleId: null, setId: 1, raw: true, latest: s.clock.now } });
+  await h.tick();
+  assert.equal((h.task().choices as { driveId?: string }).driveId, undefined, "not from the FreePoster folder");
+  assert.equal(s.store.driveFile("home1")!.state, "held");
+});
+
+test("a post line takes the held file from its tagged folder", async () => {
+  const s = setup();
+  s.clock.now = morning();
+  const vantic = folder(s, "vanticoutputs");
+  const h = vanticCampaign(s, "InvestF1H1");
+  s.store.upsertDriveFile("v1", { name: "InvestF1H1_RAW.mp4", state: "held", size: 1, uploadedAt: s.clock.now, externalId: vantic, sourcePath: clip, sha256: "x", caption: "Hi",
+    heldBy: h.id, choice: { name: "InvestF1H1", styleId: null, setId: h.set.id, raw: true, latest: s.clock.now } });
+  await h.tick();
+  assert.equal((h.task().choices as { driveId?: string }).driveId, "v1");
+});
+
+test("a FreePoster-folder file going out by its filename doesn't make a tagging campaign's post line missed", async () => {
+  const s = setup();
+  s.clock.now = morning();
+  folder(s, "vanticoutputs");
+  const home = folder(s, "defaultgoogledrive");
+  const h = vanticCampaign(s, "InvestF1H1");
+  s.store.upsertDriveFile("home1", { name: "InvestF1H1.mp4", state: "reviewing", size: 1, uploadedAt: s.clock.now, externalId: home,
+    choice: { name: "InvestF1H1", styleId: "basic", setId: 1, raw: false, latest: s.clock.now } });
+  await h.tick();
+  assert.notEqual(h.task().state, "missed", h.task().error ?? "");
+});

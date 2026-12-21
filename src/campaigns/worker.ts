@@ -67,7 +67,7 @@ import { END_CARD_SEC } from "../edit/gameplay/render.ts";
 import { allowedVoices, pickVoice } from "../edit/gameplay/voices.ts";
 import { PURE_GAMEPLAY_ID, type EditSettings, type ResourceUse } from "../edit/settings.ts";
 import { DAYS, type MakeInstruction, type Pick as ValuePick, type PostInstruction } from "./spec.ts";
-import { CampaignStore, campaignTaskFor, driveFileTaken, mayPostUnseen, postNames, type Campaign, type CampaignTask, type LibraryEntry, type LibraryKind, type TaskState } from "./store.ts";
+import { CampaignStore, campaignTaskFor, driveFileTaken, fromSourceFolder, mayPostUnseen, postNames, type Campaign, type CampaignTask, type LibraryEntry, type LibraryKind, type TaskState } from "./store.ts";
 
 /** What the worker needs of the production worker (a stand-in in tests). */
 export interface Productions {
@@ -1579,13 +1579,16 @@ export class CampaignWorker {
   }
 
   /**
-   * A post line's held Drive file (the newest uploaded that no task has taken and the user hasn't released; taking it is recorded at once, as
+   * A post line's held Drive file from one of its campaign's source folders (its tagged folders, else the FreePoster
+   * folder): the newest uploaded that no task has taken and the user hasn't released; taking it is recorded at once, as
    * this task's driveId): its own edit goes to review (the line's style can't pick another: intake makes one edit),
    * or, for a _RAW file, the file itself. True when one was taken.
    */
   private takeDriveFile(t: CampaignTask, name: string): boolean {
+    const campaign = this.campaigns.campaign(t.campaignId);
+    if (!campaign) return false;
     const f = this.store.driveFilesIn(["held"])
-      .filter((d) => (d.choice?.name ?? "").toLowerCase() === name && !d.releasedAt && !driveFileTaken(this.store, d.driveId))
+      .filter((d) => (d.choice?.name ?? "").toLowerCase() === name && !d.releasedAt && fromSourceFolder(this.store, campaign, d.externalId) && !driveFileTaken(this.store, d.driveId))
       .sort((a, b) => (b.uploadedAt ?? b.createdAt) - (a.uploadedAt ?? a.createdAt))[0];
     if (!f) return false;
     this.setChoices(t.id, { driveId: f.driveId, style: f.choice?.styleId ?? null });
@@ -1605,13 +1608,15 @@ export class CampaignWorker {
   /**
    * A Drive file by this name, uploaded in the week up to the line's day, already going out (or gone out) by its own
    * filename: it reached review or has a post (scheduled, posting, posted or partly posted: a Drive file stays
-   * "scheduled" while its post goes out). Not one a campaign task posted.
+   * "scheduled" while its post goes out). Not one a campaign task posted, nor one from outside the campaign's source folders.
    */
   private scheduledByFilename(t: CampaignTask, name: string): boolean {
+    const campaign = this.campaigns.campaign(t.campaignId);
+    if (!campaign) return false;
     const from = localAt(addDays(t.date, -(KEPT_WINDOW_DAYS - 1)), "00:00");
     const rows = this.store.db.prepare("SELECT drive_id FROM drive_files WHERE state IN ('reviewing', 'scheduled') OR post_id IS NOT NULL").all() as { drive_id: string }[];
     return rows.map((r) => this.store.driveFile(r.drive_id)!).some((d) =>
-      (d.choice?.name ?? "").toLowerCase() === name && (d.uploadedAt ?? d.createdAt) >= from && !driveFileTaken(this.store, d.driveId));
+      (d.choice?.name ?? "").toLowerCase() === name && (d.uploadedAt ?? d.createdAt) >= from && fromSourceFolder(this.store, campaign, d.externalId) && !driveFileTaken(this.store, d.driveId));
   }
 
   // ---- failures and notifications ----
