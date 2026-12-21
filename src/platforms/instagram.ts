@@ -89,8 +89,9 @@ async function publishReel(ctx: PublishContext): Promise<{ url: string }> {
   const token = account.accessToken;
   const userId = account.externalId;
   const auth = { authorization: `OAuth ${token}` };
+  // A link (video_url) container has no video_status: Instagram refuses the field for it (subcode 2207065).
   const containerStatus = () =>
-    requestJson(`${graph()}/${progress.containerId}?fields=status_code,status,video_status`, { headers: auth });
+    requestJson(`${graph()}/${progress.containerId}?fields=status_code,status${progress.viaUrl ? "" : ",video_status"}`, { headers: auth });
 
   // On a retry, check the container before sending bytes: it may have expired, failed, or
   // already received the whole file (an upload whose response was lost). Uploading to a

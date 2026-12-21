@@ -347,6 +347,13 @@ function hosted(c: PublishContext) {
   return { puts, removed };
 }
 
+/** A link (video_url) container's status, as Instagram answers it: asking for video_status is refused (subcode 2207065). */
+function linkStatus(body: object) {
+  return (url: string) => url.includes("video_status")
+    ? new Response(JSON.stringify({ error: { message: "Invalid parameter", code: 100, type: "OAuthException", error_subcode: 2207065, is_transient: false, error_user_msg: "video_status is not a valid parameter for the media type, ." } }), { status: 400 })
+    : json(body);
+}
+
 /** Container creation answers c1 (resumable) the first time and c2 after. */
 function containers() {
   let n = 0;
@@ -358,7 +365,7 @@ test("Instagram: rupload ProcessingFailedError falls back to a link container in
     ["POST https://graph.facebook.com/v24.0/instagram-1/media_publish", () => json({ id: "ig-media-7" })],
     ["POST https://graph.facebook.com/v24.0/instagram-1/media", containers()],
     ["POST https://rupload.facebook.com/ig-api-upload/v24.0/c1", () => new Response(REFUSED, { status: 400 })],
-    ["GET https://graph.facebook.com/v24.0/c2?", () => json({ status_code: "FINISHED" })],
+    ["GET https://graph.facebook.com/v24.0/c2?", linkStatus({ status_code: "FINISHED" })],
     ["GET https://graph.facebook.com/v24.0/ig-media-7", () => json({ permalink: "https://www.instagram.com/reel/STU/" })],
   ]));
   try {
@@ -391,7 +398,7 @@ test("Instagram: a retry on an errored upload goes by link", async () => {
     ["GET https://graph.facebook.com/v24.0/old?", () => json(ERRORED_UPLOAD)],
     ["POST https://graph.facebook.com/v24.0/instagram-1/media_publish", () => json({ id: "ig-media-8" })],
     ["POST https://graph.facebook.com/v24.0/instagram-1/media", () => json({ id: "c2" })],
-    ["GET https://graph.facebook.com/v24.0/c2?", () => json({ status_code: "FINISHED" })],
+    ["GET https://graph.facebook.com/v24.0/c2?", linkStatus({ status_code: "FINISHED" })],
     ["GET https://graph.facebook.com/v24.0/ig-media-8", () => json({ permalink: "https://www.instagram.com/reel/VWX/" })],
   ]));
   try {
@@ -442,7 +449,7 @@ test("Instagram: a link retry reuses the hosted video", async () => {
   const m = mockFetch(route([
     ["POST https://graph.facebook.com/v24.0/instagram-1/media_publish", () => json({ id: "ig-media-9" })],
     ["POST https://graph.facebook.com/v24.0/instagram-1/media", () => json({ id: "c2" })],
-    ["GET https://graph.facebook.com/v24.0/c2?", () => json({ status_code: "FINISHED" })],
+    ["GET https://graph.facebook.com/v24.0/c2?", linkStatus({ status_code: "FINISHED" })],
     ["GET https://graph.facebook.com/v24.0/ig-media-9", () => json({ permalink: "https://www.instagram.com/reel/YZA/" })],
   ]));
   try {
@@ -461,7 +468,7 @@ test("Instagram: a link retry reuses the hosted video", async () => {
 
 test("Instagram: link container error removes the hosted video", async () => {
   const m = mockFetch(route([
-    ["GET https://graph.facebook.com/v24.0/c2?", () => json({ status_code: "ERROR", status: "Error: 2207076" })],
+    ["GET https://graph.facebook.com/v24.0/c2?", linkStatus({ status_code: "ERROR", status: "Error: 2207076" })],
   ]));
   try {
     const { c, saves } = ctx("instagram", { viaUrl: true, videoKey: "freeposter/k/video.mp4", videoUrl: "https://media.example.com/freeposter/k/video.mp4", containerId: "c2", uploaded: true });
@@ -469,6 +476,24 @@ test("Instagram: link container error removes the hosted video", async () => {
     await assert.rejects(instagram.publish(c), /could not process the video: Error: 2207076/);
     assert.deepEqual(removed, ["freeposter/k/video.mp4"]);
     assert.deepEqual(saves.at(-1), {});
+  } finally {
+    m.restore();
+  }
+});
+
+test("Instagram: a link container's status is read without video_status", async () => {
+  const m = mockFetch(route([
+    ["POST https://graph.facebook.com/v24.0/instagram-1/media_publish", () => json({ id: "ig-media-10" })],
+    ["GET https://graph.facebook.com/v24.0/c2?", linkStatus({ status_code: "FINISHED" })],
+    ["GET https://graph.facebook.com/v24.0/ig-media-10", () => json({ permalink: "https://www.instagram.com/reel/BCD/" })],
+  ]));
+  try {
+    const { c } = ctx("instagram", { viaUrl: true, videoKey: "freeposter/k/video.mp4", videoUrl: "https://media.example.com/freeposter/k/video.mp4", containerId: "c2", uploaded: true });
+    hosted(c);
+    const r = await instagram.publish(c);
+    assert.equal(r.url, "https://www.instagram.com/reel/BCD/");
+    const statusCall = m.calls.find((k) => k.url.startsWith("https://graph.facebook.com/v24.0/c2?"))!;
+    assert.equal(new URL(statusCall.url).searchParams.get("fields"), "status_code,status");
   } finally {
     m.restore();
   }
