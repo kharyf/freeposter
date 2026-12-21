@@ -1,7 +1,8 @@
 import "./isolated-home.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { CampaignStore, confirmedForText, heldNames } from "../src/campaigns/store.ts";
+import { CampaignStore, confirmedForText, heldNames, holderFor, sourceFolders, taggedFolders } from "../src/campaigns/store.ts";
+import { ExternalStore } from "../src/resources/external.ts";
 import { DAYS, type CompiledCampaign } from "../src/campaigns/spec.ts";
 import { compileRows, ROW_ID_PREF, ROW_IDS_MIGRATED_PREF, ROW_INSTRUCTION_BASE, rowIdHex, type Row } from "../src/campaigns/rows.ts";
 import { newStore } from "./helpers.ts";
@@ -261,4 +262,86 @@ test("a campaign's Override Description is off by default and survives a reload"
   assert.equal(new CampaignStore(store).campaign(id)!.overrideDescription, true);
   cs.setOverrideDescription(id, false);
   assert.equal(new CampaignStore(store).campaign(id)!.overrideDescription, false);
+});
+
+// ---- which Drive folders a campaign takes files from (user, 2026-12-20) ----
+
+/** A store with the FreePoster folder (@defaultgoogledrive) and @vanticoutputs, and a campaign posting InvestF1H1 on Monday. */
+function folders() {
+  const store = newStore();
+  const ext = new ExternalStore(store);
+  const add = (slug: string, type: "folder" | "image" = "folder") => {
+    const r = ext.add({ type, slug, link: type === "folder" ? `https://drive.google.com/drive/folders/${slug}0123456789` : `https://example.com/${slug}.jpg` });
+    assert.ok(typeof r !== "string", String(r));
+    return r.id;
+  };
+  const defaultId = add("defaultgoogledrive");
+  const vantic = add("vanticoutputs");
+  const cs = new CampaignStore(store);
+  const line = (name: string) => ({ kind: "post" as const, name, at: "09:32", style: null, types: [], source: `post ${name}` });
+  const camp = (instructions: string, name = "InvestF1H1") => {
+    const id = mk(cs);
+    cs.confirm(id, { ...compiled(), days: { ...compiled().days, mon: [line(name)] } });
+    cs.setAutorunInstructions(id, instructions);
+    return id;
+  };
+  return { store, ext, cs, add, defaultId, vantic, camp };
+}
+
+test("a campaign tagging @vanticoutputs holds only files from that folder", () => {
+  const { store, defaultId, vantic, camp } = folders();
+  const id = camp("Post 10 videos a day from the @vanticoutputs folder.");
+  assert.equal(holderFor(store, "InvestF1H1", vantic)?.id, id);
+  assert.equal(holderFor(store, "investf1h1", vantic)?.id, id, "names match ignoring case");
+  assert.equal(holderFor(store, "InvestF1H1", defaultId), undefined, "not from the FreePoster folder");
+  assert.equal(holderFor(store, "InvestF1H1", null), undefined);
+  assert.equal(holderFor(store, "InvestF9H9", vantic), undefined, "no post line names it");
+});
+
+test("a campaign tagging no folder holds files from the FreePoster folder, including ones with no folder recorded", () => {
+  const { store, defaultId, vantic, camp } = folders();
+  const id = camp("");
+  assert.equal(holderFor(store, "InvestF1H1", defaultId)?.id, id);
+  assert.equal(holderFor(store, "InvestF1H1", null)?.id, id);
+  assert.equal(holderFor(store, "InvestF1H1", undefined)?.id, id);
+  assert.equal(holderFor(store, "InvestF1H1", vantic), undefined);
+});
+
+test("a campaign tagging two folders holds from both", () => {
+  const { store, add, vantic, camp, cs } = folders();
+  const other = add("vanticextras");
+  const id = camp("Use @vanticoutputs and @vanticextras.");
+  assert.equal(holderFor(store, "InvestF1H1", vantic)?.id, id);
+  assert.equal(holderFor(store, "InvestF1H1", other)?.id, id);
+  assert.deepEqual(taggedFolders(store, cs.campaign(id)!).map((f) => f.slug), ["vanticoutputs", "vanticextras"]);
+  assert.deepEqual(sourceFolders(store, cs.campaign(id)!), [vantic, other]);
+});
+
+test("a stopped campaign still holds files from its tagged folder, but not from the FreePoster folder", () => {
+  const { store, cs, defaultId, vantic, camp } = folders();
+  const tagged = camp("from @vanticoutputs");
+  const plain = camp("", "Gatekeeping");
+  cs.setEnabled(tagged, false);
+  cs.setEnabled(plain, false);
+  assert.equal(holderFor(store, "InvestF1H1", vantic)?.id, tagged);
+  assert.equal(holderFor(store, "Gatekeeping", defaultId), undefined);
+});
+
+test("the lowest campaign id wins when two campaigns hold the same name from one folder", () => {
+  const { store, vantic, camp } = folders();
+  const first = camp("from @vanticoutputs");
+  camp("also from @vanticoutputs");
+  assert.equal(holderFor(store, "InvestF1H1", vantic)?.id, first);
+});
+
+test("a deleted folder row or a non-folder slug doesn't count as a tag", () => {
+  const { store, ext, add, cs, defaultId, vantic, camp } = folders();
+  add("vanticlogo", "image");
+  const id = camp("Use @vanticlogo on screen.");
+  assert.deepEqual(taggedFolders(store, cs.campaign(id)!), []);
+  assert.deepEqual(sourceFolders(store, cs.campaign(id)!), [defaultId], "no folder tags: the FreePoster folder");
+  const gone = camp("from @vanticoutputs", "Other");
+  ext.remove(vantic);
+  assert.deepEqual(taggedFolders(store, cs.campaign(gone)!), []);
+  assert.equal(holderFor(store, "Other", vantic), undefined);
 });

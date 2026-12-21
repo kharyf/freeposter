@@ -2,6 +2,8 @@
 // the daily tasks they materialize, rule firings and the Autorun audit log.
 import { createHash } from "node:crypto";
 import type { Store } from "../db.ts";
+import { DEFAULT_DRIVE_SLUG, ExternalStore } from "../resources/external.ts";
+import { mentionedTags } from "../resources/use.ts";
 import type { DriveFileRecord } from "../types.ts";
 import { retimeRows } from "./retime.ts";
 import { compileRows, isLemo, migrateRow, ROW_ID_PREF, ROW_IDS_MIGRATED_PREF, ROW_INSTRUCTION_BASE, type Row } from "./rows.ts";
@@ -253,6 +255,55 @@ export function campaignTaskFor(store: Store, kind: "production" | "edit", id: n
 export const postNames = (c: Campaign): string[] =>
   c.compiled ? Object.values(c.compiled.days).flatMap((lines) => (lines ?? []).flatMap((ins) => (ins.kind === "post" ? [ins.name.toLowerCase()] : []))) : [];
 
+// ---- which Drive folders a campaign takes files from (user, 2026-12-20) ----
+// The FreePoster folder (External Resources @defaultgoogledrive) is the default set's. Any other folder is watched only
+// for the campaigns that tag it: a campaign tags a folder by its @slug in the Autorun instructions (Autorun on or
+// off), and then takes Drive files only from its tagged folders. A campaign tagging none takes them from the
+// FreePoster folder.
+
+/** The live FreePoster folder row's id, or null when there is none. */
+export function defaultFolderId(store: Store): number | null {
+  return new ExternalStore(store).bySlug(DEFAULT_DRIVE_SLUG)?.id ?? null;
+}
+
+/** Whether a Drive file from this folder row is the FreePoster folder's (a file with no folder recorded is). */
+export function isDefaultFolder(store: Store, externalId: number | null | undefined): boolean {
+  return externalId == null || externalId === defaultFolderId(store);
+}
+
+/** The live Drive folder rows whose @slug the campaign's Autorun instructions mention, in the order mentioned. */
+export function taggedFolders(store: Store, c: Campaign): { id: number; slug: string }[] {
+  const folders = new ExternalStore(store).list().filter((r) => r.type === "folder");
+  return mentionedTags(c.autorunInstructions).flatMap((tag) => folders.filter((f) => f.slug === tag).map((f) => ({ id: f.id, slug: f.slug })));
+}
+
+/** The folder rows a campaign takes Drive files from: its tagged folders, else the FreePoster folder (null: none exists). */
+export function sourceFolders(store: Store, c: Campaign): (number | null)[] {
+  const tagged = taggedFolders(store, c);
+  return tagged.length ? tagged.map((f) => f.id) : [defaultFolderId(store)];
+}
+
+/** Whether a Drive file from this folder row is one the campaign may take. */
+export function fromSourceFolder(store: Store, c: Campaign, externalId: number | null | undefined): boolean {
+  const tagged = taggedFolders(store, c);
+  if (!tagged.length) return isDefaultFolder(store, externalId);
+  return externalId != null && tagged.some((f) => f.id === externalId);
+}
+
+/**
+ * The campaign a Drive file named `name` from this folder row is held for: the first by id whose source folders
+ * include the folder and whose last confirmed schedule's post lines name it. For the FreePoster folder only an
+ * enabled campaign holds; a tagged folder's file is held even while its campaign is stopped, since it never posts
+ * by its filename.
+ */
+export function holderFor(store: Store, name: string, externalId: number | null | undefined): Campaign | undefined {
+  if (!ready.has(store)) { store.db.exec(SCHEMA); ready.add(store); }
+  const n = name.toLowerCase();
+  const fromDefault = isDefaultFolder(store, externalId);
+  return store.db.prepare("SELECT * FROM campaigns ORDER BY id").all().map(toCampaign)
+    .find((c) => (c.enabled || !fromDefault) && postNames(c).includes(n) && fromSourceFolder(store, c, externalId));
+}
+
 /**
  * The Drive names (the `{name}` part, lowercased) the "post" lines of every enabled campaign's last confirmed
  * schedule mention, each with the first such campaign. Drive intake holds a new file with one of these names for its
@@ -279,7 +330,7 @@ export function holderOf(store: Store, f: DriveFileRecord): Campaign | undefined
   if (f.heldBy != null) return all.find((c) => c.id === f.heldBy);
   const noted = /^held by campaign (.+)$/.exec(f.note ?? "")?.[1];
   const name = (f.choice?.name ?? "").toLowerCase();
-  return all.find((c) => c.name === noted) ?? all.find((c) => postNames(c).includes(name));
+  return all.find((c) => c.name === noted) ?? all.find((c) => postNames(c).includes(name) && fromSourceFolder(store, c, f.externalId));
 }
 
 /**
