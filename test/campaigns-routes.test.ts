@@ -507,3 +507,17 @@ test("Autorun Instructions and rows refuse an @tag that names no resource", asyn
   assert.equal(rows.statusCode, 400);
   assert.match(JSON.stringify(rows.json()), /no resource tagged @nope/);
 });
+
+test("campaigns: the Override Description switch", async () => {
+  const { send, cs, campaignId } = setup();
+  const listed = (await send("GET", "/api/campaigns")).json().campaigns.find((x: any) => x.id === campaignId);
+  assert.equal(listed.overrideDescription, false, "off until the user ticks it");
+  let res = await send("PUT", `/api/campaigns/${campaignId}/override-description`, { on: true });
+  assert.equal(res.statusCode, 200, res.body);
+  assert.equal(res.json().overrideDescription, true);
+  assert.equal(cs.campaign(campaignId)!.overrideDescription, true);
+  res = await send("PUT", `/api/campaigns/${campaignId}/override-description`, { on: "yes" });
+  assert.equal(res.statusCode, 400);
+  assert.match(res.json().error, /on must be true or false/);
+  assert.equal((await send("PUT", "/api/campaigns/999/override-description", { on: true })).statusCode, 404);
+});

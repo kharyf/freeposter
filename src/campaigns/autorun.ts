@@ -50,6 +50,8 @@ const FORBIDDEN: Record<string, string> = {
   url: "an agent can't change CTA URLs",
   enabled: "an agent can't start or stop a campaign",
   dailyPostCap: "an agent can't change the daily post cap",
+  overrideDescription: "an agent can't change Override Description; only the user can",
+  override_description: "an agent can't change Override Description; only the user can",
   text: "campaigns are a table now: send rows (get_campaign shows them)",
   compiled: "campaigns are a table now: send rows (get_campaign shows them); the schedule is made from them",
 };

@@ -12,4 +12,6 @@ export const campaignBrief = (cs: CampaignStore, c: Campaign) => ({
   use_phoneposter: c.usePhonePoster,
   /** the Favorites sound PhonePoster adds on the phone ("" for none); only the user changes this */
   phone_sound: c.phoneSound,
+  /** descriptions are written from the Autorun instructions; only the user changes this */
+  override_description: c.overrideDescription,
 });

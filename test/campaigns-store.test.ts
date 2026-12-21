@@ -251,3 +251,14 @@ test("recentSubjects returns the campaign's subjects newest first, at most limit
   assert.deepEqual(cs.recentSubjects(id, 50), ["white peonies", "a lemon tart", "red roses"]);
   assert.deepEqual(cs.recentSubjects(id, 2), ["white peonies", "a lemon tart"]);
 });
+
+test("a campaign's Override Description is off by default and survives a reload", () => {
+  const store = newStore();
+  const cs = new CampaignStore(store);
+  const id = mk(cs);
+  assert.equal(cs.campaign(id)!.overrideDescription, false);
+  cs.setOverrideDescription(id, true);
+  assert.equal(new CampaignStore(store).campaign(id)!.overrideDescription, true);
+  cs.setOverrideDescription(id, false);
+  assert.equal(new CampaignStore(store).campaign(id)!.overrideDescription, false);
+});

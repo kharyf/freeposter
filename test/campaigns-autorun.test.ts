@@ -324,3 +324,13 @@ test("Autorun can't switch a CTA to None the campaign doesn't use, but can set h
   assert.equal(noneHook.ok, true, noneHook.ok ? "" : s.problems(noneHook));
   assert.deepEqual(s.cs.campaign(s.id)!.rows![0].hook, { pick: "none" });
 });
+
+test("an agent can't switch Override Description", async () => {
+  const s = setup();
+  for (const bad of [{ overrideDescription: true }, { override_description: true }]) {
+    const r = await s.change(bad as never);
+    assert.equal(r.ok, false, JSON.stringify(bad));
+    assert.match(s.problems(r), /Override Description/);
+  }
+  assert.equal(s.cs.campaign(s.id)!.overrideDescription, false);
+});
