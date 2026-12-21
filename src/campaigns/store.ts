@@ -290,9 +290,17 @@ export function fromSourceFolder(store: Store, c: Campaign, externalId: number |
   return externalId != null && tagged.some((f) => f.id === externalId);
 }
 
+/** The campaigns whose Autorun instructions tag this folder row, by id. */
+export function taggingCampaigns(store: Store, externalId: number): Campaign[] {
+  if (!ready.has(store)) { store.db.exec(SCHEMA); ready.add(store); }
+  return store.db.prepare("SELECT * FROM campaigns ORDER BY id").all().map(toCampaign)
+    .filter((c) => taggedFolders(store, c).some((f) => f.id === externalId));
+}
+
 /**
  * The campaign a Drive file named `name` from this folder row is held for: the first by id whose source folders
- * include the folder and whose last confirmed schedule's post lines name it. For the FreePoster folder only an
+ * include the folder and whose last confirmed schedule's post lines name it (a campaign paused for an edit holds by
+ * the schedule it last confirmed), so it's never also posted by its filename. For the FreePoster folder only an
  * enabled campaign holds; a tagged folder's file is held even while its campaign is stopped, since it never posts
  * by its filename.
  */
@@ -302,22 +310,6 @@ export function holderFor(store: Store, name: string, externalId: number | null 
   const fromDefault = isDefaultFolder(store, externalId);
   return store.db.prepare("SELECT * FROM campaigns ORDER BY id").all().map(toCampaign)
     .find((c) => (c.enabled || !fromDefault) && postNames(c).includes(n) && fromSourceFolder(store, c, externalId));
-}
-
-/**
- * The Drive names (the `{name}` part, lowercased) the "post" lines of every enabled campaign's last confirmed
- * schedule mention, each with the first such campaign. Drive intake holds a new file with one of these names for its
- * campaign, so it's never also posted by its filename. A campaign paused for an edit (its text not confirmed yet)
- * still holds by the schedule it last confirmed.
- */
-export function heldBy(store: Store): Map<string, { id: number; name: string }> {
-  if (!ready.has(store)) { store.db.exec(SCHEMA); ready.add(store); }
-  const held = new Map<string, { id: number; name: string }>();
-  for (const c of store.db.prepare("SELECT * FROM campaigns ORDER BY id").all().map(toCampaign)) {
-    if (!c.enabled) continue;
-    for (const name of postNames(c)) if (!held.has(name)) held.set(name, { id: c.id, name: c.name });
-  }
-  return held;
 }
 
 /**
@@ -356,11 +348,6 @@ export function driveFileTaken(store: Store, driveId: string): boolean {
   if (!ready.has(store)) { store.db.exec(SCHEMA); ready.add(store); }
   // A task its changed row replaced gave the file back (to the remade task, or with a note when nothing will post it).
   return Boolean(store.db.prepare("SELECT 1 FROM campaign_tasks WHERE json_extract(choices, '$.driveId') = ? AND state <> 'replaced' LIMIT 1").get(driveId));
-}
-
-/** The lowercased `{name}`s new Drive files are held for (see heldBy). */
-export function heldNames(store: Store): Set<string> {
-  return new Set(heldBy(store).keys());
 }
 
 export class CampaignStore {

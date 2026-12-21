@@ -13,6 +13,7 @@ import { ReviewService } from "../src/review/service.ts";
 import { AnalyticsStore } from "../src/analytics/store.ts";
 import { DAYS, type CompiledCampaign, type PostInstruction } from "../src/campaigns/spec.ts";
 import { CampaignStore, releaseHeldFile } from "../src/campaigns/store.ts";
+import { ExternalStore } from "../src/resources/external.ts";
 import { CampaignWorker, dayKey, localAt } from "../src/campaigns/worker.ts";
 import { ProductionStore } from "../src/produce/store.ts";
 import { account, newStore, tmp, verticalSilent } from "./helpers.ts";
@@ -972,4 +973,149 @@ test("a post line whose Drive file already went out by its filename is missed, n
   assert.equal(h.task().state, "missed");
   assert.equal(h.task().error, "already scheduled by its filename");
   assert.equal(s.posts(), 1);
+});
+
+// ---- a folder other than the FreePoster folder posts only through the campaigns that tag it (user, 2026-12-20) ----
+
+/** An External Resources Drive folder row; returns its id. */
+function folder(s: ReturnType<typeof setup>, slug: string) {
+  const r = new ExternalStore(s.store).add({ type: "folder", slug, link: `https://drive.google.com/drive/folders/${slug}0123456789` });
+  assert.ok(typeof r !== "string", String(r));
+  return r.id;
+}
+
+/** A file the watcher found in a folder row, handed to the intake. */
+async function arrive(s: ReturnType<typeof setup>, name: string, externalId: number, id = "f1") {
+  s.store.upsertDriveFile(id, { name, state: "queued", size: 1, uploadedAt: s.clock.now, externalId });
+  await s.intake.handle(s.file(name, id));
+}
+
+/** A campaign posting `name` today that tags @vanticoutputs, posting to its own account set (Vantic: the x account). */
+function vanticCampaign(s: ReturnType<typeof setup>, name: string) {
+  const h = holdBy(s, name, "23:59", "Vantic");
+  h.cs.setAutorunInstructions(h.id, "Post 10 videos a day from the @vanticoutputs folder.");
+  const set = createAccountSet(s.store, "Vantic") as AccountSet;
+  placeInSet(s.store, set.id, [s.accts[0].id]);
+  h.cs.setAccountSet(h.id, set.id);
+  return { ...h, set };
+}
+
+test("a file in a tagged folder is held for its campaign, with the campaign's account set", async () => {
+  const s = setup();
+  s.clock.now = morning();
+  const vantic = folder(s, "vanticoutputs");
+  const h = vanticCampaign(s, "InvestF1H1");
+  await arrive(s, "InvestF1H1_RAW.mp4", vantic);
+  await s.intake.tick();
+  const f = s.store.driveFile("f1")!;
+  assert.equal(f.state, "held", f.note ?? "");
+  assert.equal(f.heldBy, h.id);
+  assert.equal(f.choice!.setId, h.set.id, "the campaign's set, not the default set");
+  assert.equal(s.posts(), 0);
+});
+
+test("a file in a tagged folder whose filename time has passed is held, not late", async () => {
+  const s = setup();
+  s.clock.now = morning();
+  const vantic = folder(s, "vanticoutputs");
+  vanticCampaign(s, "InvestF1H1");
+  await arrive(s, driveName("InvestF1H1", s.clock.now - 3 * 60 * MIN).replace(".mp4", "_RAW.mp4"), vantic);
+  await s.intake.tick();
+  assert.equal(s.store.driveFile("f1")!.state, "held", s.store.driveFile("f1")!.note ?? "");
+});
+
+test("a file in a folder no campaign tags is set aside, never downloaded or posted", async () => {
+  const s = setup();
+  s.clock.now = morning();
+  const other = folder(s, "otherfolder");
+  holdBy(s, "InvestF1H1"); // a campaign naming it, but tagging no folder: it takes from the FreePoster folder only
+  await arrive(s, "InvestF1H1_RAW.mp4", other);
+  await s.intake.tick();
+  const f = s.store.driveFile("f1")!;
+  assert.equal(f.state, "ignored");
+  assert.equal(f.note, "no campaign tags @otherfolder, so FreePoster doesn't post from it");
+  assert.equal(f.sourcePath, null, "it isn't downloaded");
+  assert.equal(s.posts(), 0);
+  assert.equal(s.reviews.reviews.recent().length, 0);
+});
+
+test("a file in a tagged folder that no row names is set aside", async () => {
+  const s = setup();
+  s.clock.now = morning();
+  const vantic = folder(s, "vanticoutputs");
+  vanticCampaign(s, "InvestF1H1");
+  await arrive(s, "Stray_RAW.mp4", vantic);
+  const f = s.store.driveFile("f1")!;
+  assert.equal(f.state, "ignored");
+  assert.equal(f.note, "no campaign that tags @vanticoutputs has a Drive row named Stray; files from @vanticoutputs only post through those campaigns");
+  assert.equal(f.sourcePath, null);
+  assert.equal(s.posts(), 0);
+});
+
+test("a file arriving in a tagged folder while its campaign is stopped is held", async () => {
+  const s = setup();
+  s.clock.now = morning();
+  const vantic = folder(s, "vanticoutputs");
+  const h = vanticCampaign(s, "InvestF1H1");
+  h.cs.setEnabled(h.id, false);
+  await arrive(s, "InvestF1H1_RAW.mp4", vantic);
+  await s.intake.tick();
+  assert.equal(s.store.driveFile("f1")!.state, "held", s.store.driveFile("f1")!.note ?? "");
+  assert.equal(s.posts(), 0);
+});
+
+test("a released tagged-folder file is set aside, not posted by its filename", async () => {
+  const s = setup();
+  s.clock.now = morning();
+  const vantic = folder(s, "vanticoutputs");
+  vanticCampaign(s, "InvestF1H1");
+  await arrive(s, "InvestF1H1_RAW.mp4", vantic);
+  await s.intake.tick();
+  assert.deepEqual(releaseHeldFile(s.store, "f1"), { ok: true });
+  await s.intake.tick();
+  await s.intake.tick();
+  const f = s.store.driveFile("f1")!;
+  assert.equal(f.state, "ignored");
+  assert.equal(f.note, "files from @vanticoutputs only post through the campaigns that tag it; nothing was posted");
+  assert.equal(s.posts(), 0);
+  assert.equal(s.reviews.reviews.recent().length, 0);
+});
+
+test("a tagged-folder file whose campaign is deleted is set aside", async () => {
+  const s = setup();
+  s.clock.now = morning();
+  const vantic = folder(s, "vanticoutputs");
+  const h = vanticCampaign(s, "InvestF1H1");
+  await arrive(s, "InvestF1H1_RAW.mp4", vantic);
+  await s.intake.tick();
+  s.store.db.prepare("DELETE FROM campaigns WHERE id = ?").run(h.id);
+  await s.intake.tick();
+  await s.intake.tick();
+  assert.equal(s.store.driveFile("f1")!.state, "ignored");
+  assert.equal(s.posts(), 0);
+});
+
+test("a FreePoster-folder file named by a campaign that tags another folder goes by its filename", async () => {
+  const s = setup();
+  s.clock.now = morning();
+  folder(s, "vanticoutputs");
+  const home = folder(s, "defaultgoogledrive");
+  vanticCampaign(s, "Gatekeeping");
+  await arrive(s, driveName("Gatekeeping", s.clock.now + 2 * 60 * MIN), home);
+  s.finishEdit("f1");
+  const r = await s.reviewOf();
+  assert.equal(r.requestedVia, "drive");
+  assert.equal(s.store.driveFile("f1")!.choice!.setId, 1, "the FreePoster folder posts to the default set");
+});
+
+test("resume corrects a held tagged-folder file recorded under the default set", async () => {
+  const s = setup();
+  s.clock.now = morning();
+  const vantic = folder(s, "vanticoutputs");
+  const h = vanticCampaign(s, "InvestF1H1");
+  s.store.upsertDriveFile("f1", { name: "InvestF1H1_RAW.mp4", state: "held", size: 1, externalId: vantic, heldBy: h.id, note: "held by campaign Vantic",
+    choice: { name: "InvestF1H1", styleId: null, setId: 1, raw: true, latest: s.clock.now } });
+  await s.intake.resume();
+  assert.equal(s.store.driveFile("f1")!.choice!.setId, h.set.id);
+  assert.equal(s.store.driveFile("f1")!.state, "held");
 });

@@ -14,9 +14,14 @@
 // disabled: it leaves the hold only when the user releases it (Campaigns tab) or the campaign is deleted, and then
 // goes on by its filename, never on another day than its filename's (after that day it is late). A file already
 // reviewing or scheduled when the campaign was confirmed is left be.
+// Only the FreePoster folder (External Resources @defaultgoogledrive) posts by filename, to the default set. A file
+// from any other folder posts only through a campaign that tags that folder (user, 2026-12-20): it is held for such a
+// campaign, with the campaign's account set, or set aside ("ignored") with a note. Released, or left without its
+// campaign, it is set aside too: never posted by its filename.
 import type { Readable } from "node:stream";
 import { accountSets, defaultSetId, defaultTikTok, setAccounts, setToken } from "../accounts.ts";
-import { driveFileTaken, heldBy, holderOf } from "../campaigns/store.ts";
+import { driveFileTaken, holderFor, holderOf, isDefaultFolder, taggingCampaigns, type Campaign } from "../campaigns/store.ts";
+import { ExternalStore } from "../resources/external.ts";
 import { captionVideo, transcriptText, type CaptionDeps } from "../caption.ts";
 import type { Store } from "../db.ts";
 import { DEFAULT_EDIT, type EditSettings } from "../edit/settings.ts";
@@ -75,6 +80,7 @@ export class Intake {
 
   /** After a restart: carry on with every file that was part-way through. */
   async resume() {
+    this.correctCampaignSets();
     // Older versions held files without a caption for the user to write one; caption them now instead.
     for (const f of this.store.driveFilesIn(["needs_caption"])) this.store.upsertDriveFile(f.driveId, { state: "processing", caption: null, title: null, note: null });
     const open = this.store.driveFilesIn(["queued", "downloading", "transcribing"]);
@@ -91,14 +97,13 @@ export class Intake {
     for (const f of this.store.driveFilesIn(["downloading"])) {
       if (!this.busy.has(f.driveId) && this.now() - f.updatedAt > DOWNLOAD_RETRY_MS) void this.advance(f.driveId);
     }
-    const held = heldBy(this.store);
     for (const f of this.store.driveFilesIn(["held"])) {
-      if (!this.busy.has(f.driveId)) this.release(f, held);
+      if (!this.busy.has(f.driveId)) this.release(f);
     }
     for (const f of this.store.driveFilesIn(["processing"])) {
       if (this.busy.has(f.driveId)) continue;
       if (this.isRaw(f)) {
-        if (f.caption !== null && !this.hold(f, held)) await this.schedule(f);
+        if (f.caption !== null && !this.hold(f)) await this.schedule(f);
         continue;
       }
       const edit = f.editId ? this.store.edit(this.follow(f)) : undefined;
@@ -106,7 +111,7 @@ export class Intake {
         this.store.upsertDriveFile(f.driveId, { state: "edit_failed", note: `the edit failed: ${edit?.error ?? "it is missing"}` });
         continue;
       }
-      if (f.caption !== null && edit.state === "ready" && !this.hold(f, held)) await this.requestReview(this.store.driveFile(f.driveId)!);
+      if (f.caption !== null && edit.state === "ready" && !this.hold(f)) await this.requestReview(this.store.driveFile(f.driveId)!);
     }
     for (const f of this.store.driveFilesIn(["reviewing"])) {
       if (!this.busy.has(f.driveId)) this.followReview(f);
@@ -118,12 +123,13 @@ export class Intake {
    * "held" for the campaign, and nothing goes out by its filename. A file already sent for review by its filename
    * (it's back here after a Redo, or to be sent again) is never held: it carries on by its filename. One whose
    * filename time had passed when it arrived (let through because a campaign held its name then) is late now that
-   * none does. True when it stops here.
+   * none does. A file from a campaign's folder is held or set aside, never let through. True when it stops here.
    */
-  private hold(f: DriveFileRecord, held: Map<string, { id: number; name: string }>): boolean {
-    if (f.filenameReviewAt || f.releasedAt) return false;
-    const campaign = held.get((this.choice(f)?.name ?? "").toLowerCase());
-    if (campaign === undefined) return this.lateAtArrival(f);
+  private hold(f: DriveFileRecord): boolean {
+    const fromCampaignFolder = !isDefaultFolder(this.store, f.externalId);
+    if (!fromCampaignFolder && (f.filenameReviewAt || f.releasedAt)) return false;
+    const campaign = holderFor(this.store, this.choice(f)?.name ?? "", f.externalId);
+    if (campaign === undefined) return fromCampaignFolder ? this.setAside(f, this.asideNote(f)) : this.lateAtArrival(f);
     this.store.upsertDriveFile(f.driveId, { state: "held", heldBy: campaign.id, note: `held by campaign ${campaign.name}` });
     log(f, `held by campaign ${campaign.name}`);
     return true;
@@ -158,7 +164,7 @@ export class Intake {
    * filename: late if its filename's day has passed (or its filename time had passed when it arrived), else as if
    * never held. An orphan whose name another campaign now posts is held for that one instead.
    */
-  private release(f: DriveFileRecord, held: Map<string, { id: number; name: string }>) {
+  private release(f: DriveFileRecord) {
     if (driveFileTaken(this.store, f.driveId)) return;
     let why: string;
     if (f.releasedAt) {
@@ -169,12 +175,19 @@ export class Intake {
         if (f.heldBy == null) this.store.upsertDriveFile(f.driveId, { heldBy: holder.id });
         return;
       }
-      const other = held.get((this.choice(f)?.name ?? "").toLowerCase());
+      const other = holderFor(this.store, this.choice(f)?.name ?? "", f.externalId);
       if (other) {
         this.store.upsertDriveFile(f.driveId, { heldBy: other.id, note: `held by campaign ${other.name}` });
         return;
       }
       why = "the campaign that held it was deleted";
+    }
+    // A campaign's folder never posts by filename.
+    if (!isDefaultFolder(this.store, f.externalId)) {
+      const slug = this.folderSlug(f);
+      this.setAside(f, `files from @${slug} only post through the campaigns that tag it; nothing was posted`);
+      log(f, `set aside: ${why}`);
+      return;
     }
     if (this.pastFilenameDay(f, why) || this.lateAtArrival(f)) return;
     this.store.upsertDriveFile(f.driveId, { state: "processing", heldBy: null, note: null });
@@ -319,12 +332,19 @@ export class Intake {
           this.store.upsertDriveFile(id, { state: "invalid", note: parsed.reason });
           return false;
         }
+        // A campaign's folder posts only through a campaign that tags it and names the file.
+        const fromCampaignFolder = !isDefaultFolder(this.store, f.externalId);
+        const holder = holderFor(this.store, parsed.name, f.externalId);
+        if (fromCampaignFolder && !holder) {
+          this.setAside(f, this.asideNote(f, parsed.name));
+          return false;
+        }
         // The style and set are decided now and kept, whatever happens to the defaults while it waits. A name no
-        // longer picks a set: the FreePoster folder's files take the default set.
+        // longer picks a set: the FreePoster folder's files take the default set, a campaign's folder its campaign's.
         const choice: DriveChoice = {
           name: parsed.name,
           styleId: parsed.raw ? null : (parsed.styleId ?? defaultStyleId(this.store)),
-          setId: defaultSetId(this.store),
+          setId: fromCampaignFolder ? this.campaignSet(holder!) : defaultSetId(this.store),
           raw: parsed.raw,
           latest: parsed.latest,
         };
@@ -335,8 +355,7 @@ export class Intake {
         }
         const now = this.now();
         // A campaign's post line names it: the campaign's day sets its time, so its filename's can't make it late.
-        const held = heldBy(this.store).has(parsed.name.toLowerCase());
-        if (!held && parsed.latest < now - GRACE_MS) {
+        if (!holder && parsed.latest < now - GRACE_MS) {
           const when = parsed.latest === parsed.at ? `its time (${new Date(parsed.at).toLocaleString()})` : `its date (${new Date(parsed.at).toLocaleDateString()})`;
           this.store.upsertDriveFile(id, { state: "late", choice, scheduledAt: parsed.at, note: `${when} had already passed when it reached the folder` });
           return false;
@@ -399,6 +418,44 @@ export class Intake {
       (m) => log(f, m),
     );
     this.store.upsertDriveFile(f.driveId, text);
+  }
+
+  /** A campaign's account set (its own, else the default set). */
+  private campaignSet(c: Campaign): number {
+    return c.accountSetId ?? defaultSetId(this.store);
+  }
+
+  /** The @slug of the folder row a file came from. */
+  private folderSlug(f: DriveFileRecord): string {
+    return f.externalId == null ? "defaultgoogledrive" : new ExternalStore(this.store).get(f.externalId)?.slug ?? `folder ${f.externalId}`;
+  }
+
+  /** Why a file from a campaign's folder has no campaign to post it. */
+  private asideNote(f: DriveFileRecord, name = this.choice(f)?.name ?? f.name): string {
+    const slug = this.folderSlug(f);
+    if (f.externalId == null || !taggingCampaigns(this.store, f.externalId).length) return `no campaign tags @${slug}, so FreePoster doesn't post from it`;
+    return `no campaign that tags @${slug} has a Drive row named ${name}; files from @${slug} only post through those campaigns`;
+  }
+
+  /** Sets a file from a campaign's folder aside, with why: it's never posted by its filename. True (it stops here). */
+  private setAside(f: DriveFileRecord, note: string): boolean {
+    this.store.upsertDriveFile(f.driveId, { state: "ignored", heldBy: null, note });
+    log(f, `set aside: ${note}`);
+    return true;
+  }
+
+  /**
+   * Once per start: a held (or campaign-posted) file from a campaign's folder that was given another account set
+   * than its campaign's (before files from a campaign's folder took their campaign's set) gets its campaign's.
+   */
+  private correctCampaignSets() {
+    for (const f of this.store.driveFilesIn(["held", "scheduled"])) {
+      if (isDefaultFolder(this.store, f.externalId) || f.heldBy == null || !f.choice) continue;
+      const c = holderOf(this.store, f);
+      if (!c) continue;
+      const setId = this.campaignSet(c);
+      if (f.choice.setId !== setId) this.store.upsertDriveFile(f.driveId, { choice: { ...f.choice, setId } });
+    }
   }
 
   /** The editing styles and account sets a filename may name, by the word it uses for each. */
