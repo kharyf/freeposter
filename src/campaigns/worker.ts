@@ -1768,7 +1768,8 @@ export class CampaignWorker {
       const words = file
         ? (file.sourcePath && file.sha256 ? transcriptText(await this.transcribe(file.sourcePath, file.sha256)) : "")
         : delivery ? (delivery.script?.lines.map((l) => l.text).join(" ") ?? "")
-        : this.scriptOf(t)?.lines.join(" ") || (c.instruction.kind === "make" ? c.instruction.instructions ?? "" : "");
+        // A photo post has no words, so its row's own text says what it shows; a raw cut's row text is directives.
+        : this.scriptOf(t)?.lines.join(" ") || (c.photos && c.instruction.kind === "make" ? c.instruction.instructions ?? "" : "");
       const written = await this.instructedCaption({ instructions, words, caption: text.caption, title: text.title, accounts });
       log(t, "description written from the Autorun instructions (Override Description)");
       return written;

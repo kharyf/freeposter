@@ -2235,7 +2235,7 @@ test("a None pick leaves that choice empty and isn't a problem", () => {
 
 const gpMoment = (n: number, usable = true): Moment => ({ id: `ab-${n}`, file: "ab", start: n * 3, end: n * 3 + 3, what: `move ${n}`, tags: ["jump"], intensity: 3, usable, focusX: 0.5, wide: false });
 const gpFile: FootageFile = { path: "C:/games/run1.mp4", sha256: "ab".repeat(32), durationSec: 9, width: 1080, height: 1920, hasAudio: true };
-function gameplaySetup(o: { usable?: boolean } = {}) {
+function gameplaySetup(o: { usable?: boolean; instructedCaption?: CampaignWorkerDeps["instructedCaption"] } = {}) {
   const resolved: string[][] = [];
   const written: { quoted: string[]; instructions?: string; targetSec?: number }[] = [];
   const indexed: string[] = [];
@@ -2249,7 +2249,7 @@ function gameplaySetup(o: { usable?: boolean } = {}) {
       return { lines: [{ text: "Stop scrolling and watch.", moment: "ab-0" }, { text: "Try it free today", moment: "ab-1", emphasis: "Free" }], caption: "Play https://example.com/plan", title: "Play" };
     },
   };
-  const s = setup({ gameplay });
+  const s = setup({ gameplay, ...(o.instructedCaption ? { instructedCaption: o.instructedCaption } : {}) });
   return { ...s, resolved, written, indexed, rawAsked };
 }
 
@@ -2841,4 +2841,21 @@ test("a scripted video's description is rewritten from its script", async () => 
   assert.equal(r.draft.caption, "Plan with purpose. #vanticpartner");
   assert.equal(written.length, 1);
   assert.match(written[0].words, /One tap and it is done\./);
+});
+
+test("a raw cut's directives are never passed off as what the video says", async () => {
+  const asked: InstructedCaptionInput[] = [];
+  const s = gameplaySetup({ instructedCaption: async (i) => { asked.push(i); return "Play on. #vanticpartner"; } });
+  const id = tableCampaign(s, [tableRow(s, { style: PURE_GAMEPLAY_ID, sec: 30, text: "footage: C:/games/*.mp4\ncut: raw\nshow a whole round" })]);
+  s.cs.setAutorunInstructions(id, RULES);
+  s.cs.setOverrideDescription(id, true);
+  s.worker.materialize();
+  const [t] = s.cs.tasksOn(id, "2026-11-17");
+  await s.tick();
+  s.store.updateEdit(s.cs.task(t.id)!.editId!, { state: "ready", outputPath: clips[3], durationSec: 9 });
+  await s.tick();
+  assert.equal(s.cs.task(t.id)!.state, "reviewing", s.cs.task(t.id)!.error ?? "");
+  assert.equal(asked.length, 1);
+  assert.equal(asked[0].words, "", "a raw cut has no speech");
+  assert.equal(s.reviews.reviews.get(s.cs.task(t.id)!.reviewId!)!.draft.caption, "Play on. #vanticpartner");
 });
