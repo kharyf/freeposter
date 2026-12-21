@@ -156,6 +156,7 @@ export class Runner {
         videoPath: video.path,
         videoSize: video.size,
         durationSec,
+        ...(r2Configured() ? { host: this.host } : {}),
         progress,
         save: (p: Record<string, unknown>) => {
           if (p !== progress) {

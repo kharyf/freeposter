@@ -52,6 +52,8 @@ export interface PublishContext {
   videoPath: string;
   videoSize: number;
   durationSec: number;
+  /** where a video goes for a platform that must fetch it by URL; absent when R2 isn't set up */
+  host?: Pick<R2Host, "put" | "remove">;
   /** checkpoint from earlier attempts; publishers must never repeat a step recorded here */
   progress: Record<string, any>;
   save(progress: Record<string, any>): void;

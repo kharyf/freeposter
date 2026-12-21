@@ -30,10 +30,10 @@ function fakePublisher(publish: (ctx: PublishContext) => Promise<{ url: string; 
   };
 }
 
-function setup(publisher: Publisher) {
+function setup(publisher: Publisher, host?: Pick<PublishContext, "host">["host"]) {
   const store = newStore();
   const acct = store.upsertAccount(account("x"));
-  const runner = new Runner(store, { x: publisher } as Record<Platform, Publisher>, dir);
+  const runner = new Runner(store, { x: publisher } as Record<Platform, Publisher>, dir, ...(host ? [host] : []));
   const queue = () => store.createPost({ caption: "hi", title: "", sourcePath: video, sha256: sha256(video), tiktok: null }, [acct.id]);
   const runDue = async () => {
     store.db.prepare("UPDATE jobs SET next_run_at = 0 WHERE state IN ('retry','queued')").run();
@@ -300,6 +300,29 @@ test("a photo post to a platform that pulls by URL fails clearly when R2 isn't s
     config.r2 = before;
   }
 });
+
+for (const configured of [true, false]) {
+  test(`a video publish ${configured ? "gets the R2 host when R2 is set up" : "gets no host when R2 isn't set up"}`, async () => {
+    const before = config.r2;
+    config.r2 = configured
+      ? { accountId: "acc", accessKeyId: "key", secretAccessKey: "secret", bucket: "b", publicUrl: "https://media.example.com" }
+      : { accountId: "", accessKeyId: "", secretAccessKey: "", bucket: "", publicUrl: "" };
+    try {
+      const host = fakeHost();
+      let seen: PublishContext["host"] | "unset" = "unset";
+      const { store, queue, runDue } = setup(fakePublisher(async (ctx) => {
+        seen = ctx.host;
+        return { url: "https://x.com/u/status/1" };
+      }), host);
+      const postId = queue();
+      await runDue();
+      assert.equal(store.jobsForPost(postId)[0].state, "published");
+      assert.equal(seen, configured ? host : undefined);
+    } finally {
+      config.r2 = before;
+    }
+  });
+}
 
 function photoCtx(host: ReturnType<typeof fakeHost>, n: number): PhotoPublishContext & { saved: number } {
   const ctx = {
