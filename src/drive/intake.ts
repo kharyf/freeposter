@@ -319,11 +319,12 @@ export class Intake {
           this.store.upsertDriveFile(id, { state: "invalid", note: parsed.reason });
           return false;
         }
-        // The style and set are decided now and kept, whatever happens to the defaults while it waits.
+        // The style and set are decided now and kept, whatever happens to the defaults while it waits. A name no
+        // longer picks a set: the FreePoster folder's files take the default set.
         const choice: DriveChoice = {
           name: parsed.name,
           styleId: parsed.raw ? null : (parsed.styleId ?? defaultStyleId(this.store)),
-          setId: parsed.setId ?? defaultSetId(this.store),
+          setId: defaultSetId(this.store),
           raw: parsed.raw,
           latest: parsed.latest,
         };

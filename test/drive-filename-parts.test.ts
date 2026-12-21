@@ -1,4 +1,5 @@
-// The filename pattern with an editing style and an account set: {name}_{date}_{time}_{style}_{set}_[RAW].
+// The filename pattern with an editing style: {name}_{date}_{time}_{style}_[RAW]. Account sets are no longer named
+// in file names (the FreePoster folder posts to the default set; a campaign's folder to its campaign's set).
 // (drive-filename.test.ts covers the older rules, still used for files that arrived before.)
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -21,35 +22,39 @@ const bad = (name: string, reason: RegExp) => {
 };
 
 test("every part, in order", () => {
-  const r = ok("Gatekeeping_11.1.26_5.30.pm_Basic_PersonalBrand.mp4");
+  const r = ok("Gatekeeping_11.1.26_5.30.pm_Basic.mp4");
   assert.equal(r.name, "Gatekeeping");
   assert.equal(r.at, new Date(2026, 10, 1, 17, 30).getTime());
   assert.equal(r.styleId, "basic");
-  assert.equal(r.setId, 1);
   assert.equal(r.raw, false);
+  assert.equal("setId" in r, false, "a name no longer picks an account set");
 });
 
 test("any part after the name may be left off; what's left off is null (the defaults)", () => {
   const plain = ok("Gatekeeping.mp4");
-  assert.deepEqual([plain.styleId, plain.setId, plain.raw], [null, null, false]);
+  assert.deepEqual([plain.styleId, plain.raw], [null, false]);
   assert.equal(plain.at, new Date(2026, 10, 1).getTime());
-  assert.equal(ok("Gatekeeping_Bumplz.mp4").setId, 2);
   assert.equal(ok("Gatekeeping_Basic").styleId, "basic");
-  assert.equal(ok("Gatekeeping_5pm_Bumplz").setId, 2);
   assert.equal(ok("Gatekeeping_11.3.26_Basic").at, new Date(2026, 10, 3).getTime());
-  const raw = ok("Gatekeeping_11.1.26_5.30.pm_PersonalBrand_RAW.mp4");
-  assert.deepEqual([raw.styleId, raw.setId, raw.raw], [null, 1, true]);
+  const raw = ok("Gatekeeping_11.1.26_5.30.pm_RAW.mp4");
+  assert.deepEqual([raw.styleId, raw.raw], [null, true]);
   assert.equal(ok("Gatekeeping_raw").raw, true);
 });
 
-test("styles and sets match ignoring case", () => {
-  const r = ok("Gatekeeping_basic_personalbrand.mp4");
-  assert.deepEqual([r.styleId, r.setId], ["basic", 1]);
-  assert.equal(ok("Gatekeeping_BUMPLZ").setId, 2);
+test("styles match ignoring case", () => {
+  assert.equal(ok("Gatekeeping_basic.mp4").styleId, "basic");
+});
+
+test("a name that still names an account set is refused, saying sets aren't named in file names any more", () => {
+  const sets = /account sets aren't named in Drive file names any more: the FreePoster folder posts to the default account set, and a campaign's folder to that campaign's set/;
+  bad("Gatekeeping_11.1.26_5.30.pm_Basic_PersonalBrand.mp4", sets);
+  bad("Gatekeeping_Bumplz.mp4", sets);
+  bad("Gatekeeping_5pm_bumplz", sets);
+  bad("Gatekeeping_11.1.26_5.30.pm_PersonalBrand_RAW.mp4", sets);
 });
 
 test("underscores only separate parts: an unknown part refuses the file, naming the choices", () => {
-  bad("My_Big_Idea.mov", /"Big" isn't a date, a time, an editing style \(Basic\), an account set \(PersonalBrand, Bumplz\) or RAW/);
+  bad("My_Big_Idea.mov", /"Big" isn't a date, a time, an editing style \(Basic\) or RAW; underscores only separate those parts/);
   bad("Gatekeeping_11.1.26_Basci.mp4", /"Basci" isn't/);
   bad("Gatekeeping_11.1.26_v2.mp4", /"v2" isn't/);
   bad("Gatekeeping_Personal Brand.mp4", /"Personal Brand" isn't/);
@@ -58,12 +63,10 @@ test("underscores only separate parts: an unknown part refuses the file, naming 
 });
 
 test("parts out of order, or twice, are refused", () => {
-  bad("Gatekeeping_PersonalBrand_Basic.mp4", /editing style "Basic" is out of place/);
-  bad("Gatekeeping_5.30.pm_11.1.26.mp4", /date "11.1.26" is out of place/);
+  bad("Gatekeeping_5.30.pm_11.1.26.mp4", /date "11.1.26" is out of place; the parts go name, date, time, editing style, RAW/);
   bad("Gatekeeping_Basic_11.1.26.mp4", /out of place/);
-  bad("Gatekeeping_Bumplz_PersonalBrand.mp4", /account set "PersonalBrand" is out of place/);
   bad("Gatekeeping_RAW_11.1.26.mp4", /_RAW goes at the end/);
-  bad("Gatekeeping_RAW_Bumplz.mp4", /_RAW goes at the end/);
+  bad("Gatekeeping_RAW_Basic.mp4", /_RAW goes at the end/);
 });
 
 test("a RAW video isn't edited, so it can't take a style", () => {

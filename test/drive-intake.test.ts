@@ -2,7 +2,7 @@ import "./isolated-home.ts"; // first: downloads land in a throwaway data/ folde
 import assert from "node:assert/strict";
 import { createReadStream } from "node:fs";
 import { before, test } from "node:test";
-import { createAccountSet, placeInSet, renameAccountSet, setDefaultSet, type AccountSet } from "../src/accounts.ts";
+import { createAccountSet, placeInSet, setDefaultSet, type AccountSet } from "../src/accounts.ts";
 import { calendar } from "../src/calendar.ts";
 import { Intake, type IntakeDeps } from "../src/drive/intake.ts";
 import { DEFAULT_EDIT } from "../src/edit/settings.ts";
@@ -361,30 +361,26 @@ test("no accounts left fails with the reasons", async () => {
   assert.equal(posts(), 0);
 });
 
-test("a file for a set with no accounts is refused with the reason", async () => {
+test("a file for an empty default set is refused with the reason", async () => {
   const { store, clock, intake, file, posts } = setup();
   const empty = createAccountSet(store, "Client A") as AccountSet;
-  await intake.handle(file(driveName("Early", clock.now + 60 * MIN).replace(".mp4", "_ClientA.mp4")));
+  setDefaultSet(store, empty.id);
+  await intake.handle(file(driveName("Early", clock.now + 60 * MIN)));
   const rec = store.driveFile("f1")!;
   assert.equal(rec.state, "invalid");
   assert.match(rec.note!, /the account set ClientA has no accounts to post to/);
-  setDefaultSet(store, empty.id);
-  await intake.handle(file(driveName("Later", clock.now + 60 * MIN), "f2"));
-  assert.equal(store.driveFile("f2")!.state, "invalid", "the default set is empty too");
   assert.equal(posts(), 0);
 });
 
-test("a set named in the file posts to that set's accounts, even after it's renamed", async () => {
-  const { store, accts, clock, intake, file, finishEdit, approve } = setup();
-  const client = createAccountSet(store, "Client A") as AccountSet;
-  placeInSet(store, client.id, [accts[0].id]); // x moves to Client A; tiktok stays in Personal Brand
+test("a file naming an account set is refused with the reason, and nothing is posted", async () => {
+  const { store, clock, intake, file, posts } = setup();
+  createAccountSet(store, "Client A");
   await intake.handle(file(driveName("Named", clock.now + 60 * MIN).replace(".mp4", "_Basic_ClientA.mp4")));
-  assert.deepEqual(store.driveFile("f1")!.choice, { name: "Named", styleId: "basic", setId: client.id, raw: false, latest: clock.now + 60 * MIN });
-  renameAccountSet(store, client.id, "Someone Else");
-  finishEdit("f1");
-  const r = await approve();
-  assert.deepEqual(r.draft.accountIds, [accts[0].id]);
-  assert.deepEqual(store.edit(store.driveFile("f1")!.editId!)!.settings, DEFAULT_EDIT, "Basic is today's edit");
+  const rec = store.driveFile("f1")!;
+  assert.equal(rec.state, "invalid");
+  assert.match(rec.note!, /account sets aren't named in Drive file names any more/);
+  assert.equal(rec.sourcePath, null, "it isn't downloaded");
+  assert.equal(posts(), 0);
 });
 
 test("a file with no set keeps the default set it arrived with, after the default changes", async () => {

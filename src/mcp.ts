@@ -245,7 +245,8 @@ export function mcpTools(store: Store, runner: Runner, publishers: Record<Platfo
             // Meta shares that account's posts here; publishing to this one is refused.
             shared_from: sharedFrom(store, a)?.id ?? null,
           })),
-          // A Drive filename picks a set by its filename_token: Name_11.1.26_5.30.pm_Basic_PersonalBrand.
+          // filename_token: the set's word without spaces. Drive file names no longer name a set (a name that does is
+          // refused): the FreePoster folder posts to the default set, a campaign's folder to its campaign's set.
           account_sets: sets.map((s) => ({ id: s.id, name: s.name, filename_token: setToken(s.name), default: s.id === defaultSet, account_ids: s.accountIds })),
           // Only what is left to connect: platforms with an account are done, and the rest is in the FreePoster window.
           platforms: PLATFORMS.filter((p) => !isConfigured(p) || !store.accounts().some((a) => a.platform === p)).map((p) => ({
