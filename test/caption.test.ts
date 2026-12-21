@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { fallbackText, writeCaption } from "../src/caption.ts";
+import { fallbackText, writeCaption, writeInstructedCaption } from "../src/caption.ts";
 import type { ClaudeRun } from "../src/claude.ts";
 import { publishers } from "../src/platforms/index.ts";
 import type { Account } from "../src/types.ts";
@@ -11,7 +11,7 @@ const accounts: Account[] = [store.upsertAccount(account("x")), store.upsertAcco
 const transcript = "So today I want to talk about gatekeeping and why it matters.";
 
 /** A stand-in for `claude -p`: answers each run with the next reply and records the arguments and prompt. */
-function claude(...replies: ({ title: string; caption: string; understood?: boolean } | "refusal")[]) {
+function claude(...replies: ({ title?: string; caption: string; understood?: boolean } | "refusal")[]) {
   const calls: { args: string[]; prompt: string }[] = [];
   const run: ClaudeRun = async (_cmd, args, prompt) => {
     calls.push({ args, prompt });
@@ -121,4 +121,48 @@ test("a plain @name the AI writes is stored as a ^@ mention", async () => {
   const { opts } = claude({ title: "Thanks", caption: "thanks @bob for the tip" });
   const out = await writeCaption({ topic: "Thanks", transcript, accounts }, publishers, opts);
   assert.equal(out!.caption, "thanks ^@bob for the tip");
+});
+
+const instructions = "Post at 9:30 every day. Every description is one inspirational sentence that supports the video and uses #vanticpartner.";
+const instructed = { instructions, words: transcript, caption: "Gatekeeping matters. #gatekeeping", title: "Gatekeeping, explained", accounts };
+const systemOf = (args: string[]) => args[args.indexOf("--system-prompt") + 1];
+
+test("writes the caption from the campaign's instructions", async () => {
+  const { opts, calls } = claude({ caption: "Keep going. #vanticpartner" });
+  const out = await writeInstructedCaption(instructed, publishers, opts);
+  assert.equal(out, "Keep going. #vanticpartner");
+  assert.equal(calls.length, 1);
+  const args = calls[0].args;
+  assert.equal(JSON.parse(args[args.indexOf("--json-schema") + 1]).required.join(), "caption");
+  const prompt = calls[0].prompt;
+  assert.ok(prompt.includes(instructions), "the instructions, verbatim");
+  assert.match(prompt, /why it matters/, "what the video says");
+  assert.ok(prompt.includes("Gatekeeping matters. #gatekeeping"), "the current caption");
+  assert.ok(prompt.includes("Gatekeeping, explained"), "the title");
+});
+
+test("the instructions replace the built-in caption rules", async () => {
+  const { opts, calls } = claude({ caption: "Keep going. #vanticpartner" });
+  await writeInstructedCaption(instructed, publishers, opts);
+  const system = systemOf(calls[0].args);
+  assert.doesNotMatch(system, /2 to 4 relevant hashtags/);
+  assert.match(system, /scheduling/i);
+  assert.match(system, /Don't invent facts/);
+});
+
+test("a video with no speech is said to have none", async () => {
+  const { opts, calls } = claude({ caption: "Keep going. #vanticpartner" });
+  await writeInstructedCaption({ ...instructed, words: "  " }, publishers, opts);
+  assert.match(calls[0].prompt, /\(no speech\)/);
+});
+
+test("an instructed caption over X's limit is retried, then refused", async () => {
+  const fine = { caption: "Short. #vanticpartner" };
+  const first = claude({ caption: "a".repeat(300) }, fine);
+  assert.equal(await writeInstructedCaption(instructed, publishers, first.opts), "Short. #vanticpartner");
+  assert.equal(first.calls.length, 2);
+  assert.match(first.calls[1].prompt, /280/);
+  const always = claude({ caption: "a".repeat(300) });
+  await assert.rejects(writeInstructedCaption(instructed, publishers, always.opts), /caption writing failed/);
+  assert.equal(always.calls.length, 3);
 });

@@ -155,3 +155,70 @@ export async function writeCaption(
   }
   throw new Error(`caption writing failed: ${last.join("; ")}`);
 }
+
+/** What a campaign's Override Description rewrites a caption from. */
+export interface InstructedCaptionInput {
+  /** the campaign's Autorun instructions: the rules the caption follows */
+  instructions: string;
+  /** what the video says (its transcript or script); "" when nobody speaks */
+  words: string;
+  /** the caption it has now, for context */
+  caption: string;
+  title: string;
+  accounts: Account[];
+}
+
+const CAPTION_SCHEMA = {
+  type: "object",
+  properties: { caption: { type: "string" } },
+  required: ["caption"],
+  additionalProperties: false,
+};
+
+function instructedSystem(platforms: string[], limit: number) {
+  return `You write the caption (the description) for one short vertical video that will be posted to: ${platforms.join(", ")}.
+
+Reply with the caption only, at most ${limit} characters in total, hashtags included.
+- The campaign owner's instructions below are the rules for the caption: follow what they say about it (its length, tone, wording and hashtags).
+- The instructions also cover other things, such as scheduling, posting times, footage or how the videos are made. Ignore those parts.
+- Base the caption on what the video says and on its current caption.
+- Don't invent facts, numbers, names or promises the video doesn't make.
+- Add no links, @mentions or hashtags except the ones the instructions ask for.`;
+}
+
+/**
+ * A caption written to a campaign's own instructions (Override Description). Checked against every target
+ * platform and retried like writeCaption; throws "caption writing failed: …" when the AI fails or every try is refused.
+ */
+export async function writeInstructedCaption(
+  input: InstructedCaptionInput,
+  publishers: Record<Platform, Publisher>,
+  opts: { run?: ClaudeRun; claudePath?: string } = {},
+): Promise<string> {
+  const platforms = [...new Set(input.accounts.map((a) => publishers[a.platform].label))];
+  const limit = input.accounts.some((a) => a.platform === "x") ? config.xMaxChars : 2200;
+  const request = [
+    `Instructions:\n${input.instructions.trim()}`,
+    `Title: ${input.title}`,
+    `What the video says:\n${input.words.trim() || "(no speech)"}`,
+    `Current caption:\n${input.caption.trim() || "(none)"}`,
+  ].join("\n\n");
+  const history: string[] = [];
+  let last: string[] = [];
+  for (let attempt = 0; attempt <= RETRIES; attempt++) {
+    let caption: string;
+    try {
+      const q = { system: instructedSystem(platforms, limit), prompt: [request, ...history].join("\n\n"), schema: CAPTION_SCHEMA };
+      const answer = opts.run || opts.claudePath !== undefined
+        ? await askClaude<{ caption: string }>(q, opts)
+        : await askAi<{ caption: string }>("caption", q);
+      caption = escapeMentions(String(answer?.caption ?? "").trim());
+    } catch (err) {
+      throw new Error(`caption writing failed: ${(err as Error).message}`);
+    }
+    last = problems({ title: input.title || "Video", caption }, input.accounts, publishers);
+    if (!last.length) return caption;
+    history.push(`Your earlier answer:\n${JSON.stringify({ caption })}\n\nThat doesn't fit: ${last.join("; ")}. Write it again so it does.`);
+  }
+  throw new Error(`caption writing failed: ${last.join("; ")}`);
+}
