@@ -13,11 +13,13 @@ export interface Retirement {
 }
 
 /**
- * Every Row field except the ones that only move a video (time, days) or count them (quantity), and the id. Checked against
- * Row at compile time: a new Row field fails typecheck until it is listed here or among the excluded ones.
+ * Every Row field except the ones that only move a video (time, days), count them (quantity) or label them (type: it
+ * never changes what is made, so retype.ts relabels the open videos instead), and the id. Checked against Row at compile
+ * time: a new Row field fails typecheck until it is listed here or among the excluded ones.
  */
-const CONTENT_FIELDS = ["hook", "angle", "cta", "style", "model", "secondaryModel", "videoModel", "sound", "photoStyle", "type", "sec", "origin", "text"] as const satisfies readonly (keyof Omit<Row, "id" | "time" | "days" | "quantity">)[];
-type Missing = Exclude<keyof Omit<Row, "id" | "time" | "days" | "quantity">, (typeof CONTENT_FIELDS)[number]>;
+type NotContent = "id" | "time" | "days" | "quantity" | "type";
+const CONTENT_FIELDS = ["hook", "angle", "cta", "style", "model", "secondaryModel", "videoModel", "sound", "photoStyle", "sec", "origin", "text"] as const satisfies readonly (keyof Omit<Row, NotContent>)[];
+type Missing = Exclude<keyof Omit<Row, NotContent>, (typeof CONTENT_FIELDS)[number]>;
 const _allClassified: [Missing] extends [never] ? true : never = true;
 void _allClassified;
 const content = (r: Row): string =>

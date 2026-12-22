@@ -6,6 +6,7 @@ import { DEFAULT_DRIVE_SLUG, ExternalStore } from "../resources/external.ts";
 import { mentionedTags } from "../resources/use.ts";
 import type { DriveFileRecord, Platform } from "../types.ts";
 import { retimeRows } from "./retime.ts";
+import { retypeRows } from "./retype.ts";
 import { compileRows, isLemo, migrateRow, ROW_ID_PREF, ROW_IDS_MIGRATED_PREF, ROW_INSTRUCTION_BASE, type Row } from "./rows.ts";
 import type { CompiledCampaign } from "./spec.ts";
 
@@ -561,7 +562,8 @@ export class CampaignStore {
 
   /**
    * The table saved: its schedule is what runs, confirmed at once (the table is the user's own authority). A row's new
-   * time also moves the videos it already started that haven't gone out (retimeRows).
+   * time also moves the videos it already started that haven't gone out (retimeRows), and a new Type relabels them
+   * (retypeRows).
    */
   setRows(id: number, given: Row[]): Row[] {
     const now = Date.now();
@@ -574,6 +576,7 @@ export class CampaignStore {
       .prepare("UPDATE campaigns SET rows = ?, compiled = ?, compiled_sha = text_sha, confirmed_at = ?, updated_at = ? WHERE id = ?")
       .run(JSON.stringify(rows), JSON.stringify(compileRows(rows)), now, now, id);
     retimeRows(this.store, id, before, rows, now);
+    retypeRows(this.store, id, before, rows, now);
     this.onRowsChanged?.(id, before, rows);
     return rows;
   }
@@ -654,6 +657,7 @@ export class CampaignStore {
                 WHERE id = ?`)
       .run(JSON.stringify(c.rows ?? []), c.text, c.textSha, c.compiled ? JSON.stringify(c.compiled) : null, c.compiledSha, c.confirmedAt, c.dailyPostCap, Date.now(), id);
     retimeRows(this.store, id, before, c.rows ?? []);
+    retypeRows(this.store, id, before, c.rows ?? []);
     this.onRowsChanged?.(id, before, c.rows ?? []);
   }
 

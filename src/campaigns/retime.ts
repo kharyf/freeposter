@@ -7,7 +7,7 @@ import { ROW_INSTRUCTION_BASE, type Row } from "./rows.ts";
 import { dayKey, localAt } from "./time.ts";
 
 /** States of a task whose video hasn't gone out yet. */
-const OPEN = ["queued", "awaiting_agent", "scripting", "rendering", "editing", "reviewing", "scheduled"];
+export const OPEN = ["queued", "awaiting_agent", "scripting", "rendering", "editing", "reviewing", "scheduled"];
 const minute = (ms: number) => Math.floor(ms / 60_000);
 
 /**

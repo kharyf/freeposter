@@ -29,5 +29,10 @@ test("days added, quantity raised and a new row retire nothing", () => {
 test("output follows the order of before", () => {
   assert.deepEqual(planRetirements([r({ id: 5 }), r({ id: 2 })], [r({ id: 2, text: "x" })]).map((x) => x.rowId), [5, 2]);
 });
+test("a type-only change retires nothing; with another content change the row is still remade", () => {
+  assert.deepEqual(planRetirements([r({ type: 1 })], [r({ type: 2 })]), []);
+  assert.deepEqual(planRetirements([r({ type: 1 })], [r({ type: null })]), []);
+  assert.deepEqual(planRetirements([r({ type: 1 })], [r({ type: 2, text: "x" })]), [{ rowId: 1, days: "all", fromCopy: 0, remake: true }]);
+});
 test("changing photoStyle remakes videos not yet out", () =>
   assert.deepEqual(planRetirements([r({ photoStyle: null })], [r({ photoStyle: "ps_bubble" })]), [{ rowId: 1, days: "all", fromCopy: 0, remake: true }]));

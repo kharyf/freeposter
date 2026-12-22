@@ -1928,6 +1928,31 @@ test("a time-only change still moves the video and doesn't retire it", async () 
   assert.equal(remadeEvents(s).length, 0);
 });
 
+test("a type-only change relabels the row's open videos and remakes nothing", async () => {
+  const s = setup();
+  const promo = s.cs.addType({ name: "Promo", color: "#f00" });
+  const sliding = s.cs.addType({ name: "Sliding", color: "#0f0" });
+  const id = tableCampaign(s, [tableRow(s, { time: "18:00", quantity: 2, type: promo })]);
+  assert.equal(s.worker.materialize(), 2);
+  const [a, b] = s.cs.tasksOn(id, "2026-11-17");
+  await s.toReview(a.id);
+  s.cs.updateTask(b.id, { state: "failed", error: "rejected" });
+  s.worker.campaigns.setRows(id, [tableRow(s, { time: "18:00", quantity: 2, type: sliding })]);
+  const open = s.cs.task(a.id)!;
+  assert.equal(open.state, "reviewing", "not retired");
+  assert.equal(open.copy, a.copy, "keeps its slot");
+  assert.deepEqual((open.choices as any).types, [sliding]);
+  assert.deepEqual((open.choices as any).instruction.types, [sliding]);
+  const failed = s.cs.task(b.id)!;
+  assert.equal(failed.copy, b.copy, "a failed slot isn't freed by a type change");
+  assert.deepEqual((failed.choices as any).types, [promo], "only open videos are relabelled");
+  assert.equal(remadeEvents(s).length, 0);
+  assert.equal(s.worker.materialize(), 0, "nothing is made again");
+  s.worker.campaigns.setRows(id, [tableRow(s, { time: "18:00", quantity: 2, type: null })]);
+  assert.deepEqual((s.cs.task(a.id)!.choices as any).types, [], "None clears the types");
+  assert.deepEqual((s.cs.task(a.id)!.choices as any).instruction.types, []);
+});
+
 test("an approved post that has started uploading is left alone", async () => {
   const s = setup();
   const id = tableCampaign(s, [tableRow(s, { time: "18:00" })]);
@@ -2092,8 +2117,8 @@ async function driveReviewing() {
 
 test("a Drive row changed while its file is reviewing: the remade task takes the same file", async () => {
   const s = await driveReviewing();
-  const promo = s.cs.addType({ name: "Promo", color: "#f00" });
-  s.worker.campaigns.setRows(s.id, [tableRow(s, { origin: "drive", text: "Launch", time: "20:00", type: promo })]);
+  // A content change that keeps the same file name (a Type change only relabels, retype.ts).
+  s.worker.campaigns.setRows(s.id, [tableRow(s, { origin: "drive", text: "Launch", time: "20:00", sec: 12 })]);
   assert.equal(s.cs.task(s.task.id)!.state, "replaced");
   assert.equal(s.store.driveFile("f1")!.state, "held");
   assert.equal(s.worker.materialize(), 1);
@@ -2207,8 +2232,8 @@ test("a post line's placed kept video goes back to kept when its row changes, an
   const placed = s.cs.task(line.id)!;
   assert.equal(placed.state, "scheduled", placed.error ?? "");
   assert.equal(s.cs.task(made.id)!.state, "posted");
-  const promo = s.cs.addType({ name: "Promo", color: "#f00" });
-  s.worker.campaigns.setRows(id, [tableRow(s, { origin: "drive", text: name, time: "20:00", type: promo })]);
+  // A content change that keeps the same video name (a Type change only relabels, retype.ts).
+  s.worker.campaigns.setRows(id, [tableRow(s, { origin: "drive", text: name, time: "20:00", sec: 12 })]);
   assert.equal(s.cs.task(line.id)!.state, "replaced");
   assert.equal(s.store.post(placed.postId!), undefined);
   const source = s.cs.task(made.id)!;
