@@ -1,6 +1,6 @@
 import "./isolated-home.ts";
 import assert from "node:assert/strict";
-import { copyFileSync, readdirSync, readFileSync } from "node:fs";
+import { copyFileSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { defaultSetId } from "../src/accounts.ts";
@@ -239,6 +239,44 @@ test("a Photo Style row draws a subject, styles it and posts it as a video", asy
   const { probe } = await import("../src/media.ts");
   const p = await probe(r.masterPath!);
   assert.ok(Math.abs(p.durationSec - 7) < 0.3, `the video is ${p.durationSec}s, not the row's 7`);
+});
+
+test("the drawing is saved before the style runs, and a restart styles it without drawing again", async () => {
+  let savedDuringStyle: unknown;
+  let s!: Awaited<ReturnType<typeof drawSetup>>;
+  s = await drawSetup({
+    render: async (_b, out) => {
+      savedDuringStyle ??= (s.only().choices as any).drawn;
+      return [1, 2].map((i) => { const p = join(out, `slide-${i}.jpg`); copyFileSync(pngPath, p); return p; });
+    },
+  });
+  s.campaign({ photoStyle: s.style.id, sec: 7, instructions: "flowers" });
+  await s.tick();
+  const t = s.only();
+  assert.equal(t.state, "reviewing", t.error ?? "");
+  assert.deepEqual(savedDuringStyle, { path: s.drawn[0].out, seed: 100, subject: "subject 1" });
+  // What a restart in the middle of styling leaves: still rendering, no photos yet.
+  s.cs.updateTask(t.id, { state: "rendering", choices: { ...(t.choices as any), photos: undefined } });
+  await s.tick();
+  const again = s.cs.task(t.id)!;
+  assert.equal(again.state, "reviewing", again.error ?? "");
+  assert.equal(s.drawn.length, 1, "not drawn again");
+  assert.equal(s.rendered.length, 2);
+  assert.equal(s.rendered[1].base, s.drawn[0].out, "styled from the saved drawing");
+  assert.equal((again.choices as any).seed, 100);
+});
+
+test("a saved drawing whose file is gone is drawn again", async () => {
+  const s = await drawSetup();
+  s.campaign({ photoStyle: s.style.id, sec: 7, instructions: "flowers" });
+  await s.tick();
+  const t = s.only();
+  rmSync(s.drawn[0].out);
+  s.cs.updateTask(t.id, { state: "rendering", choices: { ...(t.choices as any), photos: undefined } });
+  await s.tick();
+  assert.equal(s.cs.task(t.id)!.state, "reviewing", s.cs.task(t.id)!.error ?? "");
+  assert.equal(s.drawn.length, 2);
+  assert.notEqual(s.rendered[1].base, s.drawn[0].out);
 });
 
 test("the writer is shown the campaign's recent subjects", async () => {

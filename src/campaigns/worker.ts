@@ -23,7 +23,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { expandTextTags, tagFieldProblem } from "../resources/fields.ts";
 import { escapeMentions } from "../mentions.ts";
 import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { defaultSetId, defaultTikTok, setAccounts } from "../accounts.ts";
 import { OverBudget } from "../ai/budget.ts";
 import { claudeConnected, googleConnected, type AiService } from "../ai/router.ts";
@@ -165,6 +165,8 @@ export interface TaskChoices {
   /** a Photo Style row's post: what was drawn (the script's subject) and the seed it was drawn with */
   subject?: string;
   seed?: number;
+  /** a Photo Style post's drawn subject, saved before its style runs so a restart styles it instead of drawing again */
+  drawn?: { path: string; seed: number; subject: string };
 }
 
 /** Whether a task's video is an agent film (a make line with a look: an Agent row, or a Create row with a Lemo style). */
@@ -596,7 +598,7 @@ export class CampaignWorker {
         // and whose brief isn't out yet (its lead time, or a stopped campaign) goes straight on to its brief.
         return this.spawn(t, () => this.makeScript(t.id));
       case "rendering":
-        // A Photo Style row's subject is drawn and styled (a restart draws it again, afresh).
+        // A Photo Style row's subject is drawn and styled (after a restart, a drawing already made is only styled).
         if (t.productionId === null && this.isPhotoStyleTask(c)) return this.spawn(t, () => this.drawSubject(t.id));
         if (t.productionId === null) return this.spawn(t, () => this.makeAudio(t.id));
         return this.checkProduction(t, c);
@@ -891,7 +893,8 @@ export class CampaignWorker {
 
   /**
    * A Photo Style row's post: WanGP draws the script's subject alone on pure white (a new seed every time), the row's
-   * Photo Style runs on that drawing, and its slides become the post, in a folder of their own so nothing is reused.
+   * Photo Style runs on that drawing, and its slides become the post, in a folder of their own so no other post's is
+   * reused. The drawing is saved first (choices.drawn): a restart while styling styles it again instead of drawing anew.
    * Never falls back to tagged images: a failure fails the task.
    */
   private async drawSubject(id: number) {
@@ -901,13 +904,23 @@ export class CampaignWorker {
     const subject = c.script?.subject?.trim();
     if (!subject) return this.fail(id, "its script has no subject to draw");
     const style = this.livePhotoStyle((c.instruction as MakeInstruction).photoStyle!)!;
-    const dir = join(this.dir, `task-${id}`, `draw-${randomUUID()}`);
-    mkdirSync(dir, { recursive: true });
-    const base = join(dir, "base.png");
     const signal = new AbortController().signal;
-    log({ id }, `drawing "${subject}"`);
-    const { seed } = await this.gpu(() => this.draw(`${subject}, ${DRAW_SUFFIX}`, base, { signal }), { signal });
-    if (this.replaced(id)) return;
+    // A drawing saved before a restart is styled again rather than drawn again, if it is still this subject's and on disk.
+    const saved = c.drawn && c.drawn.subject === subject && existsSync(c.drawn.path) ? c.drawn : null;
+    let base: string, seed: number, dir: string;
+    if (saved) {
+      ({ path: base, seed } = saved);
+      dir = dirname(base);
+      log({ id }, "reusing its drawing from before a restart");
+    } else {
+      dir = join(this.dir, `task-${id}`, `draw-${randomUUID()}`);
+      mkdirSync(dir, { recursive: true });
+      base = join(dir, "base.png");
+      log({ id }, `drawing "${subject}"`);
+      ({ seed } = await this.gpu(() => this.draw(`${subject}, ${DRAW_SUFFIX}`, base, { signal }), { signal }));
+      if (this.replaced(id)) return;
+      this.setChoices(id, { drawn: { path: base, seed, subject } });
+    }
     log({ id }, `running the Photo Style ${style.name}`);
     const paths = await this.photoStyles!.renderFile(base, style, { signal, outDir: dir });
     if (this.replaced(id)) return;
@@ -1428,7 +1441,7 @@ export class CampaignWorker {
         if (isAgentFilm(c)) return this.redoFilm(t, c, r.note, r.reason);
         // A photo post's redo: a new caption, and its photos picked again.
         if (c.photos) {
-          this.setChoices(t.id, { script: undefined, photos: undefined });
+          this.setChoices(t.id, { script: undefined, photos: undefined, drawn: undefined });
           this.campaigns.updateTask(t.id, { state: "queued", reviewId: null });
           log(t, "redo: its caption is written and its photos picked again");
           return;
