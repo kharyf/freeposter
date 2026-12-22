@@ -279,6 +279,54 @@ test("a saved drawing whose file is gone is drawn again", async () => {
   assert.notEqual(s.rendered[1].base, s.drawn[0].out);
 });
 
+/** A campaign with one Photo Style instruction per post time, all on Tuesday, in the order given. */
+function photoStyleCampaign(s: Awaited<ReturnType<typeof drawSetup>>, times: string[]) {
+  const makes = times.map((at): MakeInstruction => ({
+    kind: "make", count: 1, style: "slideshow", hook: { pick: "random" }, angle: { pick: "random" }, cta: { pick: "random" }, types: [],
+    post: { at }, source: "row", photoStyle: s.style.id, sec: 7, instructions: "flowers",
+  }));
+  const days = { ...Object.fromEntries(DAYS.map((d) => [d, []])), tue: makes } as unknown as CompiledCampaign["days"];
+  const id = s.cs.create({ name: "Lane", text: "", accountSetId: null, defaultPostTimes: ["18:00"] });
+  s.cs.confirm(id, { version: 1, days, rules: [] });
+  return id;
+}
+const taskOf = (path: string) => Number(/task-(\d+)/.exec(path)![1]);
+const later = () => new Promise((r) => setTimeout(r, 5));
+
+test("Photo Style posts draw and style one at a time, earliest slot first", async () => {
+  const events: string[] = [];
+  const s = await drawSetup({
+    draw: async (_p, out) => { events.push(`draw:${taskOf(out)}`); await later(); copyFileSync(pngPath, out); return { seed: 1 }; },
+    render: async (b, out) => {
+      events.push(`render:${taskOf(b)}`);
+      await later();
+      return [1, 2].map((i) => { const p = join(out, `slide-${i}.jpg`); copyFileSync(pngPath, p); return p; });
+    },
+  });
+  const id = photoStyleCampaign(s, ["18:00", "09:30"]);
+  await s.tick();
+  const tasks = s.cs.tasksOn(id, "2026-11-17");
+  const evening = tasks.find((t) => (t.choices as any).postTime === "18:00")!;
+  const morning = tasks.find((t) => (t.choices as any).postTime === "09:30")!;
+  assert.ok(evening.id < morning.id, "the later slot's task was made first");
+  assert.deepEqual(events, [`draw:${morning.id}`, `render:${morning.id}`, `draw:${evening.id}`, `render:${evening.id}`]);
+  assert.ok(tasks.every((t) => s.cs.task(t.id)!.state === "reviewing"));
+});
+
+test("a failed Photo Style post frees the lane for the next", async () => {
+  let first = true;
+  const s = await drawSetup({
+    render: async (_b, out) => {
+      if (first) { first = false; throw new Error("WanGP fell over"); }
+      return [1, 2].map((i) => { const p = join(out, `slide-${i}.jpg`); copyFileSync(pngPath, p); return p; });
+    },
+  });
+  const id = photoStyleCampaign(s, ["09:30", "18:00"]);
+  await s.tick();
+  const states = s.cs.tasksOn(id, "2026-11-17").map((t) => [(t.choices as any).postTime, t.state, t.error]);
+  assert.deepEqual(states.map((x) => x.slice(0, 2)).sort(), [["09:30", "failed"], ["18:00", "reviewing"]]);
+});
+
 test("the writer is shown the campaign's recent subjects", async () => {
   const s = await drawSetup();
   const id = s.campaign({ photoStyle: s.style.id, sec: 7, sound: "pop", instructions: "flowers" });

@@ -295,6 +295,9 @@ export class CampaignWorker {
   instructedCaption: CampaignWorkerDeps["instructedCaption"];
   /** long steps (the script, the audio) running in this process, by task id */
   work = new Map<number, Promise<void>>();
+  /** Photo Style posts waiting for their turn to draw and style (photoLane), and whether one is running or being picked */
+  private photoWaiting: { id: number; go: () => void }[] = [];
+  private photoBusy = false;
   running: Promise<void> | undefined;
   timer: NodeJS.Timeout | undefined;
   /**
@@ -897,7 +900,37 @@ export class CampaignWorker {
    * reused. The drawing is saved first (choices.drawn): a restart while styling styles it again instead of drawing anew.
    * Never falls back to tagged images: a failure fails the task.
    */
-  private async drawSubject(id: number) {
+  private drawSubject(id: number): Promise<void> {
+    return this.photoLane(id, () => this.drawAndStyle(id));
+  }
+
+  /**
+   * Runs one Photo Style post's GPU work at a time, so its draw and style go back to back instead of every waiting post
+   * drawing before any is styled. When the lane frees, the waiting post with the earliest slot goes next (read then, so
+   * a retime while waiting counts); the pick waits one macrotask, so posts arriving together (a restart's) are ordered.
+   */
+  private photoLane(id: number, fn: () => Promise<void>): Promise<void> {
+    return new Promise<void>((resolve, reject) => {
+      this.photoWaiting.push({ id, go: () => fn().then(resolve, reject).finally(() => { this.photoBusy = false; this.nextPhoto(); }) });
+      this.nextPhoto();
+    });
+  }
+
+  private nextPhoto() {
+    if (this.photoBusy || !this.photoWaiting.length) return;
+    this.photoBusy = true;
+    setImmediate(() => {
+      const slot = (id: number) => {
+        const t = this.campaigns.task(id);
+        return `${t?.date ?? "9999-99-99"} ${(t?.choices as unknown as TaskChoices | undefined)?.postTime ?? "99:99"} ${String(id).padStart(12, "0")}`;
+      };
+      this.photoWaiting.sort((a, b) => (slot(a.id) < slot(b.id) ? -1 : 1));
+      this.photoWaiting.shift()!.go();
+    });
+  }
+
+  private async drawAndStyle(id: number) {
+    if (this.replaced(id)) return; // its row changed while it waited for its turn
     const c = this.choices(id);
     const problem = this.photoStyleProblem(c);
     if (problem) return this.fail(id, problem);
