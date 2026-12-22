@@ -723,6 +723,18 @@ export class CampaignStore {
       .all(campaignId, limit) as { s: string }[]).map((r) => r.s);
   }
 
+  /**
+   * The voices a campaign's Pure Gameplay tasks were given, newest first, at most `limit`, with each task's row text
+   * (a raw cut's voice is never heard). Replaced and failed tasks are left out.
+   */
+  recentGameplayVoices(campaignId: number, limit: number): { taskId: number; voice: string; instructions: string | null }[] {
+    return this.db
+      .prepare(`SELECT id AS taskId, coalesce(json_extract(choices, '$.voice'), json_extract(choices, '$.gameplay.voice')) AS voice,
+        json_extract(choices, '$.instruction.instructions') AS instructions FROM campaign_tasks
+        WHERE campaign_id = ? AND state NOT IN ('replaced', 'failed') AND voice IS NOT NULL ORDER BY id DESC LIMIT ?`)
+      .all(campaignId, limit) as { taskId: number; voice: string; instructions: string | null }[];
+  }
+
   tasksIn(states: TaskState[]): CampaignTask[] {
     if (!states.length) return [];
     return this.db

@@ -133,6 +133,8 @@ export interface TaskChoices {
   redoNote?: string;
   /** a Pure Gameplay row's footage and voice, fixed when its script was written (or its brief went out) */
   gameplay?: { footage: FootageFile[]; voice: string; brief?: GameplayBrief; endCard?: ManifestEndCard | null };
+  /** a Pure Gameplay task's rotated voice (its row and campaign named none), recorded the moment it was picked */
+  voice?: string;
   voiceover?: string;
   music?: string;
   /** a post line: the kept task whose video it posts */
@@ -179,6 +181,8 @@ const ACTIVE: TaskState[] = ["queued", "awaiting_agent", "scripting", "rendering
 const PENDING_JOBS = ["queued", "running", "retry", "waiting_quota"];
 /** Campaign reviews wait for the user well past their post time (approved a later day, it takes a later time). */
 const REVIEW_HOURS = 24 * 7;
+/** How many of a campaign's latest Pure Gameplay voices the next one's rotation looks back over. */
+const RECENT_VOICES = 50;
 /** How far ahead a post is placed before giving up (a cap of 0, say). */
 const MAX_DAYS_AHEAD = 60;
 /** A post line takes a kept video made at most this many days before its own day. */
@@ -692,7 +696,8 @@ export class CampaignWorker {
 
   /**
    * A Pure Gameplay task's footage (from its row's "footage:" lines, else its campaign's Autorun instructions), voice
-   * (its "voice:" line, else the Autorun one, else the default; it must be allowed), cut ("cut: raw" on the row only),
+   * (its "voice:" line, else the Autorun one, else the allowed voice the campaign used least recently; a raw cut, which
+   * speaks none, gets the default), cut ("cut: raw" on the row only),
    * end card (the row's "end card:" line, else the Autorun one; its image read and fixed by sha256) and usable moments,
    * each file indexed once (a raw cut needs none). Null: the task failed, with why.
    */
@@ -706,10 +711,18 @@ export class CampaignWorker {
     if (tagged) { this.fail(id, tagged); return null; }
     const directives = parseDirectives(text);
     directives.rest = expandTextTags(this.store, directives.rest, setId); // a text resource's @tag reads as its words
-    let voice: string;
-    try { voice = pickVoice(this.store, directives.voice ?? parseDirectives(autorun).voice); } catch (err) { this.fail(id, (err as Error).message); return null; }
     if (directives.cut !== null && directives.cut !== "raw" && directives.cut !== "narrated") { this.fail(id, "cut must be raw or narrated"); return null; }
     const raw = directives.cut === "raw";
+    const asked = directives.voice ?? parseDirectives(autorun).voice;
+    let voice: string;
+    if (asked !== null || raw) {
+      try { voice = pickVoice(this.store, asked); } catch (err) { this.fail(id, (err as Error).message); return null; }
+    } else {
+      // None named: the task keeps the voice it was given (while still allowed), else the campaign's least recent one,
+      // recorded at once (nothing awaited since the history was read) so a task made alongside sees it as used.
+      voice = c.voice && allowedVoices(this.store).voices.includes(c.voice) ? c.voice : pickVoice(this.store, null, this.recentVoices(t));
+      if (c.voice !== voice) this.setChoices(id, { voice });
+    }
     const endCard = await this.readEndCard(endCardFor(text, autorun));
     if (typeof endCard === "string") { this.fail(id, endCard); return null; }
     const footage = await this.gameplay.resolve(pointersFor(text, autorun));
@@ -1085,6 +1098,12 @@ export class CampaignWorker {
     const look = lookByKey(this.store, key);
     if (!look || look.hidden) return this.fail(t.id, `the Lemo style ${key} is no longer in Lemo-Opuscar`);
     this.sendBrief(t, c, buildBrief(this.store, c, look, postAt, now), look.name);
+  }
+
+  /** The voices this task's campaign spoke in lately, newest first: not its own, nor a raw cut's (no voice is heard). */
+  private recentVoices(t: CampaignTask): string[] {
+    return this.campaigns.recentGameplayVoices(t.campaignId, RECENT_VOICES)
+      .filter((r) => r.taskId !== t.id && parseDirectives(r.instructions ?? "").cut !== "raw").map((r) => r.voice);
   }
 
   /** A Pure Gameplay Agent row's brief: its footage's usable moments, the voices it may use and its quoted lines. */

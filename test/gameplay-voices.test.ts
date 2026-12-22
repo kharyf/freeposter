@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { config } from "../src/config.ts";
-import { allowedVoices, pickVoice, setAllowedVoices } from "../src/edit/gameplay/voices.ts";
+import { allowedVoices, leastRecentVoice, pickVoice, setAllowedVoices } from "../src/edit/gameplay/voices.ts";
 import type { RunCli } from "../src/edit/gameplay/voicestudio.ts";
 import { publishers } from "../src/platforms/index.ts";
 import { Runner } from "../src/runner.ts";
@@ -42,6 +42,30 @@ test("pickVoice gives the default when none is asked for, and an allowed one whe
   setAllowedVoices(store, PRESETS, { voices: ["expr-voice-2-f", "expr-voice-3-m"], defaultVoice: "expr-voice-2-f" });
   assert.equal(pickVoice(store, null), "expr-voice-2-f");
   assert.equal(pickVoice(store, "expr-voice-3-m"), "expr-voice-3-m");
+});
+
+test("leastRecentVoice puts a never-used voice first, in the allowed list's order", () => {
+  assert.equal(leastRecentVoice(["a", "b", "c"], []), "a");
+  assert.equal(leastRecentVoice(["a", "b", "c"], ["a"]), "b");
+  assert.equal(leastRecentVoice(["a", "b", "c"], ["b", "a"]), "c");
+});
+
+test("leastRecentVoice picks the voice whose latest use is oldest once all were used", () => {
+  assert.equal(leastRecentVoice(["a", "b", "c"], ["c", "b", "a"]), "a");
+  assert.equal(leastRecentVoice(["a", "b", "c"], ["a", "c", "a", "b", "c"]), "b");
+  assert.equal(leastRecentVoice(["a"], ["a", "a"]), "a");
+});
+
+test("leastRecentVoice ignores voices in the history that are no longer allowed", () => {
+  assert.equal(leastRecentVoice(["a", "b"], ["gone", "a"]), "b");
+});
+
+test("pickVoice rotates when none is asked for and a history is given; an asked voice still wins", () => {
+  const store = newStore();
+  setAllowedVoices(store, PRESETS, { voices: ["expr-voice-2-f", "expr-voice-3-m"], defaultVoice: "expr-voice-2-f" });
+  assert.equal(pickVoice(store, null, ["expr-voice-2-f"]), "expr-voice-3-m");
+  assert.equal(pickVoice(store, "expr-voice-2-f", ["expr-voice-2-f"]), "expr-voice-2-f");
+  assert.throws(() => pickVoice(store, "Tyrell", []), /voice Tyrell isn't one/);
 });
 
 test("pickVoice refuses a voice that isn't allowed, naming the allowed ones", () => {

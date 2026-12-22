@@ -24,6 +24,7 @@ import { readGameplayManifest } from "../src/edit/gameplay/manifest.ts";
 import { PURE_GAMEPLAY_ID } from "../src/edit/settings.ts";
 import { publishers } from "../src/platforms/index.ts";
 import type { ProductionSpec } from "../src/produce/spec.ts";
+import { setAllowedVoices } from "../src/edit/gameplay/voices.ts";
 import { ProductionStore } from "../src/produce/store.ts";
 import { hashFile } from "../src/review/media.ts";
 import { ReviewService } from "../src/review/service.ts";
@@ -2409,6 +2410,55 @@ test("a Pure Gameplay row naming a voice that isn't allowed fails naming the all
   const [t] = s.cs.tasksOn(id, "2026-11-17");
   await s.tick();
   assert.match(s.cs.task(t.id)!.error ?? "", /voice Tyrell isn't one Pure Gameplay may use; allowed: expr-voice-2-f/);
+});
+
+test("Pure Gameplay rows naming no voice rotate through the allowed voices, least recently used first", async () => {
+  const s = gameplaySetup();
+  setAllowedVoices(s.store, ["expr-voice-2-f", "expr-voice-3-m", "expr-voice-4-f"], { voices: ["expr-voice-2-f", "expr-voice-3-m", "expr-voice-4-f"], defaultVoice: "expr-voice-2-f" });
+  const narrated = (id: number, time: string, text = "footage: C:/games/run1.mp4") => tableRow(s, { id, time, style: PURE_GAMEPLAY_ID, text });
+  const id = tableCampaign(s, [
+    narrated(2, "09:00"), narrated(3, "10:00"), narrated(4, "11:00"), narrated(5, "12:00"),
+    narrated(6, "13:00", "footage: C:/games/run1.mp4\nvoice: expr-voice-4-f"), // a voice: line still wins
+  ]);
+  s.worker.materialize();
+  await s.tick();
+  const voices = s.cs.tasksOn(id, "2026-11-17").map((t) => {
+    assert.equal(t.state, "editing", t.error ?? "");
+    return readGameplayManifest(s.store.edit(t.editId!)!.sourcePath).voice;
+  });
+  assert.deepEqual(voices, ["expr-voice-2-f", "expr-voice-3-m", "expr-voice-4-f", "expr-voice-2-f", "expr-voice-4-f"]);
+});
+
+test("a raw cut speaks no voice, so it doesn't rotate and its voice isn't counted as used", async () => {
+  const s = gameplaySetup();
+  setAllowedVoices(s.store, ["expr-voice-2-f", "expr-voice-3-m"], { voices: ["expr-voice-2-f", "expr-voice-3-m"], defaultVoice: "expr-voice-2-f" });
+  const raw = tableRow(s, { id: 1, time: "14:00", style: PURE_GAMEPLAY_ID, sec: 30, text: "footage: C:/games/*.mp4\ncut: raw" });
+  const id = tableCampaign(s, [raw]);
+  s.worker.materialize();
+  await s.tick();
+  const [r] = s.cs.tasksOn(id, "2026-11-17");
+  assert.equal(r.state, "editing", r.error ?? "");
+  assert.equal((r.choices as unknown as TaskChoices).voice, undefined);
+  assert.equal(readGameplayManifest(s.store.edit(r.editId!)!.sourcePath).voice, "expr-voice-2-f");
+  s.cs.setRows(id, [raw, tableRow(s, { id: 2, time: "15:00", style: PURE_GAMEPLAY_ID, text: "footage: C:/games/run1.mp4" })]);
+  s.worker.materialize();
+  await s.tick();
+  const n = s.cs.tasksOn(id, "2026-11-17").find((t) => t.id !== r.id)!;
+  assert.equal(n.state, "editing", n.error ?? "");
+  assert.equal(readGameplayManifest(s.store.edit(n.editId!)!.sourcePath).voice, "expr-voice-2-f");
+});
+
+test("a Pure Gameplay task keeps the voice it was given when it is made again", async () => {
+  const s = gameplaySetup();
+  setAllowedVoices(s.store, ["expr-voice-2-f", "expr-voice-3-m"], { voices: ["expr-voice-2-f", "expr-voice-3-m"], defaultVoice: "expr-voice-2-f" });
+  const id = tableCampaign(s, [tableRow(s, { style: PURE_GAMEPLAY_ID, text: "footage: C:/games/run1.mp4" })]);
+  s.worker.materialize();
+  const [t] = s.cs.tasksOn(id, "2026-11-17");
+  s.cs.updateTask(t.id, { choices: { ...t.choices, voice: "expr-voice-3-m" } });
+  await s.tick();
+  const done = s.cs.task(t.id)!;
+  assert.equal(done.state, "editing", done.error ?? "");
+  assert.equal(readGameplayManifest(s.store.edit(done.editId!)!.sourcePath).voice, "expr-voice-3-m");
 });
 
 // ---- Pure Gameplay Agent rows: the agent writes the script ----
