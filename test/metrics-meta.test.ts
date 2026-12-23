@@ -114,6 +114,41 @@ test("facebook still reads views when the retention request fails", async () => 
   }
 });
 
+test("facebook falls back to Reels insight metrics when video_insights rejects legacy video metrics with (#100)", async () => {
+  const reelsPayload = {
+    data: [
+      { name: "fb_reels_total_plays", values: [{ value: 420 }] },
+      { name: "blue_reels_play_count", values: [{ value: 390 }] },
+      { name: "post_video_avg_time_watched", values: [{ value: 3450 }] },
+      { name: "post_video_likes_by_reaction_type", values: [{ value: { like: 11, love: 3 } }] },
+      { name: "post_video_social_actions", values: [{ value: { share: 2, comment: 4 } }] },
+    ],
+  };
+  const m = mockFetch((url) => {
+    const metric = new URL(url).searchParams.get("metric") ?? "";
+    if (metric.includes("total_video_views")) {
+      return json({ error: { message: "(#100) The value must be a valid insights metric", type: "OAuthException", code: 100 } }, 400);
+    }
+    if (metric.includes("fb_reels_total_plays")) {
+      return json(reelsPayload);
+    }
+    return json({ error: { message: "(#100) Invalid metric", type: "OAuthException", code: 100 } }, 400);
+  });
+  try {
+    const r = await facebook.metrics!(fb);
+    assert.equal(r.views, 420);
+    assert.equal(r.viewsKind, "views");
+    assert.equal(r.raw.fb_reels_total_plays, 420);
+    assert.equal(r.raw.blue_reels_play_count, 390);
+    assert.equal(r.raw.post_video_avg_time_watched, 3450);
+    assert.equal(r.raw.reactions, 14);
+    assert.equal(r.raw.shares, 2);
+    assert.equal(r.raw.comments, 4);
+  } finally {
+    m.restore();
+  }
+});
+
 for (const [name, p, ctx] of [["instagram", instagram, ig], ["facebook", facebook, fb]] as const) {
   test(`${name} graph code 10 or 200 → NeedsPermission`, async () => {
     for (const f of ["meta-permission-10", "meta-permission-200"]) {

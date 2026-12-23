@@ -14,8 +14,17 @@ const INSIGHT_METRICS = [
   "total_video_views", "total_video_plays", "total_video_avg_time_watched", "total_video_impressions_unique",
   "total_video_reactions_by_type_total", "total_video_stories_by_action_type",
 ].join(",");
+// Graph API v24+ rejects legacy video metrics on Reels with (#100) "The value must be a valid insights metric".
+const REELS_INSIGHT_METRICS = [
+  "fb_reels_total_plays", "blue_reels_play_count", "post_video_avg_time_watched", "post_video_view_time",
+  "post_video_likes_by_reaction_type", "post_video_social_actions",
+].join(",");
+const REELS_CORE_METRICS = "fb_reels_total_plays,blue_reels_play_count,post_video_avg_time_watched";
 // Reels only, so asked for separately: a metric Graph won't give (or has retired) must not cost the views above.
 const RETENTION_METRICS = "post_video_retention_graph,post_video_avg_time_watched";
+
+const isInvalidInsightMetric = (err: unknown) =>
+  err instanceof FatalError && err.graph?.code === 100 && /valid insights metric|invalid metric/i.test(err.graph.message ?? "");
 
 export const facebook: Publisher = {
   platform: "facebook",
@@ -132,12 +141,23 @@ export const facebook: Publisher = {
   async metrics(ctx) {
     const videoId = ctx.progress.videoId;
     if (!videoId) throw new Gone("no Facebook video id recorded for this job");
-    const data = await graphInsights(`${graph()}/${videoId}/video_insights?metric=${INSIGHT_METRICS}`, ctx.account.accessToken, "Facebook");
+    let data: { name: string; value: unknown }[];
+    try {
+      data = await graphInsights(`${graph()}/${videoId}/video_insights?metric=${INSIGHT_METRICS}`, ctx.account.accessToken, "Facebook");
+    } catch (err) {
+      if (!isInvalidInsightMetric(err)) throw err;
+      try {
+        data = await graphInsights(`${graph()}/${videoId}/video_insights?metric=${REELS_INSIGHT_METRICS}`, ctx.account.accessToken, "Facebook");
+      } catch (err2) {
+        if (!isInvalidInsightMetric(err2)) throw err2;
+        data = await graphInsights(`${graph()}/${videoId}/video_insights?metric=${REELS_CORE_METRICS}`, ctx.account.accessToken, "Facebook");
+      }
+    }
     const raw: Record<string, number> = {};
     for (const d of data) {
       if (typeof d.value === "number") raw[d.name] = d.value;
-      else if (d.name === "total_video_reactions_by_type_total") raw.reactions = sum(d.value);
-      else if (d.name === "total_video_stories_by_action_type") {
+      else if (d.name === "total_video_reactions_by_type_total" || d.name === "post_video_likes_by_reaction_type") raw.reactions = sum(d.value);
+      else if (d.name === "total_video_stories_by_action_type" || d.name === "post_video_social_actions") {
         const by = (d.value ?? {}) as Record<string, number>;
         if (typeof by.share === "number") raw.shares = by.share;
         if (typeof by.comment === "number") raw.comments = by.comment;
@@ -152,7 +172,8 @@ export const facebook: Publisher = {
     } catch {
       // The curve is extra: the reading above stands without it.
     }
-    return { views: raw.total_video_views ?? raw.total_video_plays ?? null, viewsKind: "views", raw, retention };
+    const views = raw.total_video_views ?? raw.total_video_plays ?? raw.fb_reels_total_plays ?? raw.blue_reels_play_count ?? null;
+    return { views, viewsKind: "views", raw, retention };
   },
 };
 
