@@ -229,3 +229,36 @@ test("a task that has taken a held file shows at its slot, not at the file's arr
   assert.equal(entries.find((e) => e.key === `task:${tid}`)?.at, localAt(day, "11:34"));
   assert.equal(entries.some((e) => e.key === "drive:f1"), false, "the file isn't shown on its own as well");
 });
+
+test("a campaign video that failed before it became a post stays on the calendar, saying why", () => {
+  const { store, cs, id } = setup([row()]);
+  const from = dayFromNow(2), to = from + DAY;
+  const task = cs.addTask({ campaignId: id, date: dayKey(from), dayIndex: new Date(from).getDay(), instructionIndex: ROW_INSTRUCTION_BASE + 1, copy: 0, kind: "make", choices: { postTime: "09:00", instruction: { kind: "make", post: { at: "09:00" } } } })!;
+  cs.updateTask(task, { state: "failed", error: "Facebook: accepts up to 90s; the video is 101.5s" });
+  const [e, ...rest] = calendar(store, from, to, cs);
+  assert.equal(rest.length, 0);
+  assert.equal(e.key, `task:${task}`);
+  assert.equal(e.at, localAt(dayKey(from), "09:00"));
+  assert.equal(e.status, "not posted");
+  assert.equal(e.stopped, true);
+  assert.match(e.note!, /accepts up to 90s/);
+  assert.deepEqual(campaignPlan(store, cs, from, to), [], "it isn't upcoming");
+  // Its row changed and it was made again: only the new video counts.
+  cs.updateTask(task, { state: "replaced" });
+  assert.ok(!calendar(store, from, to, cs).some((x) => x.key === `task:${task}`));
+});
+
+test("a failed campaign video's Drive file isn't also shown at the time it arrived", () => {
+  const { store, cs, id } = setup([row({ origin: "drive", text: "Clip" })]);
+  const from = dayFromNow(2), to = from + 2 * DAY;
+  const file = (driveId: string) => store.upsertDriveFile(driveId, {
+    name: `${driveId}_RAW.mp4`, state: "failed", size: 1, scheduledAt: from + 3_600_000, note: "its campaign task couldn't post it",
+    choice: { name: driveId, styleId: null, setId: 1, raw: true, latest: to },
+  });
+  file("taken");
+  file("other");
+  const task = cs.addTask({ campaignId: id, date: dayKey(from), dayIndex: new Date(from).getDay(), instructionIndex: ROW_INSTRUCTION_BASE + 1, copy: 0, kind: "post", choices: { postTime: "09:00", driveId: "taken", instruction: { kind: "post", name: "Clip", at: "09:00" } } })!;
+  cs.updateTask(task, { state: "failed", error: "too long" });
+  const stopped = calendar(store, from, to, cs).filter((e) => e.stopped).map((e) => e.key);
+  assert.deepEqual(stopped, ["drive:other", `task:${task}`]);
+});

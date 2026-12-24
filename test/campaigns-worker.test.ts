@@ -26,8 +26,10 @@ import { publishers } from "../src/platforms/index.ts";
 import type { ProductionSpec } from "../src/produce/spec.ts";
 import { setAllowedVoices } from "../src/edit/gameplay/voices.ts";
 import { ProductionStore } from "../src/produce/store.ts";
-import { hashFile } from "../src/review/media.ts";
+import { hashFile, makeMaster } from "../src/review/media.ts";
 import { ReviewService } from "../src/review/service.ts";
+import { Runner } from "../src/runner.ts";
+import { postOutcome } from "../src/calendar.ts";
 import { account, makeVideo, newStore, tmp } from "./helpers.ts";
 
 // Local-time days are the point of these tests: pin a zone with a daylight-saving change.
@@ -2933,4 +2935,53 @@ test("a raw cut's directives are never passed off as what the video says", async
   assert.equal(asked.length, 1);
   assert.equal(asked[0].words, "", "a raw cut has no speech");
   assert.equal(s.reviews.reviews.get(s.cs.task(t.id)!.reviewId!)!.draft.caption, "Play on. #vanticpartner");
+});
+
+/** A held _RAW Drive file `sec` seconds long, taken by a Drive row of a campaign posting to `platforms`. */
+async function longDriveFile(sec: number, platforms: ("facebook" | "instagram")[]) {
+  const s = setup();
+  // Renders are kept per process by the review's id, and every test's store starts at review 1: this one is its own.
+  (s.reviews as unknown as { deps: { prepare?: unknown } }).deps.prepare = async (source: string, key: string, dir: string) => {
+    const m = await makeMaster(source, `${key}-long-${platforms.join("-")}`, dir);
+    return { masterPath: m.path, masterSha256: m.sha256, durationSec: m.durationSec };
+  };
+  s.store.db.prepare("DELETE FROM accounts").run();
+  for (const p of platforms) s.store.upsertAccount(account(p));
+  s.clock.now = at(2026, 11, 17, 10);
+  const id = tableCampaign(s, [tableRow(s, { id: 1, origin: "drive", text: "Launch", days: ["thu"], time: "09:00" })]);
+  const video = makeVideo(tmp(), "long.mp4", ["-f", "lavfi", "-i", "color=c=navy:size=360x640:rate=5", "-t", String(sec), "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p"]);
+  s.store.upsertDriveFile("f1", {
+    name: "Launch_RAW.mp4", state: "held", size: 1, sourcePath: video, sha256: await hashFile(video), caption: "Launch day", title: "Launch",
+    uploadedAt: s.clock.now - 3_600_000, choice: { name: "Launch", styleId: null, setId: 1, raw: true, latest: s.clock.now + 4 * 86_400_000 }, heldBy: id, note: "held by campaign Table",
+  });
+  s.worker.materialize();
+  await s.tick();
+  await s.tick();
+  return { s, task: s.cs.tasksOn(id, "2026-11-19")[0].id };
+}
+
+test("a video too long for Facebook still posts to Instagram, and ends partially posted", async () => {
+  const { s, task } = await longDriveFile(101, ["facebook", "instagram"]);
+  const review = await s.approve(task);
+  await s.tick();
+  const jobs = () => s.store.jobsForPost(review.postId!);
+  assert.deepEqual(jobs().map((j) => j.platform).sort(), ["facebook", "instagram"]);
+  // Both uploads come due: Facebook's is refused on length before anything is sent.
+  s.store.db.prepare("UPDATE jobs SET state = 'queued', next_run_at = 0").run();
+  const sent: string[] = [];
+  const fake = (p: "facebook" | "instagram") => ({ ...publishers[p], refresh: undefined, publish: async () => { sent.push(p); return { url: `https://${p}.example/1` }; } });
+  const runner = new Runner(s.store, { ...publishers, facebook: fake("facebook"), instagram: fake("instagram") } as unknown as typeof publishers, tmp());
+  await Promise.all(runner.tick());
+  assert.deepEqual(sent, ["instagram"], JSON.stringify(jobs().map((j) => [j.platform, j.state, j.error])));
+  assert.match(jobs().find((j) => j.platform === "facebook")!.error!, /accepts up to 90s; this video is 101/);
+  assert.equal(postOutcome(jobs()), "partial");
+  await s.tick();
+  assert.equal(s.cs.task(task)!.state, "posted");
+  assert.match(s.cs.task(task)!.error!, /facebook: .*90s/);
+});
+
+test("a video too long for every account still fails, with the reason", async () => {
+  const { s, task } = await longDriveFile(101, ["facebook"]);
+  assert.equal(s.cs.task(task)!.state, "failed");
+  assert.match(s.cs.task(task)!.error!, /accepts up to 90s/);
 });

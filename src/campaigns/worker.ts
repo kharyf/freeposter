@@ -1427,6 +1427,7 @@ export class CampaignWorker {
       via: "campaign",
       expireAtSchedule: false,
       expiresInHours: REVIEW_HOURS,
+      allowTooLong: true,
       ...(keep ? { keep } : {}),
       ...(sound && !slideshow ? { sound } : {}),
       // Photos need no R2 hosting only when every platform that would pull them by URL gets them from the phone.

@@ -75,6 +75,8 @@ export interface ReviewDraft {
   sound?: string;
   /** the post goes through PhonePoster, so photos need no R2 hosting */
   viaPhonePoster?: boolean;
+  /** a campaign's video: one too long for some of its accounts still goes to the others (see Draft.allowTooLong) */
+  allowTooLong?: boolean;
 }
 
 export interface Review {

@@ -52,6 +52,8 @@ export interface ReviewRequest {
   sound?: string;
   /** the post goes through PhonePoster, so photos need no R2 hosting */
   viaPhonePoster?: boolean;
+  /** a video too long for some of its accounts still goes to the others (see Draft.allowTooLong) */
+  allowTooLong?: boolean;
 }
 
 export interface Prepared {
@@ -263,6 +265,7 @@ export class ReviewService {
     await checkDraft(this.store, this.deps.publishers, {
       sourcePath: source, sha256: "", caption: q.caption, title: q.title, accountIds: q.accountIds, tiktok: q.tiktok,
       scheduledAt: q.scheduledAt, captionTopic, ...(photos ? { photos } : {}), ...(q.viaPhonePoster ? { viaPhonePoster: true } : {}),
+      ...(q.allowTooLong ? { allowTooLong: true } : {}),
     }, true);
 
     const now = Date.now();
@@ -275,6 +278,7 @@ export class ReviewService {
       allowDuplicate: q.allowDuplicate, captionTopic, ...(q.keep !== undefined ? { keep: q.keep } : {}), ...(autoTypes ? { autoTypes } : {}),
       ...(photos ? { photos } : {}),
       ...(q.viaPhonePoster ? { viaPhonePoster: true } : {}),
+      ...(q.allowTooLong ? { allowTooLong: true } : {}),
       ...(q.sound && !photos ? { sound: q.sound } : {}),
     };
     const { review, superseded } = this.reviews.create({ subjectKind: q.subject.kind, subjectId, revision, sourcePath: source, draft, expiresAt, requestedVia: q.via });
@@ -417,6 +421,7 @@ export class ReviewService {
       tiktok: r.draft.tiktok, scheduledAt: r.draft.scheduledAt, editId: null, requireEdit: false, captionTopic: null,
       // The master re-encodes the edit's own timeline, so the cover's time still points at the same frame.
       cover: r.subjectKind === "edit" && r.subjectId !== null ? coverOf(this.store.edit(r.subjectId)) : null,
+      ...(r.draft.allowTooLong ? { allowTooLong: true } : {}),
     };
   }
 

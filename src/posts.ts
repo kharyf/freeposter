@@ -63,6 +63,11 @@ export interface Draft {
   photos?: PhotoSet | null;
   /** the post goes through PhonePoster (the phone), which uses local files: photos need no R2 hosting */
   viaPhonePoster?: boolean;
+  /**
+   * a campaign's video: one too long for some of its accounts still goes to the others. The runner refuses the
+   * uploads that are too long, so the post ends partially posted and says why.
+   */
+  allowTooLong?: boolean;
 }
 
 /**
@@ -108,6 +113,7 @@ export async function checkDraft(store: Store, publishers: Record<Platform, Publ
   // A caption the AI will write is checked as its fallback; whatever it writes is checked against these accounts.
   const text = d.captionTopic ? { caption: FALLBACK_CAPTION, title: d.title || fallbackText(d.captionTopic).title } : {};
   const problems: string[] = [];
+  const tooLong: string[] = [];
   for (const a of accounts as Account[]) {
     const p = publishers[a.platform];
     const head = sharedFrom(store, a);
@@ -115,9 +121,10 @@ export async function checkDraft(store: Store, publishers: Record<Platform, Publ
     const reason = p.validate({ ...d, caption: postedCaption(d.caption), ...text, id: 0, createdAt: 0 }, a);
     if (reason) problems.push(`${p.label} (${a.name}): ${reason}`);
     const max = p.maxDurationSec(a);
-    if (durationSec > max + 0.05) problems.push(`${p.label} (${a.name}): accepts up to ${max}s; the video is ${durationSec.toFixed(1)}s`);
+    if (durationSec > max + 0.05) tooLong.push(`${p.label} (${a.name}): accepts up to ${max}s; the video is ${durationSec.toFixed(1)}s`);
     if (durationSec < p.minDurationSec) problems.push(`${p.label} (${a.name}): needs at least ${p.minDurationSec}s`);
   }
+  if (!d.allowTooLong || tooLong.length === accounts.length) problems.push(...tooLong);
   if (problems.length) throw new Error(problems.join("\n"));
   checkDuplicates(store, publishers, d.sha256, accounts as Account[], allowDuplicate, "video");
   return { accounts: accounts as Account[], durationSec };

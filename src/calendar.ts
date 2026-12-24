@@ -234,6 +234,32 @@ export function campaignPlan(store: Store, cs: CampaignStore, from: number, to: 
   return out;
 }
 
+/**
+ * The campaigns' videos in [from, to) that failed before they became a post: each stays at its slot, saying why, instead
+ * of leaving the calendar. (One that became a post is shown as that post.) driveIds are the Drive files of all that have a
+ * slot, in the range or not: each is shown there, not at the time the file arrived.
+ */
+function failedVideos(store: Store, cs: CampaignStore, from: number, to: number): { entries: CalendarEntry[]; driveIds: Set<string> } {
+  const out: CalendarEntry[] = [];
+  const driveIds = new Set<string>();
+  const rows = store.db.prepare("SELECT id FROM campaign_tasks WHERE post_id IS NULL AND state = 'failed'").all() as { id: number }[];
+  for (const { id } of rows) {
+    const t = cs.task(id)!;
+    const c = cs.campaign(t.campaignId);
+    const ch = t.choices as { postTime?: string | null; instruction?: MakeInstruction | PostInstruction; driveId?: string };
+    if (!c || typeof ch.postTime !== "string" || !ch.instruction) continue;
+    if (ch.driveId) driveIds.add(ch.driveId);
+    const at = localAt(t.date, ch.postTime);
+    if (at < from || at >= to) continue;
+    out.push({
+      key: `task:${t.id}`, at, name: lineName(ch.instruction), source: "campaign", campaign: { id: c.id, name: c.name },
+      style: lineStyle(store, ch.instruction), set: setNameOf(store, c.accountSetId), raw: false,
+      status: "not posted", stopped: true, accounts: [], note: t.error,
+    });
+  }
+  return { entries: out, driveIds };
+}
+
 export function calendar(store: Store, from: number, to: number, cs?: CampaignStore, now = Date.now(), makingTaskId?: number): CalendarEntry[] {
   const setName = (id: number | undefined) => setNameOf(store, id);
   const fromDrive = (f: DriveFileRecord | undefined) => ({
@@ -281,7 +307,8 @@ export function calendar(store: Store, from: number, to: number, cs?: CampaignSt
     });
   }
 
-  const waiting: CalendarEntry[] = store.driveFilesBetween(from, to).filter((f) => !cs || f.state !== "held").map((f) => ({
+  const failed = cs ? failedVideos(store, cs, from, to) : { entries: [], driveIds: new Set<string>() };
+  const waiting: CalendarEntry[] = store.driveFilesBetween(from, to).filter((f) => (!cs || f.state !== "held") && !failed.driveIds.has(f.driveId)).map((f) => ({
     key: `drive:${f.driveId}`,
     at: f.scheduledAt!,
     name: f.choice?.name ?? f.name,
@@ -294,5 +321,5 @@ export function calendar(store: Store, from: number, to: number, cs?: CampaignSt
   }));
 
   const planned = cs ? campaignPlan(store, cs, from, to, now, makingTaskId).filter((e) => !standsIn.has(e.key)) : [];
-  return [...posts, ...held, ...waiting, ...planned].sort((a, b) => a.at - b.at || a.key.localeCompare(b.key));
+  return [...posts, ...held, ...waiting, ...planned, ...failed.entries].sort((a, b) => a.at - b.at || a.key.localeCompare(b.key));
 }
