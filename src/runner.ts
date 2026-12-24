@@ -10,7 +10,7 @@ import { StillProcessing, type PhotoPublishContext, type Publisher } from "./pla
 import { R2Host, r2Configured } from "./hosting/r2.ts";
 import { preparePhoto, PULLS_BY_URL } from "./photos.ts";
 import { hashFile } from "./review/media.ts";
-import type { PhonePosterRequest, PhonePosterResult } from "./phoneposter.ts";
+import { limitHashtags, TIKTOK_MAX_HASHTAGS, type PhonePosterRequest, type PhonePosterResult } from "./phoneposter.ts";
 import type { Account, Job, Platform, Post } from "./types.ts";
 
 export const MAX_ATTEMPTS = 6;
@@ -212,8 +212,11 @@ export class Runner {
     log(job, `posting through PhonePoster (${ref})`);
     // A post's TikTok settings (its Phone sound, comments off) are TikTok's: other apps get neither.
     const tiktok = job.platform === "tiktok";
+    // TikTok would drop the hashtags past its limit, and PhonePoster refuses to post a caption that isn't there in full.
+    const caption = tiktok ? limitHashtags(post.caption, TIKTOK_MAX_HASHTAGS) : post.caption;
+    if (caption !== post.caption) log(job, `TikTok takes ${TIKTOK_MAX_HASHTAGS} hashtags: the rest were left off`);
     const r = await this.phonePoster.post({
-      files, sound: tiktok ? post.tiktok?.phoneSound : undefined, platform: job.platform, account: account.name, caption: post.caption,
+      files, sound: tiktok ? post.tiktok?.phoneSound : undefined, platform: job.platform, account: account.name, caption,
       // Everyone: a campaign post's Only me is only there because the TikTok API demands it of posts FreePoster makes
       // on its own (nobody can choose another), and the phone doesn't post through that API.
       visibility: "public", allowComments: tiktok ? !(post.tiktok?.disableComment ?? false) : true, ref,

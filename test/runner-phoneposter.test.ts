@@ -5,7 +5,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { before, test } from "node:test";
 import type { Publisher, PublishContext } from "../src/platforms/base.ts";
-import type { PhonePosterRequest, PhonePosterResult } from "../src/phoneposter.ts";
+import { limitHashtags, type PhonePosterRequest, type PhonePosterResult } from "../src/phoneposter.ts";
 import { Runner } from "../src/runner.ts";
 import type { Platform, TikTokOptions } from "../src/types.ts";
 import { account, mockFetch, newStore, sha256, tmp, verticalSilent } from "./helpers.ts";
@@ -262,4 +262,33 @@ test("only the platforms the campaign hands to PhonePoster go through it; an Ins
   assert.equal(byPlatform.tiktok!.state, "failed");
   assert.match(byPlatform.tiktok!.error ?? "", /Phone sound/);
   assert.deepEqual(apiCalls, []);
+});
+
+test("a TikTok caption goes to the phone with its first five hashtags: TikTok's caption field keeps no more", async () => {
+  const s = setup(() => answer({}));
+  const postId = s.queue();
+  const say = (caption: string) => s.store.db.prepare("UPDATE posts SET caption = ? WHERE id = ?").run(caption, postId);
+  say("Eggshell blooms 💙\n\n#one #two #three #four #five #six #seven");
+  await s.runDue();
+  assert.equal(s.requests[0].caption, "Eggshell blooms 💙\n\n#one #two #three #four #five");
+});
+
+test("limitHashtags removes only the hashtags past the limit, wherever they are", () => {
+  assert.equal(limitHashtags("#a #b mid #c end", 2), "#a #b mid end");
+  assert.equal(limitHashtags("#a#b#c", 2), "#a#b");
+  assert.equal(limitHashtags("#a #b\n#c\nLast line", 2), "#a #b\nLast line");
+  assert.equal(limitHashtags("#café #日本 #c_1", 2), "#café #日本");
+  assert.equal(limitHashtags("We're #1 at this. #a #b", 5), "We're #1 at this. #a #b");
+  assert.equal(limitHashtags("See https://x.example/p#top #a #b", 1), "See https://x.example/p#top #a");
+  assert.equal(limitHashtags("no tags  here ", 5), "no tags  here ");
+});
+
+test("an Instagram caption keeps all its hashtags on the phone", async () => {
+  const s = setup(() => answer({}));
+  const instagram = s.store.upsertAccount(account("instagram"));
+  (s.runner as unknown as { publishers: Record<string, Publisher> }).publishers.instagram = publisher("instagram", s.apiCalls);
+  const postId = s.queue({ accounts: [instagram.id] });
+  s.store.db.prepare("UPDATE posts SET caption = ? WHERE id = ?").run("#1a #b #c #d #e #f #g", postId);
+  await s.runDue();
+  assert.equal(s.requests[0].caption, "#1a #b #c #d #e #f #g");
 });

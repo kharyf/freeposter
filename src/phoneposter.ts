@@ -10,6 +10,21 @@ import type { Platform } from "./types.ts";
 /** The platforms PhonePoster can post to (a campaign ticks which of them go through the phone). */
 export const PHONE_PLATFORMS: readonly Platform[] = ["tiktok", "instagram"];
 
+/** How many hashtags TikTok's caption field keeps (seen on the phone, TikTok 48.2.4): it drops the ones typed after. */
+export const TIKTOK_MAX_HASHTAGS = 5;
+
+/**
+ * The caption with only its first `max` hashtags: each later one goes, with the space before it. A # inside a word or a
+ * link isn't a hashtag; hashtags written together (#a#b) are separate ones.
+ */
+export function limitHashtags(caption: string, max: number): string {
+  let seen = 0;
+  return caption.replace(/(\s*)(?<![\p{L}\p{N}\p{M}_&/])((?:#[\p{L}\p{N}\p{M}_]+)+)/gu, (_all, space: string, run: string) => {
+    const kept = run.match(/#[^#]+/g)!.filter(() => ++seen <= max).join("");
+    return kept ? space + kept : "";
+  });
+}
+
 export type PhonePosterExec = (cmd: string, args: string[], opts: { cwd: string; timeoutMs: number }) =>
   Promise<{ code: number | null; stdout: string; stderr: string; timedOut: boolean }>;
 
