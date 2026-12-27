@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { inflateSync } from "node:zlib";
 import { config, envFile, redirectUri, reloadConfig } from "../src/config.ts";
 import { publishers } from "../src/platforms/index.ts";
 import { Runner } from "../src/runner.ts";
@@ -78,6 +79,11 @@ test("the redirect folder is made from the templates with the owner's details, a
   for (const name of ["terms.html", "privacy.html"]) assert.ok(!/sign-in/i.test(readFileSync(join(dir, name), "utf8")));
   assert.match(readFileSync(join(dir, "index.html"), "utf8"), /<meta name="freeposter-redirect" content="1">/);
   assert.deepEqual(readFileSync(join(dir, "icon.png")).subarray(16, 24), Buffer.from([0, 0, 4, 0, 0, 0, 4, 0]), "a 1024×1024 app icon");
+  const png = readFileSync(join(dir, "icon.png"));
+  const idat = png.indexOf("IDAT");
+  const rows = inflateSync(png.subarray(idat + 4, idat + 4 + png.readUInt32BE(idat - 4)));
+  const alpha = (x: number, y: number) => rows[y * (1024 * 4 + 1) + 1 + x * 4 + 3];
+  assert.deepEqual([alpha(0, 0), alpha(1023, 0), alpha(0, 1023), alpha(1023, 1023)], [255, 255, 255, 255], "straight corners: TikTok refuses an icon with rounded ones");
   // no governing law set: the Terms leave that clause out
   assert.doesNotMatch(readFileSync(join(dir, "terms.html"), "utf8"), /governed by the laws|<!--if:/);
   await app.inject({ method: "PUT", url: "/api/settings", headers: { host: `localhost:${config.port}` }, payload: { values: { SITE_GOVERNING_LAW: "the State of California, USA" } } });

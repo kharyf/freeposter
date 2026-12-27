@@ -76,6 +76,10 @@ test("tiktok asks for video.list", () => {
   assert.match(new URL(tiktokPublisher.authorizeUrl("s", "v")).searchParams.get("scope")!, /(^|,)video\.list(,|$)/);
 });
 
+test("connecting TikTok always shows its consent page", () => {
+  assert.equal(new URL(tiktokPublisher.authorizeUrl("s", "v")).searchParams.get("disable_auto_auth"), "1");
+});
+
 test("x uses the video view count when the media carries one", async () => {
   const m = mockFetch(() => json(fixture("x-tweet-video")));
   try {

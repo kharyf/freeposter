@@ -41,7 +41,8 @@ import { SHOT_KINDS } from "./produce/spec.ts";
 import { blenderPath, HYPERFRAMES_VERSION, installHyperframes, installRemotion, REMOTION_VERSION, wangpDir, wangpModel, wangpModels } from "./produce/tools.ts";
 import type { ProductionWorker } from "./produce/worker.ts";
 import type { Publisher } from "./platforms/base.ts";
-import { creatorInfo } from "./platforms/tiktok.ts";
+import { NeedsPermission } from "./platforms/base.ts";
+import { creatorInfo, listVideos } from "./platforms/tiktok.ts";
 import { driveAuthorizeUrl, driveRedirectUri, exchangeDriveCode, folderIdFrom } from "./drive/client.ts";
 import type { Intake } from "./drive/intake.ts";
 import { createEditFor, isManifestSource } from "./edit/create.ts";
@@ -389,6 +390,20 @@ export function buildServer(store: Store, runner: Runner, publishers: Record<Pla
       return await creatorInfo(await runner.freshAccount(account));
     } catch (err) {
       return reply.code(502).send({ error: (err as Error).message });
+    }
+  });
+
+  /** The account's public TikTok videos with their numbers, read live: posted here, by hand or anywhere else. */
+  app.get<{ Params: { id: string }; Querystring: { cursor?: string } }>("/api/accounts/:id/tiktok-videos", async (req, reply) => {
+    const account = store.account(Number(req.params.id));
+    if (account?.platform !== "tiktok") return reply.code(404).send({ error: "not a TikTok account" });
+    const { cursor } = req.query;
+    if (cursor !== undefined && !/^\d{1,15}$/.test(cursor)) return reply.code(400).send({ error: "cursor must be a number from the last answer" });
+    try {
+      return await listVideos(await runner.freshAccount(account), cursor === undefined ? undefined : Number(cursor));
+    } catch (err) {
+      const needsPermission = err instanceof NeedsPermission;
+      return reply.code(needsPermission ? 403 : 502).send({ error: (err as Error).message, needsPermission });
     }
   });
 

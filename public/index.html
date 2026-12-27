@@ -550,6 +550,11 @@
   .an-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; border: 1.5px solid var(--ink); vertical-align: middle; }
   .an-dot.has { background: var(--ink); }
   .an-dot.warn { border-color: var(--warn); background: var(--warn); }
+  .an-tt tbody tr, .an-tt tbody tr:hover { cursor: auto; background: none; }
+  .an-tt img { display: block; width: 36px; height: 48px; object-fit: cover; border-radius: 4px; background: var(--line); }
+  .an-table.an-tt { min-width: 0; }
+  .an-tt .ttl { max-width: 150px; }
+  .an-tt .num { width: auto; }
   .an-key { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 10px; }
   .an-key span { display: inline-flex; align-items: center; gap: 5px; }
   .an-detail h3 { margin: 18px 0 6px; font-size: 13px; font-weight: 600; }
@@ -971,6 +976,7 @@
   <section id="anRet" hidden></section>
   <div id="anBody"><div class="muted">Loading…</div></div>
   <section id="anDetail" class="an-detail" hidden></section>
+  <section id="anTikTok" hidden></section>
 </div>
 
 <div id="campaigns" class="panel page" data-tab="campaigns" role="tabpanel" aria-label="Campaigns" hidden>
@@ -1367,7 +1373,7 @@ const SETUP_PLATFORMS = {
     steps: [
       `In ${ext("https://developers.tiktok.com/apps", "TikTok for Developers")}, create an app.`,
       `Add the <strong>Login Kit</strong> and <strong>Content Posting API</strong> products, and turn on <strong>Direct Post</strong>.`,
-      `Add the scopes <code>user.info.basic</code> and <code>video.publish</code>.`,
+      `Add the scopes <code>user.info.basic</code>, <code>video.publish</code> and <code>video.list</code>.`,
       () => `In the app's basic information, enter your <strong>Website URL</strong> <code>${esc(pageUrl(""))}</code>, <strong>Terms of Service URL</strong> <code>${esc(pageUrl("terms"))}</code> and <strong>Privacy Policy URL</strong> <code>${esc(pageUrl("privacy"))}</code>. For the <strong>App icon</strong>, upload FreePoster's icon, <code>${esc(pageUrl("icon.png"))}</code> (save it from that address): TikTok rejects an icon that doesn't match your site's. If TikTok asks you to verify the URLs, download its file and add it here: ${tiktokFileHtml()}`,
       `In Login Kit, register this <strong>Redirect URI</strong>:`,
       `Copy the app's <strong>Client key</strong> and <strong>Client secret</strong> into the boxes below.`,
@@ -3884,8 +3890,61 @@ async function loadAnalytics() {
   }
 }
 
+// Your TikTok videos: every public video on each connected TikTok account, however it was posted, read live from TikTok.
+const anTt = new Map(); // account id -> { videos, cursor, error, needsPermission, loading }
+
+const anTtAccounts = () => status.accounts.filter((a) => a.platform === "tiktok" && (!$("anAccount").value || String(a.id) === $("anAccount").value));
+
+async function loadAnTikTok(id, more = false) {
+  const old = anTt.get(id);
+  if (old?.loading) return;
+  const cursor = more ? old?.cursor : null;
+  const entry = { videos: old?.videos ?? [], cursor: old?.cursor ?? null, loading: true };
+  anTt.set(id, entry);
+  renderAnTikTok();
+  try {
+    const res = await fetch(`/api/accounts/${id}/tiktok-videos${cursor ? `?cursor=${cursor}` : ""}`);
+    const body = await res.json().catch(() => ({}));
+    if (res.ok) Object.assign(entry, { videos: cursor ? [...entry.videos, ...body.videos] : body.videos, cursor: body.cursor });
+    else Object.assign(entry, { error: body.error ?? "Couldn't load the videos", needsPermission: body.needsPermission });
+  } catch {
+    entry.error = "Couldn't reach FreePoster to load the videos. Is it still running?";
+  }
+  entry.loading = false;
+  keepFocus(renderAnTikTok);
+}
+
+function renderAnTikTok() {
+  const accounts = anTtAccounts();
+  $("anTikTok").hidden = !accounts.length;
+  $("anTikTok").innerHTML = `<div class="section-head"><h2>Your TikTok videos</h2><span class="muted">public videos on your account, including ones you posted yourself · read live from TikTok</span>
+      <button type="button" data-an-tt-refresh data-focus="an-tt-refresh">Refresh</button></div>` + accounts.map((a) => {
+    const t = anTt.get(a.id) ?? { videos: [] };
+    const num = (n) => `<td class="num">${n === null ? "–" : anNum(n)}</td>`;
+    const rows = t.videos.map((v) => {
+      const title = esc(v.title || "(untitled)");
+      return `<tr><td>${anHttp(v.cover) ? `<img src="${esc(v.cover)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : ""}</td>
+        <td class="ttl" title="${title}">${anHttp(v.url) ? `<a class="link" href="${esc(v.url)}" target="_blank" rel="noopener">${title}</a>` : title}</td>
+        <td class="muted">${esc(v.id)}</td><td>${v.createdAt ? new Date(v.createdAt).toLocaleDateString() : "–"}</td>${num(v.views)}${num(v.likes)}${num(v.comments)}${num(v.shares)}</tr>`;
+    }).join("");
+    const note = t.needsPermission ? `<div class="an-banner">FreePoster can't read this account's videos until it signs in again: <a href="#" class="link" data-setup="connect">Setup → Connect accounts</a>.</div>`
+      : t.error ? `<div class="over">${esc(t.error)}</div>`
+      : t.loading && !rows ? `<div class="muted">Loading…</div>` : !rows ? `<div class="muted">No public videos on this account.</div>` : "";
+    return `<h3 class="row">${icon("tiktok")} ${esc(a.name)}</h3>${note}${rows ? `<div class="an-scroll"><table class="an-table an-tt">
+      <thead><tr><th></th><th>Video</th><th>Video ID</th><th>Posted</th><th class="num">Views</th><th class="num">Likes</th><th class="num">Comments</th><th class="num">Shares</th></tr></thead>
+      <tbody>${rows}</tbody></table></div>` : ""}
+      ${t.cursor ? `<button type="button" class="an-more" data-an-tt-more="${a.id}" data-focus="an-tt-more-${a.id}" ${t.loading ? "disabled" : ""}>Load more</button>` : ""}`;
+  }).join("");
+}
+
+/** Reads each shown account from TikTok again. Not on the 60 s refresh: it would spend TikTok's rate limit. */
+function refreshAnTikTok() {
+  renderAnTikTok();
+  for (const a of anTtAccounts()) loadAnTikTok(a.id);
+}
+
 function showAnalytics() {
-  loadAnalyticsRefs().then(loadAnalytics);
+  loadAnalyticsRefs().then(() => { refreshAnTikTok(); return loadAnalytics(); });
   anDrawCharts(); // the window may have changed size while another tab showed
 }
 
@@ -4248,6 +4307,12 @@ async function saveAnLabels() {
 }
 
 for (const id of ["anAccount", "anDays", "anSource", "anCampaign", "anAge"]) $(id).addEventListener("change", loadAnalytics);
+$("anAccount").addEventListener("change", refreshAnTikTok);
+$("anTikTok").addEventListener("click", (e) => {
+  if (e.target.closest("[data-an-tt-refresh]")) refreshAnTikTok();
+  const more = e.target.closest("[data-an-tt-more]");
+  if (more) loadAnTikTok(Number(more.dataset.anTtMore), true);
+});
 $("anBody").addEventListener("click", (e) => {
   const tr = e.target.closest("[data-an-post]");
   if (tr) loadAnDetail(Number(tr.dataset.anPost)).then(() => $("anDetail").scrollIntoView({ behavior: "smooth", block: "nearest" }));

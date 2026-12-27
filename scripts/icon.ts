@@ -1,11 +1,12 @@
 // Draws FreePoster's icon (a white play mark on a blue rounded square) as PNG and ICO, without image tools.
 import { crc32, deflateSync } from "node:zlib";
 
-/** RGBA pixels of the icon at the given size, anti-aliased by 4×4 supersampling. */
-function draw(size: number): Buffer {
+const ROUNDED = 0.22; // corner radius, as a fraction of the size
+
+/** RGBA pixels of the icon at the given size, anti-aliased by 4×4 supersampling. A radius of 0 fills the square. */
+function draw(size: number, radius: number): Buffer {
   const px = Buffer.alloc(size * size * 4);
   const ss = 4;
-  const radius = 0.22; // corner radius, as a fraction of the size
   // play triangle, in unit coordinates
   const [ax, ay, bx, by, cx, cy] = [0.38, 0.28, 0.38, 0.72, 0.74, 0.5];
   const side = (px: number, py: number, x1: number, y1: number, x2: number, y2: number) => (x2 - x1) * (py - y1) - (y2 - y1) * (px - x1);
@@ -33,8 +34,8 @@ function draw(size: number): Buffer {
   return px;
 }
 
-function png(size: number): Buffer {
-  const rgba = draw(size);
+function png(size: number, radius = ROUNDED): Buffer {
+  const rgba = draw(size, radius);
   const rows = Buffer.alloc(size * (size * 4 + 1));
   for (let y = 0; y < size; y++) rgba.copy(rows, y * (size * 4 + 1) + 1, y * size * 4, (y + 1) * size * 4);
   const chunk = (type: string, data: Buffer) => {
@@ -77,4 +78,6 @@ function ico(): Buffer {
 }
 
 export const iconPng = (size = 256) => png(size);
+/** The same icon with straight corners, for app stores and reviews that round it themselves. */
+export const squareIconPng = (size: number) => png(size, 0);
 export const iconIco = ico;

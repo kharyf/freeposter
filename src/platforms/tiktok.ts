@@ -57,6 +57,44 @@ export async function creatorInfo(account: Account): Promise<CreatorInfo> {
   return tiktok("/post/publish/creator_info/query/", account.accessToken);
 }
 
+/** A Display API request (video.list scope); NeedsPermission when the account signed in without that scope. */
+async function displayApi(path: string, account: Account, json: unknown): Promise<any> {
+  let r: any;
+  try {
+    r = await requestJson(`${API}${path}`, { headers: { authorization: `Bearer ${account.accessToken}` }, json });
+  } catch (err) {
+    if (httpFailure(err)?.body?.error?.code !== "scope_not_authorized") throw err;
+    throw new NeedsPermission("sign in to TikTok again to allow analytics");
+  }
+  if (r.error?.code === "scope_not_authorized") throw new NeedsPermission("sign in to TikTok again to allow analytics");
+  return r;
+}
+
+export interface TikTokVideo {
+  id: string;
+  title: string;
+  url: string | null;
+  cover: string | null;
+  createdAt: number | null;
+  views: number | null;
+  likes: number | null;
+  comments: number | null;
+  shares: number | null;
+}
+
+/** The account's public videos, newest first, however they were posted; cursor is null on the last page. */
+export async function listVideos(account: Account, cursor?: number): Promise<{ videos: TikTokVideo[]; cursor: number | null }> {
+  const fields = "id,title,video_description,create_time,cover_image_url,share_url,view_count,like_count,comment_count,share_count";
+  const r = await displayApi(`/video/list/?fields=${fields}`, account, { max_count: 20, ...(cursor === undefined ? {} : { cursor }) });
+  if (r.error?.code && r.error.code !== "ok") throw new FatalError(`TikTok ${r.error.code}: ${r.error.message}`);
+  const videos = (r.data?.videos ?? []).map((v: any): TikTokVideo => ({
+    id: String(v.id), title: v.title || v.video_description || "", url: v.share_url ?? null, cover: v.cover_image_url ?? null,
+    createdAt: v.create_time ? v.create_time * 1000 : null,
+    views: v.view_count ?? null, likes: v.like_count ?? null, comments: v.comment_count ?? null, shares: v.share_count ?? null,
+  }));
+  return { videos, cursor: r.data?.has_more ? r.data.cursor ?? null : null };
+}
+
 function toTokens(t: any): TokenSet {
   return {
     accessToken: t.access_token,
@@ -96,6 +134,7 @@ export const tiktokPublisher: Publisher = {
       response_type: "code",
       redirect_uri: redirectUri("tiktok"),
       state,
+      disable_auto_auth: "1", // always show the consent page, even to an account that already allowed FreePoster
     });
     return `https://www.tiktok.com/v2/auth/authorize/?${q}`;
   },
@@ -223,18 +262,7 @@ export const tiktokPublisher: Publisher = {
   async metrics(ctx) {
     const videoId = ctx.job.resultUrl?.match(/\/video\/(\d+)/)?.[1];
     if (!videoId) throw new StillProcessing("TikTok has not exposed the post id yet");
-    let r: any;
-    try {
-      r = await requestJson(`${API}/video/query/?fields=id,view_count,like_count,comment_count,share_count`, {
-        headers: { authorization: `Bearer ${ctx.account.accessToken}` },
-        json: { filters: { video_ids: [videoId] } },
-      });
-    } catch (err) {
-      const failure = httpFailure(err);
-      if (failure?.body?.error?.code === "scope_not_authorized") throw new NeedsPermission("sign in to TikTok again to allow analytics");
-      throw err;
-    }
-    if (r.error?.code === "scope_not_authorized") throw new NeedsPermission("sign in to TikTok again to allow analytics");
+    const r = await displayApi("/video/query/?fields=id,view_count,like_count,comment_count,share_count", ctx.account, { filters: { video_ids: [videoId] } });
     const video = r.data?.videos?.find((v: any) => String(v.id) === videoId);
     if (!video) throw new Gone(`TikTok video ${videoId} no longer exists or is private`);
     const raw: Record<string, number> = {};
