@@ -1,55 +1,57 @@
-import { mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 
-const MAX_AGE_MS = 30 * 60 * 1000;
-const SWEEP_INTERVAL_MS = 5 * 60 * 1000;
-const SWEEP_LOCK = join(tmpdir(), ".freeposter-sweep");
-const SWEEP_PREFIXES = ["freeposter-test-", "freeposter-home-"];
+const ROOT_NAME = /^freeposter-tests-(\d+)-/;
 
-// Windows holds file locks while a test process is alive, so deletion can't happen instantly. Instead, sweep
-// stale dirs from previous runs here: anything older than MAX_AGE_MS is removed, and a lock file throttles
-// sweeps to at most one per SWEEP_INTERVAL_MS so concurrent test processes don't all sweep at once. This is
-// self-healing for interrupted runs and needs no global setup/teardown or env coordination.
-function maybeSweepStaleDirs(): void {
+const remove = (dir: string) => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+
+function running(pid: number): boolean {
   try {
-    const lockStat = statSync(SWEEP_LOCK);
-    if (Date.now() - lockStat.mtimeMs < SWEEP_INTERVAL_MS) return;
-  } catch {
-    // No lock file yet — proceed.
-  }
-  try {
-    writeFileSync(SWEEP_LOCK, "");
-  } catch {
-    return;
-  }
-  let entries: string[];
-  try {
-    entries = readdirSync(tmpdir());
-  } catch {
-    return;
-  }
-  const cutoff = Date.now() - MAX_AGE_MS;
-  for (const name of entries) {
-    if (!SWEEP_PREFIXES.some((prefix) => name.startsWith(prefix))) continue;
-    const full = join(tmpdir(), name);
-    let st;
-    try {
-      st = statSync(full);
-    } catch {
-      continue;
-    }
-    if (!st.isDirectory()) continue;
-    if (st.mtimeMs > cutoff) continue;
-    try {
-      rmSync(full, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
-    } catch {
-      // Locked or in use; leave it for the next sweep.
-    }
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === "EPERM"; // it's there, but another user's
   }
 }
 
-maybeSweepStaleDirs();
+const temp = tmpdir();
+// A test process that was killed couldn't delete its folder: the next one does.
+for (const name of readdirSync(temp)) {
+  const pid = ROOT_NAME.exec(name)?.[1];
+  if (pid === undefined || running(Number(pid))) continue;
+  try {
+    remove(join(temp, name));
+  } catch {
+    // still in use, or another test process is deleting it
+  }
+}
+
+// Every temp file this test process makes, or a program it starts, goes in one folder, deleted when the process ends.
+const root = mkdtempSync(join(temp, `freeposter-tests-${process.pid}-`));
+for (const key of ["TEMP", "TMP", "TMPDIR"]) process.env[key] = root;
+
+// Windows won't delete an open file, and tests leave their databases open: each one used is noted, to close it first.
+const databases = new Set<DatabaseSync>();
+const { exec, prepare } = DatabaseSync.prototype;
+DatabaseSync.prototype.exec = function (...args) {
+  databases.add(this);
+  return exec.apply(this, args);
+};
+DatabaseSync.prototype.prepare = function (...args) {
+  databases.add(this);
+  return prepare.apply(this, args);
+};
+
+process.on("exit", () => {
+  try {
+    for (const db of databases) if (db.isOpen) db.close();
+    remove(root);
+  } catch (err) {
+    console.error(`couldn't delete this test's temp files in ${root} (the next run will): ${(err as Error).message}`);
+  }
+});
 
 // Imported before anything that loads config.ts, so tests never read or write the real .env and data/.
 process.env.FREEPOSTER_HOME = mkdtempSync(join(tmpdir(), "freeposter-home-"));
