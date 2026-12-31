@@ -2985,3 +2985,71 @@ test("a video too long for every account still fails, with the reason", async ()
   assert.equal(s.cs.task(task)!.state, "failed");
   assert.match(s.cs.task(task)!.error!, /accepts up to 90s/);
 });
+
+test("Delete Campaign drops its unfinished videos and posts not yet out, and leaves other campaigns alone", async () => {
+  const s = setup();
+  const id = tableCampaign(s, [tableRow(s, { quantity: 3, time: "18:00" })]);
+  const other = tableCampaign(s, [tableRow(s, { time: "19:00" })], "Other");
+  s.worker.materialize();
+  const [a, b, c] = s.cs.tasksOn(id, "2026-11-17");
+  await s.toReview(a.id);
+  await s.approve(a.id);
+  await s.tick();
+  const postId = s.cs.task(a.id)!.postId!;
+  assert.equal(s.cs.task(a.id)!.state, "scheduled");
+  s.finishProduction(b.id);
+  await s.tick();
+  s.finishEdit(b.id);
+  await s.tick();
+  await s.reviews.tick();
+  const reviewId = s.cs.task(b.id)!.reviewId!;
+  assert.equal(s.reviews.reviews.get(reviewId)!.state, "pending");
+  assert.equal(s.cs.task(c.id)!.state, "rendering");
+  const stopped: (number | null)[] = [];
+  s.worker.onStop = (x) => stopped.push(x);
+
+  assert.deepEqual(s.worker.deleteCampaign(id), { cancelled: 3, finishing: 0 });
+  assert.deepEqual(stopped, [id], "a film being made for it is ended");
+  assert.equal(s.cs.campaign(id), undefined);
+  assert.equal(s.store.post(postId), undefined, "its scheduled post is cancelled");
+  assert.equal(s.reviews.reviews.get(reviewId)!.state, "superseded", "its review can't be approved any more");
+  assert.ok([a, b, c].every((t) => s.cs.task(t.id)!.state === "replaced"));
+  s.clock.now = at(2026, 11, 18, 8);
+  await s.tick();
+  assert.equal(s.cs.tasksOn(id, "2026-11-18").length, 0, "nothing new is made for it");
+  assert.notEqual(s.cs.task(s.cs.tasksOn(other, "2026-11-17")[0].id)!.state, "replaced");
+  assert.ok(s.cs.campaign(other)!.enabled);
+});
+
+test("Delete Campaign lets an upload under way finish through its plugin, and cancels the rest of that post", async () => {
+  const s = setup();
+  s.store.upsertAccount(account("youtube"));
+  const id = tableCampaign(s, [tableRow(s, { time: "18:00" })]);
+  s.cs.setPlugin(id, "test-poster");
+  s.cs.setPluginPlatforms(id, ["x"]);
+  s.worker.materialize();
+  const [t] = s.cs.tasksOn(id, "2026-11-17");
+  await s.toReview(t.id);
+  await s.approve(t.id);
+  await s.tick();
+  const postId = s.cs.task(t.id)!.postId!;
+  assert.equal(s.store.jobsForPost(postId).length, 2);
+  s.store.db.prepare("UPDATE jobs SET state = 'running', attempts = 1 WHERE post_id = ? AND platform = 'x'").run(postId);
+
+  assert.deepEqual(s.worker.deleteCampaign(id), { cancelled: 0, finishing: 1 });
+  assert.deepEqual(s.store.jobsForPost(postId).map((j) => j.platform), ["x"], "the upload not started is cancelled");
+  assert.equal(s.cs.pluginFor(postId, "x"), "test-poster", "the one under way still goes through its plugin");
+  s.store.db.prepare("UPDATE jobs SET state = 'published' WHERE post_id = ?").run(postId);
+  await s.tick();
+  assert.equal(s.cs.task(t.id)!.state, "posted");
+});
+
+test("a deleted campaign's failed video can't be retried", () => {
+  const s = setup();
+  const id = tableCampaign(s, [tableRow(s, { time: "18:00" })]);
+  s.worker.materialize();
+  const [t] = s.cs.tasksOn(id, "2026-11-17");
+  s.worker.fail(t.id, "something broke");
+  s.worker.deleteCampaign(id);
+  assert.equal(s.worker.retryTask(t.id), "its campaign was deleted");
+});

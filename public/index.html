@@ -663,6 +663,7 @@
   .cp-settings { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 0 12px; margin-bottom: 4px; }
   .cp-card .section-head .cp-commit { margin-left: auto; font-weight: 600; padding: 8px 14px; }
   .cp-card .section-head .cp-commit:not(:disabled) { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.cp-delete { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 45%, var(--line)); padding: 8px 14px; }
   button.cp-start { background: var(--ok); border-color: var(--ok); color: #fff; font-weight: 600; padding: 8px 14px; }
   .cp-table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; margin-top: 8px; }
   table.cp-table { border-collapse: collapse; width: 100%; font-size: 13px; }
@@ -4624,7 +4625,7 @@ function cpShowLibNote(note) {
 const cpOwner = (e) => {
   if (!e.ownerCampaignId) return "";
   const c = cpCampaign(e.ownerCampaignId);
-  return `<div class="meta">added by Autorun on ${esc(c ? c.name : `campaign ${e.ownerCampaignId}`)} (only that campaign uses it)</div>`;
+  return `<div class="meta">added by Autorun on ${esc(c ? c.name : "a deleted campaign")} (only that campaign uses it)</div>`;
 };
 
 function cpEntryForm(kind, e) {
@@ -4986,6 +4987,7 @@ function cpCardHtml(c) {
   const run = c.enabled
     ? `<button type="button" class="cp-run cp-stop" id="cpRun${c.id}" data-cp-run="${c.id}" data-on="false" title="Holds this campaign's posts and makes nothing new until you start it again">Stop Campaign</button>`
     : `<button type="button" class="cp-run cp-start" id="cpRun${c.id}" data-cp-run="${c.id}" data-on="true" title="Runs this campaign again and lets its held posts go out">Start Campaign</button>`;
+  const del = `<button type="button" class="cp-delete" data-cp-delete="${c.id}" aria-label="Delete ${esc(c.name)}" title="Deletes this campaign, its unfinished videos and its posts that haven't gone out">Delete</button>`;
   const open = (k) => (cpOpen.has(`${c.id}:${k}`) ? "open" : "");
   const problems = cpSaveProblems(c);
   const save = `<button type="button" class="cp-commit" id="cpCommit${c.id}" data-cp-commit="${c.id}" ${cpUnsaved(c) && !problems.length ? "" : "disabled"}
@@ -4994,7 +4996,7 @@ function cpCardHtml(c) {
   const under = cpChangedUnder(c)
     ? `<div class="cp-note err" role="status">Autorun changed this table while you were editing it. Save Changes replaces its change with your table; a row it deleted that you still have comes back as a new row.</div>` : "";
   return `<section class="cp-card" data-cp-card="${c.id}">
-    <div class="section-head"><h2 class="cp-name">${esc(c.name)}</h2>${cpChip(c)}${save}${run}</div>
+    <div class="section-head"><h2 class="cp-name">${esc(c.name)}</h2>${cpChip(c)}${save}${run}${del}</div>
     ${under}${blocked}
     <div class="cp-controls">
       <div class="cp-autorun ${c.autorun ? "on" : ""}">
@@ -5228,6 +5230,20 @@ $("cpList").addEventListener("click", async (e) => {
     return cpApply(id, r, r.ok ? (on
       ? `Started: it runs again.${r.body.released ? ` ${r.body.released} held post${r.body.released === 1 ? "" : "s"} released.` : ""}${cp.killed ? " Every campaign is still stopped until you press Resume above." : ""}`
       : `Stopped: nothing new is made for it, and its posts are held until you start it again.${r.body.held ? ` ${r.body.held} post${r.body.held === 1 ? " is" : "s are"} held.` : ""}`) : null);
+  }
+  const delCamp = e.target.closest("[data-cp-delete]");
+  if (delCamp) {
+    const id = Number(delCamp.dataset.cpDelete), camp = cpCampaign(id);
+    if (!camp) return;
+    const held = (camp.held ?? []).some((f) => !f.taken && !f.campaignFolder)
+      ? "\n\nThe Drive files it holds go on by their filenames instead: to review, or (a _RAW file) posted at its filename's time. Release or remove them first if you don't want that." : "";
+    if (!confirm(`Delete the campaign “${camp.name}”?\n\nIts table, its unfinished videos and its posts that haven't gone out are deleted. An upload already under way finishes. What it posted stays posted, with its analytics. This can't be undone.${held}`)) return;
+    const r = await cpBusy(delCamp, () => cpCall("DELETE", `/api/campaigns/${id}`));
+    if (!r.ok && r.status !== 404) return banner("err", `Couldn't delete the campaign: ${r.error}`);
+    for (const kept of [cpArDrafts, cpRows, cpLowest, cpBase, cpNotes, cpToday, cpHistory, cpChanges]) delete kept[id];
+    const n = r.body?.finishing ?? 0;
+    banner("ok", `Deleted “${camp.name}”.${n ? ` ${n} post${n === 1 ? " was" : "s were"} already going out and will finish.` : ""}`);
+    return loadCampaigns();
   }
   const retryTask = e.target.closest("[data-cp-retry]");
   if (retryTask) {

@@ -398,3 +398,17 @@ test("filesHeldBy says which held files came from a campaign's folder", () => {
   store.upsertDriveFile("h1", { name: "InvestF1H1_RAW.mp4", state: "held", size: 1, externalId: defaultId, heldBy: id, choice });
   assert.deepEqual(filesHeldBy(store, id).map((f) => [f.driveId, f.campaignFolder]), [["v1", true], ["h1", false]]);
 });
+
+test("a deleted campaign is gone from every read, and its id is never given to another", () => {
+  const store = newStore();
+  const cs = new CampaignStore(store);
+  const make = (name: string) => cs.create({ name, text: "", accountSetId: null, defaultPostTimes: [] });
+  const kept = make("Kept");
+  const id = make("Gone");
+  cs.setAutorun(id, true);
+  cs.deleteCampaign(id);
+  assert.equal(cs.campaign(id), undefined);
+  assert.deepEqual(cs.campaigns().map((c) => c.id), [kept]);
+  assert.ok(make("Next") > id, "a new campaign doesn't take over the deleted one's tasks and labels");
+  assert.equal(new CampaignStore(store).campaign(id), undefined, "still deleted after a restart");
+});

@@ -23,7 +23,7 @@ const emptyDays = () => Object.fromEntries(DAYS.map((d) => [d, []])) as unknown 
 function setup(opts: { ai?: (store: ReturnType<typeof newStore>) => AiService } = {}) {
   const store = newStore();
   const cs = new CampaignStore(store);
-  const calls = { stop: 0, resume: 0, stopOne: [] as number[], startOne: [] as number[], materialize: [] as string[] };
+  const calls = { stop: 0, resume: 0, stopOne: [] as number[], startOne: [] as number[], deleted: [] as number[], materialize: [] as string[] };
   const worker = {
     campaigns: cs, ai: opts.ai ? opts.ai(store) : null,
     /** Records the rows the campaign had when today's tasks were made. */
@@ -32,6 +32,7 @@ function setup(opts: { ai?: (store: ReturnType<typeof newStore>) => AiService } 
     resumeAll() { calls.resume++; cs.setKilled(false); return 3; },
     stopCampaign(id: number) { calls.stopOne.push(id); cs.setEnabled(id, false); return 4; },
     startCampaign(id: number) { calls.startOne.push(id); cs.setEnabled(id, true); return 5; },
+    deleteCampaign(id: number) { calls.deleted.push(id); cs.deleteCampaign(id); return { cancelled: 2, finishing: 1 }; },
     retryTask(id: number) {
       const t = cs.task(id);
       if (!t) return "no such task";
@@ -545,4 +546,18 @@ test("campaigns: the Override Description switch", async () => {
   assert.equal(res.statusCode, 400);
   assert.match(res.json().error, /on must be true or false/);
   assert.equal((await send("PUT", "/api/campaigns/999/override-description", { on: true })).statusCode, 404);
+});
+
+test("DELETE /api/campaigns/:id deletes it for the window only", async () => {
+  const { send, app, cs, calls, campaignId } = setup();
+  const evil = await app.inject({ method: "DELETE", url: `/api/campaigns/${campaignId}`, headers: { ...OWN, origin: "https://evil.example" } });
+  assert.equal(evil.statusCode, 403);
+  assert.ok(cs.campaign(campaignId));
+  const res = await send("DELETE", `/api/campaigns/${campaignId}`, {});
+  assert.equal(res.statusCode, 200, res.body);
+  assert.deepEqual(res.json(), { deleted: true, cancelled: 2, finishing: 1 });
+  assert.deepEqual(calls.deleted, [campaignId]);
+  assert.deepEqual((await send("GET", "/api/campaigns")).json().campaigns, []);
+  assert.equal((await send("DELETE", `/api/campaigns/${campaignId}`, {})).statusCode, 404);
+  assert.equal((await send("DELETE", "/api/campaigns/x", {})).statusCode, 400);
 });

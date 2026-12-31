@@ -189,6 +189,16 @@ function campaignRoutes(app: FastifyInstance, store: Store, worker?: CampaignWor
     return { ...view(cs.campaign(c.id)!), held, released };
   });
 
+  /** Delete Campaign: its unfinished videos and posts not yet out go with it; what it posted stays posted. */
+  app.delete("/api/campaigns/:id", async (req, reply) => {
+    const c = campaignOf(req.params, reply);
+    if (!c) return;
+    let dropped = { cancelled: 0, finishing: 0 };
+    if (worker) dropped = worker.deleteCampaign(c.id);
+    else cs.deleteCampaign(c.id);
+    return { deleted: true, ...dropped };
+  });
+
   app.put("/api/campaigns/:id/autorun", async (req, reply) => {
     const c = campaignOf(req.params, reply);
     if (!c) return;

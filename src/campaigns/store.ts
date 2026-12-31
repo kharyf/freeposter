@@ -192,6 +192,10 @@ const toCampaign = (r: any): Campaign => ({
   autorunInstructions: r.autorun_instructions ?? "", accountSetId: r.account_set_id, pluginId: r.plugin_id ?? "", pluginPlatforms: JSON.parse(r.phone_platforms ?? '["tiktok"]'), pluginSound: r.phone_sound ?? "", overrideDescription: Boolean(r.override_description), defaultPostTimes: JSON.parse(r.default_post_times), dailyPostCap: r.daily_post_cap,
   createdAt: r.created_at, updatedAt: r.updated_at,
 });
+/** Whether a campaign's row isn't a deleted one's (deleteCampaign). The column is missing until a CampaignStore opens an older database. */
+const isLive = (r: any): boolean => (r.deleted_at ?? null) === null;
+/** Every campaign that hasn't been deleted, by id. */
+const liveCampaigns = (store: Store): Campaign[] => store.db.prepare("SELECT * FROM campaigns ORDER BY id").all().filter(isLive).map(toCampaign);
 const toTask = (r: any): CampaignTask => ({
   id: r.id, campaignId: r.campaign_id, date: r.date, dayIndex: r.day_index, instructionIndex: r.instruction_index, copy: r.copy,
   kind: r.kind, choices: JSON.parse(r.choices), state: r.state, productionId: r.production_id, editId: r.edit_id,
@@ -297,7 +301,7 @@ export function fromSourceFolder(store: Store, c: Campaign, externalId: number |
 /** The campaigns whose Autorun instructions tag this folder row, by id. */
 export function taggingCampaigns(store: Store, externalId: number): Campaign[] {
   if (!ready.has(store)) { store.db.exec(SCHEMA); ready.add(store); }
-  return store.db.prepare("SELECT * FROM campaigns ORDER BY id").all().map(toCampaign)
+  return liveCampaigns(store)
     .filter((c) => taggedFolders(store, c).some((f) => f.id === externalId));
 }
 
@@ -312,7 +316,7 @@ export function holderFor(store: Store, name: string, externalId: number | null 
   if (!ready.has(store)) { store.db.exec(SCHEMA); ready.add(store); }
   const n = name.toLowerCase();
   const fromDefault = isDefaultFolder(store, externalId);
-  return store.db.prepare("SELECT * FROM campaigns ORDER BY id").all().map(toCampaign)
+  return liveCampaigns(store)
     .find((c) => (c.enabled || !fromDefault) && postNames(c).includes(n) && fromSourceFolder(store, c, externalId));
 }
 
@@ -322,7 +326,7 @@ export function holderFor(store: Store, name: string, externalId: number | null 
  */
 export function holderOf(store: Store, f: DriveFileRecord): Campaign | undefined {
   if (!ready.has(store)) { store.db.exec(SCHEMA); ready.add(store); }
-  const all = store.db.prepare("SELECT * FROM campaigns ORDER BY id").all().map(toCampaign);
+  const all = liveCampaigns(store);
   if (f.heldBy != null) return all.find((c) => c.id === f.heldBy);
   const noted = /^held by campaign (.+)$/.exec(f.note ?? "")?.[1];
   const name = (f.choice?.name ?? "").toLowerCase();
@@ -388,6 +392,7 @@ export class CampaignStore {
       store.db.exec(USE_PHONEPOSTER_TO_PLUGIN);
     }
     if (!campaignColumns.some((c) => c.name === "override_description")) store.db.exec("ALTER TABLE campaigns ADD COLUMN override_description INTEGER NOT NULL DEFAULT 0");
+    if (!campaignColumns.some((c) => c.name === "deleted_at")) store.db.exec("ALTER TABLE campaigns ADD COLUMN deleted_at INTEGER");
     this.migrateLooks();
     this.migrateRowIds();
   }
@@ -461,7 +466,7 @@ export class CampaignStore {
    * edited by FreePoster), and the log says so.
    */
   private migrateLooks() {
-    const saved = this.db.prepare(`SELECT id, rows FROM campaigns WHERE rows LIKE '%"look":"%'`).all() as { id: number; rows: string }[];
+    const saved = this.db.prepare(`SELECT id, rows FROM campaigns WHERE deleted_at IS NULL AND rows LIKE '%"look":"%'`).all() as { id: number; rows: string }[];
     for (const { id, rows } of saved) {
       const old = JSON.parse(rows) as Record<string, unknown>[];
       if (!old.some((r) => r.look !== undefined && r.look !== null)) continue;
@@ -545,11 +550,11 @@ export class CampaignStore {
 
   campaign(id: number): Campaign | undefined {
     const r = this.db.prepare("SELECT * FROM campaigns WHERE id = ?").get(id);
-    return r ? toCampaign(r) : undefined;
+    return r && isLive(r) ? toCampaign(r) : undefined;
   }
 
   campaigns(): Campaign[] {
-    return this.db.prepare("SELECT * FROM campaigns ORDER BY id").all().map(toCampaign);
+    return liveCampaigns(this.store);
   }
 
   /** New text: the old compiled schedule stays stored, but stops being runnable until it is confirmed again. */
@@ -595,6 +600,16 @@ export class CampaignStore {
 
   setEnabled(id: number, on: boolean) {
     this.db.prepare("UPDATE campaigns SET enabled = ?, updated_at = ? WHERE id = ?").run(on ? 1 : 0, Date.now(), id);
+  }
+
+  /**
+   * Deletes a campaign: no read finds it again. Its row stays, so its id is never given to a new campaign (which would
+   * take over its tasks, labels and changes), and an upload under way still finds its plugin (pluginFor). The
+   * worker's deleteCampaign ends its videos and posts first.
+   */
+  deleteCampaign(id: number) {
+    const now = Date.now();
+    this.db.prepare("UPDATE campaigns SET deleted_at = ?, enabled = 0, autorun = 0, updated_at = ? WHERE id = ? AND deleted_at IS NULL").run(now, now, id);
   }
 
   setAutorun(id: number, on: boolean) {

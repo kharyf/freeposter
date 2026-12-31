@@ -107,3 +107,12 @@ test("a plugin's check shows each finding; a broken plugin shows its problem and
   assert.match(broken, /no freeposter-plugin\.json/);
   assert.doesNotMatch(broken, /data-plugin-check/);
 });
+
+test("the campaign card has a Delete button, which asks before calling its route", () => {
+  assert.ok(card.includes('data-cp-delete="${c.id}"'));
+  assert.ok(card.includes(">Delete</button>"));
+  assert.ok(card.indexOf("data-cp-run=") < card.indexOf("data-cp-delete="), "it comes after Stop / Start");
+  const handler = html.slice(html.indexOf('closest("[data-cp-delete]")'));
+  const asks = handler.indexOf("confirm("), calls = handler.indexOf('cpCall("DELETE", `/api/campaigns/${id}`)');
+  assert.ok(asks > 0 && calls > asks, "it asks first");
+});

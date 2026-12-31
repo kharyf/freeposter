@@ -1724,6 +1724,7 @@ export class CampaignWorker {
     const t = this.campaigns.task(id);
     if (!t) return "no such task";
     if (t.state !== "failed") return "only a failed video can be retried";
+    if (!this.campaigns.campaign(t.campaignId)) return "its campaign was deleted";
     // A post that failed on a platform: its uploads go back to the queue (the same as the job Retry), held until the
     // campaign worker places it again.
     if (t.postId !== null) {
@@ -1940,7 +1941,7 @@ export class CampaignWorker {
    * Replaces one task: its agent launch, production, edit, review and post not yet tried stop, then it gives back its
    * slot. Its held Drive file goes to the remade task (remake), or says why nothing was posted.
    */
-  private retire(t: CampaignTask, remake: boolean): boolean {
+  private retire(t: CampaignTask, remake: boolean, why = "its row was changed"): boolean {
     const r = t.reviewId === null ? undefined : this.reviews.reviews.get(t.reviewId);
     // An approval not placed yet (still reviewing) has a held post too: it must never go out on its own.
     const postId = t.postId ?? r?.postId ?? null;
@@ -1981,7 +1982,7 @@ export class CampaignWorker {
       if (src?.state === "posted" && src.postId === postId) this.campaigns.updateTask(src.id, { state: "kept", postId: null });
     }
     if (c.driveId) this.releaseDriveFile(t, c.driveId, remake);
-    log(t, `replaced: its row was changed${started ? `. ${started}` : ""}`);
+    log(t, `replaced: ${why}${started ? `. ${started}` : ""}`);
     return true;
   }
 
@@ -2032,6 +2033,31 @@ export class CampaignWorker {
     console.log(`campaign ${id}: started; ${released} post${released === 1 ? "" : "s"} released`);
     void this.tick().catch((err) => console.error(`campaigns: ${(err as Error).message}`));
     return released;
+  }
+
+  /**
+   * Delete Campaign: it's stopped, its unfinished videos are dropped and its posts not yet out are cancelled, then it's
+   * gone. An upload already under way can't be taken back: it finishes, and its task stays to follow it. What it posted
+   * stays posted, with its analytics. Returns how many videos were dropped, and how many are still going out.
+   */
+  deleteCampaign(id: number): { cancelled: number; finishing: number } {
+    this.stopCampaign(id); // holds its posts, so none can start while they're cancelled
+    let cancelled = 0, finishing = 0;
+    for (const t of this.campaigns.tasksIn(ACTIVE)) {
+      if (t.campaignId !== id) continue;
+      try {
+        const jobs = t.state === "scheduled" && t.postId !== null ? this.store.jobsForPost(t.postId) : [];
+        if (jobs.some((j) => j.state === "running" || j.state === "published")) {
+          this.cancelHeld(t.postId!); // its uploads not started yet
+          finishing++;
+        } else if (this.retire(t, false, "its campaign was deleted")) cancelled++;
+      } catch (err) {
+        console.error(`[campaign task ${t.id}] couldn't be dropped: ${(err as Error).message}`);
+      }
+    }
+    this.campaigns.deleteCampaign(id);
+    console.log(`campaign ${id}: deleted; ${cancelled} video${cancelled === 1 ? "" : "s"} dropped, ${finishing} still going out`);
+    return { cancelled, finishing };
   }
 
   // ---- the kill switch ----
