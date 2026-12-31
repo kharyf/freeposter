@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Store } from "../src/db.ts";
@@ -67,6 +67,17 @@ export const sha256 =(path: string) => createHash("sha256").update(readFileSync(
 
 export function newStore(dir = tmp()) {
   return new Store(join(dir, "test.db"), randomBytes(32));
+}
+
+/** A folder holding a FreePoster plugin ("test-poster": TikTok and Instagram), with `over` changing its manifest. */
+export function pluginDir(over: Record<string, unknown> = {}): string {
+  const dir = tmp();
+  writeFileSync(join(dir, "cli.ts"), "");
+  writeFileSync(join(dir, "freeposter-plugin.json"), JSON.stringify({
+    manifest: 1, id: "test-poster", name: "Test Poster", version: "1.0.0", description: "Posts for tests.", entry: "cli.ts",
+    posting: { platforms: { tiktok: { photos: true, sound: true, maxHashtags: 5 }, instagram: {} } }, ...over,
+  }));
+  return dir;
 }
 
 export function account(platform: Platform, overrides: Partial<NewAccount> = {}): NewAccount {

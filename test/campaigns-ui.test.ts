@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-const html = readFileSync("public/index.html", "utf8");
+const html = readFileSync("public/index.html", "utf8").replaceAll("\r\n", "\n");
 
 /** The campaign card's markup function, from its name to the next top-level function. */
 const card = (() => {
@@ -39,21 +39,71 @@ test("releasing a file from a campaign's folder says it is set aside, not posted
   assert.ok(html.includes("Set this Drive file aside?\\n\\nIt came from a campaign's folder, so it never posts by its filename: nothing is posted."), "the confirm says nothing is posted");
 });
 
-test("the campaign card has a platform check toggle per platform, between Use PhonePoster and Phone sound", () => {
-  const pp = card.indexOf("data-cp-pp=");
-  const plat = card.indexOf("data-cp-ppp=");
-  const sound = card.indexOf("data-cp-ps=");
-  assert.ok(pp >= 0 && plat > pp && sound > plat, "Use PhonePoster, then the platform toggles, then Phone sound");
-  assert.ok(card.includes("CP_PP_PLATFORMS.map("), "one toggle for each platform");
-  assert.ok(card.includes("${icon(p)}"), "each shows the platform's icon");
-  assert.ok(card.includes("(c.phonePlatforms || []).includes(p)"), "ticked for the platforms the campaign hands to the phone");
-  assert.ok(card.includes("(c.phonePlatformsSupported || []).includes(p)"), "and enabled only where PhonePoster can post");
-  assert.match(html, /const CP_PP_PLATFORMS = \["tiktok", "instagram", "facebook", "x", "youtube"\];/);
+/** A top-level function of the page, runnable here: its source with the globals it reads. */
+function pageFn(name: string, globals: Record<string, unknown>): (...args: any[]) => string {
+  const start = html.indexOf(`function ${name}(`);
+  assert.ok(start >= 0, `${name} exists`);
+  const source = html.slice(start, html.indexOf("\n}\n", start) + 2);
+  return new Function(...Object.keys(globals), `${source}; return ${name};`)(...Object.values(globals));
+}
+const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
+const NAMES = { tiktok: "TikTok", instagram: "Instagram", facebook: "Facebook", x: "X", youtube: "YouTube" };
+const PHONE = { id: "phoneposter", name: "PhonePoster", platforms: { tiktok: { photos: true, sound: true, maxHashtags: 5 }, instagram: { photos: false, sound: false, maxHashtags: null } } };
+const plugins = (list: unknown[], campaign: Record<string, unknown>) =>
+  pageFn("cpPluginsHtml", { cp: { plugins: list }, esc, icon: (p: string) => `<svg ${p}>`, CP_PP_PLATFORMS: Object.keys(NAMES), CP_PP_NAMES: NAMES })(
+    { id: 7, pluginId: "", pluginPlatforms: ["tiktok"], pluginSound: "", ...campaign });
+
+test("the campaign card offers each plugin added in Setup, and nothing when there is none", () => {
+  assert.ok(card.includes("cpPluginsHtml(c)"));
+  assert.equal(plugins([], {}), "");
+  const out = plugins([PHONE, { id: "other", name: "Other <b>", platforms: { x: { photos: false, sound: false, maxHashtags: null } } }], { pluginId: "phoneposter" });
+  assert.match(out, /data-cp-pl="7" value="phoneposter" checked> Use PhonePoster/);
+  assert.match(out, /data-cp-pl="7" value="other" > Use Other &#60;b&#62;/);
+  assert.equal(out.match(/data-cp-ps=/g)?.length, 1, "a Phone sound only for the plugin that can add one");
 });
 
-test("ticking a platform saves the campaign's ticked platforms through their route", () => {
-  assert.ok(html.includes("t.dataset.cpPpp"), "the change handler reads the toggles");
-  assert.ok(html.includes("`/api/campaigns/${id}/phone-platforms`"), "and calls the route");
-  assert.ok(html.includes('input[data-cp-ppp="${id}"]:checked'), "sending every ticked toggle of that campaign");
-  assert.ok(html.includes(".cp-pp-platforms"), "the toggles have their style");
+test("a plugin's platforms can be ticked only where it can post, and once the campaign uses it", () => {
+  const box = (out: string, p: string) => out.match(new RegExp(`<input type="checkbox" data-cp-ppp="7" value="${p}"[^>]*>`))![0];
+  const on = plugins([PHONE], { pluginId: "phoneposter" });
+  assert.match(box(on, "tiktok"), /checked/);
+  assert.doesNotMatch(box(on, "tiktok"), /disabled/);
+  assert.doesNotMatch(box(on, "instagram"), /checked|disabled/);
+  assert.match(box(on, "facebook"), /disabled/);
+  assert.match(box(plugins([PHONE], {}), "tiktok"), /disabled/);
+});
+
+test("a campaign whose plugin is off or removed says its posts will fail, and lets the user stop using it", () => {
+  const out = plugins([], { pluginId: "phoneposter", pluginName: "PhonePoster" });
+  assert.match(out, /> Use PhonePoster</);
+  assert.match(out, /data-cp-pl="7" value="phoneposter" checked/);
+  assert.match(out, /its posts fail until/);
+  assert.match(out, /data-setup="plugins"/);
+});
+
+test("the card saves the plugin, its platforms and its sound through their routes", () => {
+  for (const route of ["plugin", "plugin-platforms", "plugin-sound"]) assert.ok(html.includes("`/api/campaigns/${id}/" + route + "`"), route);
+  assert.doesNotMatch(html, /PhonePoster/, "the page knows plugins, not PhonePoster");
+});
+
+const listed = (over: Record<string, unknown> = {}) => ({ id: "phoneposter", name: "PhonePoster", dir: "C:\\src\\PhonePoster", enabled: true, problem: null, version: "0.1.0", description: "Posts <i>.", platforms: PHONE.platforms, usedBy: ["Warmup"], ...over });
+const row = (p: unknown, checks: unknown = {}) => pageFn("pluginRowHtml", { esc, icon: (x: string) => `<svg ${x}>`, pluginChecks: checks, CP_PP_NAMES: NAMES })(p);
+
+test("Setup has a Plugins section that lists each plugin with its switch, check and remove", () => {
+  assert.ok(html.includes('{ id: "plugins", title: "Plugins" }'));
+  const out = row(listed());
+  assert.match(out, /PhonePoster/);
+  assert.match(out, /Posts &#60;i&#62;\./, "a plugin's own text is never markup");
+  assert.match(out, /Used by Warmup/);
+  assert.match(out, /data-plugin-on="phoneposter" checked/);
+  assert.match(out, /data-plugin-check="phoneposter"/);
+  assert.match(out, /data-plugin-remove="phoneposter"/);
+});
+
+test("a plugin's check shows each finding; a broken plugin shows its problem and can't be checked", () => {
+  const out = row(listed(), { phoneposter: { ok: false, checks: [{ level: "fail", text: "No phone connected <over> USB" }, { level: "ok", text: "ffprobe" }] } });
+  assert.match(out, /check-bad">✗ No phone connected &#60;over&#62; USB/);
+  assert.match(out, /check-ok">✓<\/span> ffprobe/);
+  const broken = row(listed({ problem: "There's no freeposter-plugin.json" }));
+  assert.match(broken, /no freeposter-plugin\.json/);
+  assert.doesNotMatch(broken, /data-plugin-check/);
 });

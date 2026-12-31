@@ -213,59 +213,74 @@ test("migrateRowIds renumbers every campaign's rows once, keeping tasks and the 
   assert.equal(store.pref<number>(ROW_ID_PREF), 5);
 });
 
-test("Use PhonePoster: off for a new campaign, switched on and off, and found from a post", () => {
+test("a campaign posts through no plugin until one is chosen, and it is found from a post", () => {
   const cs = new CampaignStore(newStore());
   const id = mk(cs);
-  assert.equal(cs.campaign(id)!.usePhonePoster, false);
+  assert.equal(cs.campaign(id)!.pluginId, "");
   const t = cs.addTask(task(id))!;
   cs.updateTask(t, { postId: 42 });
-  assert.equal(cs.usesPhonePoster(42), false);
-  cs.setUsePhonePoster(id, true);
-  assert.equal(cs.campaign(id)!.usePhonePoster, true);
-  assert.equal(cs.usesPhonePoster(42), true);
-  assert.equal(cs.usesPhonePoster(43), false, "a post no campaign placed");
-  cs.setUsePhonePoster(id, false);
-  assert.equal(cs.usesPhonePoster(42), false);
+  assert.equal(cs.pluginFor(42, "tiktok"), null);
+  cs.setPlugin(id, "test-poster");
+  assert.equal(cs.campaign(id)!.pluginId, "test-poster");
+  assert.equal(cs.pluginFor(42, "tiktok"), "test-poster");
+  assert.equal(cs.pluginFor(43, "tiktok"), null, "a post no campaign placed");
+  cs.setPlugin(id, "");
+  assert.equal(cs.pluginFor(42, "tiktok"), null);
 });
 
-test("Phone platforms: TikTok until the user picks; a post goes through the phone only for a ticked platform", () => {
+test("plugin platforms: TikTok until the user picks; a post goes through the plugin only for a ticked platform", () => {
   const cs = new CampaignStore(newStore());
   const id = mk(cs);
-  assert.deepEqual(cs.campaign(id)!.phonePlatforms, ["tiktok"], "what Use PhonePoster meant before platforms could be picked");
+  assert.deepEqual(cs.campaign(id)!.pluginPlatforms, ["tiktok"], "what it meant before platforms could be picked");
   const t = cs.addTask(task(id))!;
   cs.updateTask(t, { postId: 42 });
-  cs.setUsePhonePoster(id, true);
-  assert.equal(cs.usesPhonePoster(42, "tiktok"), true);
-  assert.equal(cs.usesPhonePoster(42, "instagram"), false);
-  cs.setPhonePlatforms(id, ["instagram"]);
-  assert.deepEqual(cs.campaign(id)!.phonePlatforms, ["instagram"]);
-  assert.equal(cs.usesPhonePoster(42, "tiktok"), false);
-  assert.equal(cs.usesPhonePoster(42, "instagram"), true);
-  cs.setUsePhonePoster(id, false);
-  assert.equal(cs.usesPhonePoster(42, "instagram"), false, "ticked platforms mean nothing with Use PhonePoster off");
-  cs.setPhonePlatforms(id, []);
-  assert.deepEqual(cs.campaign(id)!.phonePlatforms, []);
+  cs.setPlugin(id, "test-poster");
+  assert.equal(cs.pluginFor(42, "tiktok"), "test-poster");
+  assert.equal(cs.pluginFor(42, "instagram"), null);
+  cs.setPluginPlatforms(id, ["instagram"]);
+  assert.deepEqual(cs.campaign(id)!.pluginPlatforms, ["instagram"]);
+  assert.equal(cs.pluginFor(42, "tiktok"), null);
+  assert.equal(cs.pluginFor(42, "instagram"), "test-poster");
+  cs.setPlugin(id, "");
+  assert.equal(cs.pluginFor(42, "instagram"), null, "ticked platforms mean nothing with no plugin");
+  cs.setPluginPlatforms(id, []);
+  assert.deepEqual(cs.campaign(id)!.pluginPlatforms, []);
 });
 
-test("a campaign stored before phone platforms existed reads as TikTok", () => {
+test("a campaign stored before plugin platforms existed reads as TikTok", () => {
   const store = newStore();
   const cs = new CampaignStore(store);
   const id = mk(cs);
   store.db.exec("ALTER TABLE campaigns DROP COLUMN phone_platforms");
   new CampaignStore(store);
-  assert.deepEqual(new CampaignStore(store).campaign(id)!.phonePlatforms, ["tiktok"]);
+  assert.deepEqual(new CampaignStore(store).campaign(id)!.pluginPlatforms, ["tiktok"]);
 });
 
-test("Use PhonePoster follows the campaign that placed the post, not the one its kept video came from", () => {
+test("campaigns from before plugins: Use PhonePoster becomes that plugin, with its platforms and sound; the others get none", () => {
+  const store = newStore();
+  const cs = new CampaignStore(store);
+  const on = mk(cs), off = mk(cs);
+  cs.setPluginPlatforms(on, ["tiktok", "instagram"]);
+  cs.setPluginSound(on, "Mackenzie");
+  store.db.exec("ALTER TABLE campaigns DROP COLUMN plugin_id");
+  store.db.prepare("UPDATE campaigns SET use_phoneposter = 1 WHERE id = ?").run(on);
+  const after = new CampaignStore(store);
+  assert.deepEqual([after.campaign(on)!.pluginId, after.campaign(on)!.pluginPlatforms, after.campaign(on)!.pluginSound], ["phoneposter", ["tiktok", "instagram"], "Mackenzie"]);
+  assert.equal(after.campaign(off)!.pluginId, "");
+  after.setPlugin(on, "");
+  assert.equal(new CampaignStore(store).campaign(on)!.pluginId, "", "carried over once: turning it off lasts");
+});
+
+test("the plugin follows the campaign that placed the post, not the one its kept video came from", () => {
   const cs = new CampaignStore(newStore());
   const maker = mk(cs);
   const poster = cs.create({ name: "Poster", text: "", accountSetId: null, defaultPostTimes: ["09:00"] });
-  cs.setUsePhonePoster(maker, true);
+  cs.setPlugin(maker, "test-poster");
   const kept = cs.addTask(task(maker))!;
   const line = cs.addTask({ ...task(poster), kind: "post" as const })!;
   cs.updateTask(line, { postId: 7 });
   cs.updateTask(kept, { postId: 7 });
-  assert.equal(cs.usesPhonePoster(7), false);
+  assert.equal(cs.pluginFor(7, "tiktok"), null);
 });
 
 test("recentSubjects returns the campaign's subjects newest first, at most limit", () => {

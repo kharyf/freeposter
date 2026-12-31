@@ -14,7 +14,8 @@ import { publishers } from "../src/platforms/index.ts";
 import { ProductionStore } from "../src/produce/store.ts";
 import { ResourceStore } from "../src/resources/store.ts";
 import { ReviewService } from "../src/review/service.ts";
-import { account, json, makeVideo, mockFetch, newStore, tmp } from "./helpers.ts";
+import { account, json, makeVideo, mockFetch, newStore, pluginDir, tmp } from "./helpers.ts";
+import { PluginRegistry } from "../src/plugins/registry.ts";
 import { ExternalStore } from "../src/resources/external.ts";
 
 process.env.TZ = "America/New_York";
@@ -414,12 +415,13 @@ test("a Slideshow row with a sound posts a video, and its caption is written for
 
 // ---- a campaign's Phone sound: its Slideshow rows post as photos carrying it ----
 
-async function phoneSetup(o: { usePhonePoster: boolean } = { usePhonePoster: true }) {
+async function phoneSetup(o: { plugin: string } = { plugin: "test-poster" }) {
   const s = await drawSetup();
   s.store.upsertAccount(account("tiktok"));
   const id = s.campaign({ photoStyle: s.style.id, sec: 7, sound: "pop", instructions: "flowers" });
-  s.cs.setPhoneSound(id, "Mackenzie");
-  s.cs.setUsePhonePoster(id, o.usePhonePoster);
+  new PluginRegistry(s.store).add(pluginDir());
+  s.cs.setPluginSound(id, "Mackenzie");
+  s.cs.setPlugin(id, o.plugin);
   return { ...s, id };
 }
 
@@ -437,28 +439,28 @@ test("a phone sound replaces the row's sound: the slideshow posts as photos carr
   assert.equal(r.subjectKind, "photos");
   assert.equal(r.draft.tiktok!.phoneSound, "Mackenzie");
   assert.equal(r.draft.sound, undefined);
-  assert.equal(r.draft.viaPhonePoster, true, "no R2 photo hosting is needed: the phone posts local files");
+  assert.equal(r.draft.viaPlugin, true, "no R2 photo hosting is needed: the phone posts local files");
   assert.ok(r.draft.accountIds.some((id) => s.store.account(id)!.platform === "tiktok"));
   assert.deepEqual(readdirSync(join((s.worker as any).dir, `task-${t.id}`)).filter((f) => f.endsWith(".mp4")), [], "no slideshow video was made");
 });
 
-test("a phone sound needs Use PhonePoster", async () => {
-  const s = await phoneSetup({ usePhonePoster: false });
+test("a phone sound needs a plugin", async () => {
+  const s = await phoneSetup({ plugin: "" });
   await s.tick();
   await s.tick();
   const t = s.only();
   assert.equal(t.state, "failed");
-  assert.match(t.error!, /Phone sound \(Mackenzie\) is added by PhonePoster: turn Use PhonePoster on, or clear the Phone sound/);
+  assert.match(t.error!, /Phone sound \(Mackenzie\) is added by a plugin: choose one for the campaign, or clear the Phone sound/);
 });
 
-test("a phone sound needs TikTok ticked under Use PhonePoster", async () => {
+test("a phone sound needs TikTok ticked for the plugin", async () => {
   const s = await phoneSetup();
-  s.cs.setPhonePlatforms(s.id, ["instagram"]);
+  s.cs.setPluginPlatforms(s.id, ["instagram"]);
   await s.tick();
   await s.tick();
   const t = s.only();
   assert.equal(t.state, "failed");
-  assert.match(t.error!, /Phone sound \(Mackenzie\) is added by PhonePoster on TikTok: tick TikTok under Use PhonePoster, or clear the Phone sound/);
+  assert.match(t.error!, /Phone sound \(Mackenzie\) is added on TikTok: tick TikTok beside Use Test Poster, or clear the Phone sound/);
 });
 
 test("photos skip R2 hosting only when every platform that pulls them by URL goes through the phone", async () => {
@@ -490,7 +492,7 @@ test("a redo of a phone-sound slideshow keeps the sound", async () => {
   assert.equal(r.draft.tiktok!.phoneSound, "Mackenzie");
 });
 
-test("a Use PhonePoster photo review can be approved with no R2 photo hosting", async () => {
+test("a plugin's photo review can be approved with no R2 photo hosting", async () => {
   const s = await phoneSetup();
   await s.tick();
   await s.tick();
@@ -505,7 +507,7 @@ test("a Use PhonePoster photo review can be approved with no R2 photo hosting", 
   assert.equal(s.cs.task(t.id)!.state, "scheduled", s.cs.task(t.id)!.error ?? "");
 });
 
-// A photo draft that doesn't go through PhonePoster still needs R2: see test/photo-posts.test.ts ("checkDraft needs R2 for TikTok, Instagram and Facebook but not for X").
+// A photo draft that doesn't go through a plugin still needs R2: see test/photo-posts.test.ts ("checkDraft needs R2 for TikTok, Instagram and Facebook but not for X").
 
 const pngBody = () => { const b = readFileSync(pngPath); return new Response(new Uint8Array(b), { status: 200, headers: { "content-length": String(b.length) } }); };
 

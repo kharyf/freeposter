@@ -29,7 +29,7 @@ import { ProductionWorker } from "./produce/worker.ts";
 import { ReviewService } from "./review/service.ts";
 import { ReviewStore } from "./review/store.ts";
 import { Runner } from "./runner.ts";
-import { postViaPhonePoster } from "./phoneposter.ts";
+import { adoptPhonePoster } from "./plugins/legacy.ts";
 import { CampaignStore } from "./campaigns/store.ts";
 import { buildServer, type ServerOptions } from "./server.ts";
 import { R2Host, r2Configured, sweepR2 } from "./hosting/r2.ts";
@@ -72,9 +72,10 @@ export async function startApp(options: ServerOptions = {}): Promise<RunningApp>
   // A published job starts its metrics polling and, for a recorded video, its labels (never affecting publishing,
   // and neither stopping the other).
   runner.onPublished = (jobId) => { void onPublished({ store, ai, schedule: (id) => poller.schedule(id) }, jobId); };
-  // A campaign with Use PhonePoster on posts the platforms it ticks through PhonePoster (the phone), not their APIs.
-  let phoneCampaigns: CampaignStore | undefined;
-  runner.phonePoster = { uses: (postId, platform) => (phoneCampaigns ??= new CampaignStore(store)).usesPhonePoster(postId, platform), post: (r) => postViaPhonePoster(r) };
+  // A campaign with a plugin has it make the posts to the platforms it ticks, instead of their APIs.
+  const postCampaigns = new CampaignStore(store);
+  runner.pluginFor = (postId, platform) => postCampaigns.pluginFor(postId, platform);
+  try { adoptPhonePoster(store); } catch (err) { console.error(`plugins: ${(err as Error).message}`); }
   // Posts published before labels existed (or whose labelling never finished) get a bare row, so Analytics shows them.
   try {
     const added = backfillLabels(store);

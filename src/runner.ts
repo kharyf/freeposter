@@ -10,7 +10,9 @@ import { StillProcessing, type PhotoPublishContext, type Publisher } from "./pla
 import { R2Host, r2Configured } from "./hosting/r2.ts";
 import { preparePhoto, PULLS_BY_URL } from "./photos.ts";
 import { hashFile } from "./review/media.ts";
-import { limitHashtags, TIKTOK_MAX_HASHTAGS, type PhonePosterRequest, type PhonePosterResult } from "./phoneposter.ts";
+import { pluginOfProgress } from "./plugins/legacy.ts";
+import { PluginRegistry, type Plugin } from "./plugins/registry.ts";
+import { limitHashtags, postViaPlugin } from "./plugins/run.ts";
 import type { Account, Job, Platform, Post } from "./types.ts";
 
 export const MAX_ATTEMPTS = 6;
@@ -34,18 +36,18 @@ export class Runner {
   host: Pick<R2Host, "put" | "remove">;
   /** called once a job is published (the metrics poller schedules its first look) */
   onPublished: (jobId: number) => void = () => {};
-  /**
-   * PhonePoster (posting through the phone): `uses` says whether a post's campaign hands this platform's posts to
-   * PhonePoster (Use PhonePoster on, with the platform ticked), `post` runs PhonePoster for one post. Null: every post
-   * goes through the platforms' APIs.
-   */
-  phonePoster: { uses: (postId: number, platform: Platform) => boolean; post: (r: PhonePosterRequest) => Promise<PhonePosterResult> } | null = null;
-  /** One phone posts one video at a time, whatever the platform. */
-  phoneBusy = false;
+  /** The plugins that can make posts instead of the platforms' APIs. */
+  plugins: PluginRegistry;
+  /** The id of the plugin that makes a post on a platform (its campaign's choice), or null for the platform's API. */
+  pluginFor: (postId: number, platform: Platform) => string | null = () => null;
+  postVia: (plugin: Plugin, r: Parameters<typeof postViaPlugin>[1]) => ReturnType<typeof postViaPlugin> = (plugin, r) => postViaPlugin(plugin, r);
+  /** The plugins making a post now: each makes one at a time, whatever the platform. */
+  pluginBusy = new Set<string>();
 
   constructor(store: Store, publishers: Record<Platform, Publisher>, rendersDir = join(dataDir, "renders"), host: Pick<R2Host, "put" | "remove"> = new R2Host()) {
     this.store = store;
     this.publishers = publishers;
+    this.plugins = new PluginRegistry(store);
     this.rendersDir = rendersDir;
     this.host = host;
   }
@@ -67,41 +69,40 @@ export class Runner {
   }
 
   /**
-   * Starts every due job, one at a time per platform; different platforms run in parallel. PhonePoster jobs also
-   * take the phone: while one runs, the others wait.
+   * Starts every due job, one at a time per platform; different platforms run in parallel. A plugin's
+   * job also takes the plugin: while one runs, its others wait.
    */
   tick(): Promise<void>[] {
     const started: Promise<void>[] = [];
-    let skip = this.waitingForPhone();
+    let skip = this.waitingForPlugin();
     for (;;) {
       const job = this.store.claimNextJob(this.busy, skip);
       if (!job) return started;
-      const phone = this.isPhoneJob(job);
+      const plugin = this.pluginOfJob(job);
       this.busy.add(job.platform);
-      if (phone) this.phoneBusy = true;
-      started.push(this.run(job, phone).finally(() => {
+      if (plugin) this.pluginBusy.add(plugin);
+      started.push(this.run(job, plugin).finally(() => {
         this.busy.delete(job.platform);
-        if (phone) this.phoneBusy = false;
+        if (plugin) this.pluginBusy.delete(plugin);
         this.notePostDone(job.postId);
       }));
-      if (phone) skip = this.waitingForPhone();
+      if (plugin) skip = this.waitingForPlugin();
     }
   }
 
   /**
-   * Whether a job posts through PhonePoster: one PhonePoster has already tried always does (its ref is in its
-   * progress, so a toggle switched off since can't send it to the API too); one not started yet does when its
-   * post's campaign hands its platform to PhonePoster now.
+   * The plugin a job goes through, or null for the platform's API: one a plugin has already tried stays with it (it's in
+   * the job's progress, so a campaign changed since can't send it to the API too); one not started yet goes where its
+   * post's campaign sends that platform now.
    */
-  isPhoneJob(job: Pick<Job, "postId" | "progress" | "platform">): boolean {
-    if (typeof job.progress.phoneposter === "string") return true;
-    return Object.keys(job.progress).length === 0 && Boolean(this.phonePoster?.uses(job.postId, job.platform));
+  pluginOfJob(job: Pick<Job, "postId" | "progress" | "platform">): string | null {
+    return pluginOfProgress(job.progress) ?? (Object.keys(job.progress).length === 0 ? this.pluginFor(job.postId, job.platform) : null);
   }
 
-  /** The due PhonePoster jobs, while the phone is busy (none otherwise). */
-  private waitingForPhone(): Set<number> {
-    if (!this.phoneBusy) return new Set();
-    return new Set(this.store.dueJobs().filter((j) => this.isPhoneJob(j)).map((j) => j.id));
+  /** The due jobs of plugins that are busy. */
+  private waitingForPlugin(): Set<number> {
+    if (!this.pluginBusy.size) return new Set();
+    return new Set(this.store.dueJobs().filter((j) => this.pluginBusy.has(this.pluginOfJob(j) ?? "")).map((j) => j.id));
   }
 
   /** Once every account of a post has published or failed, tells the webhook (once per post). */
@@ -114,7 +115,7 @@ export class Runner {
       `Post ${postId} finished: ${ok} of ${results.length} account${results.length === 1 ? "" : "s"} published.`);
   }
 
-  async run(job: Job, phone = this.isPhoneJob(job)): Promise<void> {
+  async run(job: Job, pluginId = this.pluginOfJob(job)): Promise<void> {
     const publisher = this.publishers[job.platform];
     const post = this.store.post(job.postId)!;
     let account = this.store.account(job.accountId);
@@ -133,16 +134,16 @@ export class Runner {
             error: `daily cap of ${cap} posts reached; will post at ${new Date(at).toLocaleString()}`,
           });
         }
-        // The API's own rules (tokens, privacy choices, caption limits) don't apply to the phone.
-        if (!phone) {
+        // The API's own rules (tokens, privacy choices, caption limits) don't apply to a plugin.
+        if (!pluginId) {
           const reason = publisher.validate(post, account);
           if (reason) throw new FatalError(reason);
         }
       }
 
-      if (phone) return await this.runPhone(job, post, account, publisher);
+      if (pluginId) return await this.runPlugin(job, post, account, publisher, pluginId);
       if (job.platform === "tiktok" && post.tiktok?.phoneSound) {
-        throw new FatalError(`this post's Phone sound (${post.tiktok.phoneSound}) is added on the phone; turn Use PhonePoster on for its campaign, with TikTok ticked`);
+        throw new FatalError(`this post's Phone sound (${post.tiktok.phoneSound}) is added by a plugin; choose one for its campaign, with TikTok ticked`);
       }
       if (post.photos) return await this.runPhotos(job, post, account, publisher);
 
@@ -190,14 +191,27 @@ export class Runner {
     return video;
   }
 
+  /** The plugin, ready to make this post. Throws why it can't: the post is never sent to the platform's API instead. */
+  private readyPlugin(id: string, job: Job, post: Post): Plugin {
+    const plugin = this.plugins.usable(id);
+    if (!plugin) {
+      const listed = this.plugins.list().find((p) => p.id === id);
+      throw new FatalError(`${!listed ? `the plugin ${id} isn't added` : listed.problem ? `${listed.name} can't be used (${listed.problem})` : `${listed.name} is turned off`}; see Setup → Plugins, then press Retry`);
+    }
+    const can = plugin.posting.platforms[job.platform];
+    if (!can) throw new FatalError(`${plugin.name} can't post to ${job.platform}`);
+    if (post.photos && !can.photos) throw new FatalError(`${plugin.name} can't post photos to ${job.platform}`);
+    if (job.platform === "tiktok" && post.tiktok?.phoneSound && !can.sound) throw new FatalError(`${plugin.name} can't add a sound on ${job.platform}`);
+    return plugin;
+  }
+
   /**
-   * A job of a post whose campaign has Use PhonePoster on: PhonePoster posts it from the phone. Its ref (this job)
-   * goes into the job's progress before PhonePoster runs, so the job stays with PhonePoster, and PhonePoster never
-   * posts the same ref twice: Retry here answers with what already happened, or tries again only a post that never
-   * reached the Post button. Errors go to run()'s handler.
+   * A job whose campaign hands its platform to a plugin. Its ref (this job) goes into the job's progress before the
+   * plugin runs, so the job stays with the plugin, and a plugin never posts the same ref twice: Retry here answers
+   * with what already happened, or tries again only a post that was never sent. Errors go to run()'s handler.
    */
-  private async runPhone(job: Job, post: Post, account: Account, publisher: Publisher): Promise<void> {
-    if (!this.phonePoster) throw new FatalError("PhonePoster isn't set up in this FreePoster");
+  private async runPlugin(job: Job, post: Post, account: Account, publisher: Publisher, pluginId: string): Promise<void> {
+    const plugin = this.readyPlugin(pluginId, job, post);
     let files: string[];
     if (post.photos) {
       await this.checkPhotos(post);
@@ -208,41 +222,39 @@ export class Runner {
       files = [(await this.videoFor(job, post, account, publisher)).path];
     }
     const ref = `freeposter-job-${job.id}`;
-    this.store.saveProgress(job.id, { phoneposter: ref });
-    log(job, `posting through PhonePoster (${ref})`);
+    this.store.saveProgress(job.id, { plugin: plugin.id, ref });
+    log(job, `posting through ${plugin.name} (${ref})`);
     // A post's TikTok settings (its Phone sound, comments off) are TikTok's: other apps get neither.
     const tiktok = job.platform === "tiktok";
-    // TikTok would drop the hashtags past its limit, and PhonePoster refuses to post a caption that isn't there in full.
-    const caption = tiktok ? limitHashtags(post.caption, TIKTOK_MAX_HASHTAGS) : post.caption;
-    if (caption !== post.caption) log(job, `TikTok takes ${TIKTOK_MAX_HASHTAGS} hashtags: the rest were left off`);
-    const r = await this.phonePoster.post({
+    // The platform would drop the hashtags past its limit there, so the plugin is given only those that stay.
+    const max = plugin.posting.platforms[job.platform]!.maxHashtags;
+    const caption = max === null ? post.caption : limitHashtags(post.caption, max);
+    if (caption !== post.caption) log(job, `${publisher.label} takes ${max} hashtags: the rest were left off`);
+    const r = await this.postVia(plugin, {
       files, sound: tiktok ? post.tiktok?.phoneSound : undefined, platform: job.platform, account: account.name, caption,
       // Everyone: a campaign post's Only me is only there because the TikTok API demands it of posts FreePoster makes
-      // on its own (nobody can choose another), and the phone doesn't post through that API.
+      // on its own (nobody can choose another), and a plugin doesn't post through that API.
       visibility: "public", allowComments: tiktok ? !(post.tiktok?.disableComment ?? false) : true, ref,
     });
     const said = r.error ? ` (${r.error})` : "";
     switch (r.outcome) {
       case "posted":
       case "dry_run_ok": {
-        // Published, with PhonePoster's link when it could read one. Not handed to onPublished: the metrics poller
-        // reads posts through the platform API, which knows nothing of a post made on the phone.
-        const note = r.url ? undefined : `Posted through PhonePoster, but its link couldn't be read: ${r.urlError ?? "no reason given"}`;
-        log(job, `published through PhonePoster ${r.url ?? "(no link)"}`);
+        // Published, with the plugin's link when it could read one. Not handed to onPublished: the metrics poller
+        // reads posts through the platform API, which knows nothing of a post made another way.
+        const note = r.url ? undefined : `Posted through ${plugin.name}, but its link couldn't be read: ${r.urlError ?? "no reason given"}`;
+        log(job, `published through ${plugin.name} ${r.url ?? "(no link)"}`);
         return this.store.finishJob(job.id, "published", { resultUrl: r.url ?? "", error: note });
       }
       case "paused":
-        // PhonePoster says why (its account has unknown posts in a row); an older PhonePoster gives only the job.
-        throw new StillProcessing(`Waiting: ${r.error ?? `PhonePoster has a post it can't tell went out (${r.blockingJobId ?? "unknown job"}) to settle first; check TikTok, then run phoneposter resolve ${r.blockingJobId ?? "<job>"} posted|retry`}`, 5 * 60_000);
+        throw new StillProcessing(`Waiting: ${r.error ?? `${plugin.name} has a post it can't tell went out (${r.blockingJobId ?? "unknown job"}) to settle first`}`, 5 * 60_000);
       case "unknown":
-        throw new FatalError(r.jobId
-          ? `PhonePoster can't tell whether ${publisher.label} got this video. Check ${account.name}, then run phoneposter resolve ${r.jobId} posted (or retry) in the PhonePoster folder, and press Retry here.${said}`
-          : `PhonePoster can't tell whether ${publisher.label} got this video${said}`);
+        throw new FatalError(`${plugin.name} can't tell whether ${publisher.label} got this post${said}. Check ${account.name}, settle it in ${plugin.name}${r.jobId ? ` (its job is ${r.jobId})` : ""}, and press Retry here.`);
       case "failed":
-        if (r.retryable) throw new RetryableError(`PhonePoster couldn't post it${said}`);
-        throw new FatalError(`PhonePoster couldn't post it${said}`);
+        if (r.retryable) throw new RetryableError(`${plugin.name} couldn't post it${said}`);
+        throw new FatalError(`${plugin.name} couldn't post it${said}`);
       default:
-        throw new FatalError(r.error ?? `PhonePoster refused it (${r.outcome})`);
+        throw new FatalError(r.error ?? `${plugin.name} refused it (${r.outcome})`);
     }
   }
 

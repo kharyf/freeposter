@@ -10,8 +10,8 @@ import { DEFAULT_CLAUDE_MODEL_ID } from "../claude.ts";
 import type { Store } from "../db.ts";
 import { trustedRequest } from "../mcp.ts";
 import { listPhotoStyles } from "../photo-styles/store.ts";
-import { PHONE_PLATFORMS } from "../phoneposter.ts";
-import type { Platform } from "../types.ts";
+import { PluginRegistry } from "../plugins/registry.ts";
+import { PLATFORMS, type Platform } from "../types.ts";
 import { AUTORUN_INSTRUCTIONS_MAX, campaignVocabulary, disabledModelIds, modelIds, undoChange, videoModelIds } from "./autorun.ts";
 import { lemoIsInstalled, lemoSyncedAt, syncLemoLibrary } from "./lemo-library.ts";
 import { allLooks } from "./looks.ts";
@@ -61,6 +61,7 @@ export function registerCampaignRoutes(root: FastifyInstance, store: Store, work
 
 function campaignRoutes(app: FastifyInstance, store: Store, worker?: CampaignWorker) {
   const cs = worker?.campaigns ?? new CampaignStore(store);
+  const plugins = new PluginRegistry(store);
   const bad = (reply: FastifyReply, error: string, problems?: string[]) => reply.code(400).send(problems ? { error, problems } : { error });
   const missing = (reply: FastifyReply, what: string, id: number | null) => reply.code(404).send({ error: `no ${what} ${id ?? ""}`.trim() });
   const bodyOf = (req: { body: unknown }) => (isObj(req.body) ? req.body : {});
@@ -68,7 +69,7 @@ function campaignRoutes(app: FastifyInstance, store: Store, worker?: CampaignWor
   /** The campaign as the tab shows it. */
   const view = (c: Campaign) => ({
     id: c.id, name: c.name, rows: c.rows, compiled: c.compiled, enabled: c.enabled, autorun: c.autorun, autorunInstructions: c.autorunInstructions,
-    runnable: cs.isRunnable(c), accountSetId: c.accountSetId, usePhonePoster: c.usePhonePoster, phonePlatforms: c.phonePlatforms, phonePlatformsSupported: PHONE_PLATFORMS, phoneSound: c.phoneSound, overrideDescription: c.overrideDescription, excluded: cs.excluded(c.id), held: filesHeldBy(store, c.id),
+    runnable: cs.isRunnable(c), accountSetId: c.accountSetId, pluginId: c.pluginId, pluginName: c.pluginId ? plugins.nameOf(c.pluginId) : "", pluginPlatforms: c.pluginPlatforms, pluginSound: c.pluginSound, overrideDescription: c.overrideDescription, excluded: cs.excluded(c.id), held: filesHeldBy(store, c.id),
   });
   /** Resolves `:id` to a campaign, or answers 400/404 itself. */
   const campaignOf = (params: unknown, reply: FastifyReply): Campaign | undefined => {
@@ -113,6 +114,8 @@ function campaignRoutes(app: FastifyInstance, store: Store, worker?: CampaignWor
     const googleDefault = models.find((g) => g.provider === "google")?.models[0]?.id ?? "google:default";
     return {
       killed: cs.killed(),
+      /** the plugins a campaign can post through now */
+      plugins: plugins.usableAll().map((p) => ({ id: p.id, name: p.name, platforms: p.posting.platforms })),
       campaigns: cs.campaigns().map((c) => (today ? { ...view(c), today: cs.tasksOn(c.id, today) } : view(c))),
       ai: { ...todayUse(store), max: budget(store) },
       /** whether the Lemo-Opuscar library was found on this computer at the last look */
@@ -207,25 +210,27 @@ function campaignRoutes(app: FastifyInstance, store: Store, worker?: CampaignWor
     return view(cs.campaign(c.id)!);
   });
 
-  /** Use PhonePoster: this campaign's posts to its phone platforms go through the phone (PhonePoster) instead of their APIs. */
-  app.put("/api/campaigns/:id/phoneposter", async (req, reply) => {
+  /** The plugin that makes this campaign's posts to its ticked platforms, instead of their APIs ("" for none). */
+  app.put("/api/campaigns/:id/plugin", async (req, reply) => {
     const c = campaignOf(req.params, reply);
     if (!c) return;
-    const on = bodyOf(req).on;
-    if (typeof on !== "boolean") return bad(reply, "on must be true or false");
-    cs.setUsePhonePoster(c.id, on);
+    const id = bodyOf(req).plugin;
+    if (typeof id !== "string") return bad(reply, "plugin must be a plugin's id, or empty for none");
+    if (id && !plugins.usable(id)) return bad(reply, `${plugins.nameOf(id)} isn't ready to use: see Setup → Plugins`);
+    cs.setPlugin(c.id, id);
     return view(cs.campaign(c.id)!);
   });
 
-  /** Phone platforms: which platforms' posts go through the phone while Use PhonePoster is on (any of PHONE_PLATFORMS). */
-  app.put("/api/campaigns/:id/phone-platforms", async (req, reply) => {
+  /** Which platforms' posts go through the campaign's plugin (any it can post to). */
+  app.put("/api/campaigns/:id/plugin-platforms", async (req, reply) => {
     const c = campaignOf(req.params, reply);
     if (!c) return;
+    const plugin = plugins.usable(c.pluginId);
+    if (!plugin) return bad(reply, c.pluginId ? `${plugins.nameOf(c.pluginId)} isn't ready to use: see Setup → Plugins` : "choose a plugin for this campaign first");
+    const can = PLATFORMS.filter((p) => plugin.posting.platforms[p]);
     const platforms = bodyOf(req).platforms;
-    if (!Array.isArray(platforms) || !platforms.every((p) => PHONE_PLATFORMS.includes(p as Platform))) {
-      return bad(reply, `platforms must be a list of ${PHONE_PLATFORMS.join(", ")}`);
-    }
-    cs.setPhonePlatforms(c.id, PHONE_PLATFORMS.filter((p) => platforms.includes(p)));
+    if (!Array.isArray(platforms) || !platforms.every((p) => can.includes(p as Platform))) return bad(reply, `platforms must be a list of ${can.join(", ")}`);
+    cs.setPluginPlatforms(c.id, can.filter((p) => platforms.includes(p)));
     return view(cs.campaign(c.id)!);
   });
 
@@ -239,16 +244,16 @@ function campaignRoutes(app: FastifyInstance, store: Store, worker?: CampaignWor
     return view(cs.campaign(c.id)!);
   });
 
-  /** Phone sound: a favorited TikTok sound PhonePoster adds on the phone ("" clears it). Same rule as PhonePoster's --sound. */
-  app.put("/api/campaigns/:id/phone-sound", async (req, reply) => {
+  /** Phone sound: a favorited TikTok sound the campaign's plugin adds ("" clears it). */
+  app.put("/api/campaigns/:id/plugin-sound", async (req, reply) => {
     const c = campaignOf(req.params, reply);
     if (!c) return;
     const sound = bodyOf(req).sound;
-    if (typeof sound !== "string") return bad(reply, "phone sound must be text");
+    if (typeof sound !== "string") return bad(reply, "the sound must be text");
     const title = sound.trim();
-    if (title.length > 100) return bad(reply, "phone sound must be at most 100 characters");
-    if (/[\r\n]/.test(title)) return bad(reply, "phone sound must be one line");
-    cs.setPhoneSound(c.id, title);
+    if (title.length > 100) return bad(reply, "the sound must be at most 100 characters");
+    if (/[\r\n]/.test(title)) return bad(reply, "the sound must be one line");
+    cs.setPluginSound(c.id, title);
     return view(cs.campaign(c.id)!);
   });
 

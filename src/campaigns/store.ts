@@ -1,5 +1,6 @@
 // Campaigns: the library of hooks/angles/CTAs, video types, campaigns (text plus its confirmed compiled schedule),
 // the daily tasks they materialize, rule firings and the Autorun audit log.
+import { USE_PHONEPOSTER_TO_PLUGIN } from "../plugins/legacy.ts";
 import { createHash } from "node:crypto";
 import type { Store } from "../db.ts";
 import { DEFAULT_DRIVE_SLUG, ExternalStore } from "../resources/external.ts";
@@ -126,12 +127,12 @@ export interface Campaign {
   /** the user's own instructions for the agent running Autorun on this campaign ("" for none) */
   autorunInstructions: string;
   accountSetId: number | null;
-  /** this campaign's posts to the phonePlatforms go through PhonePoster (the phone) instead of the platforms' APIs */
-  usePhonePoster: boolean;
-  /** the platforms whose posts go through PhonePoster while usePhonePoster is on (TikTok until the user picks) */
-  phonePlatforms: Platform[];
-  /** the title of a sound in the TikTok account's Favorites that PhonePoster adds on the phone ("" for none) */
-  phoneSound: string;
+  /** the plugin that makes this campaign's posts to the pluginPlatforms, instead of the platforms' APIs ("" for none) */
+  pluginId: string;
+  /** the platforms whose posts go through the plugin (TikTok until the user picks) */
+  pluginPlatforms: Platform[];
+  /** the title of a sound in the TikTok account's Favorites that the plugin adds ("" for none) */
+  pluginSound: string;
   /** descriptions are written from the Autorun instructions when a video goes to review; only the user changes this */
   overrideDescription: boolean;
   defaultPostTimes: string[];
@@ -188,7 +189,7 @@ const toType = (r: any): VideoType => ({ id: r.id, name: r.name, color: r.color,
 const toCampaign = (r: any): Campaign => ({
   id: r.id, name: r.name, rows: r.rows ? (JSON.parse(r.rows) as Record<string, unknown>[]).map(migrateRow) as unknown as Row[] : [], text: r.text, textSha: r.text_sha, compiled: r.compiled ? JSON.parse(r.compiled) : null,
   compiledSha: r.compiled_sha, confirmedAt: r.confirmed_at, enabled: Boolean(r.enabled), autorun: Boolean(r.autorun),
-  autorunInstructions: r.autorun_instructions ?? "", accountSetId: r.account_set_id, usePhonePoster: Boolean(r.use_phoneposter), phonePlatforms: JSON.parse(r.phone_platforms ?? '["tiktok"]'), phoneSound: r.phone_sound ?? "", overrideDescription: Boolean(r.override_description), defaultPostTimes: JSON.parse(r.default_post_times), dailyPostCap: r.daily_post_cap,
+  autorunInstructions: r.autorun_instructions ?? "", accountSetId: r.account_set_id, pluginId: r.plugin_id ?? "", pluginPlatforms: JSON.parse(r.phone_platforms ?? '["tiktok"]'), pluginSound: r.phone_sound ?? "", overrideDescription: Boolean(r.override_description), defaultPostTimes: JSON.parse(r.default_post_times), dailyPostCap: r.daily_post_cap,
   createdAt: r.created_at, updatedAt: r.updated_at,
 });
 const toTask = (r: any): CampaignTask => ({
@@ -378,10 +379,14 @@ export class CampaignStore {
       }
     }
     if (!campaignColumns.some((c) => c.name === "autorun_instructions")) store.db.exec("ALTER TABLE campaigns ADD COLUMN autorun_instructions TEXT NOT NULL DEFAULT ''");
+    // From before plugins: use_phoneposter only fills plugin_id, once; phone_platforms and phone_sound hold the plugin's.
     if (!campaignColumns.some((c) => c.name === "use_phoneposter")) store.db.exec("ALTER TABLE campaigns ADD COLUMN use_phoneposter INTEGER NOT NULL DEFAULT 0");
-    // TikTok: the only platform PhonePoster posted to before platforms could be picked, so Use PhonePoster keeps its meaning.
     if (!campaignColumns.some((c) => c.name === "phone_platforms")) store.db.exec(`ALTER TABLE campaigns ADD COLUMN phone_platforms TEXT NOT NULL DEFAULT '["tiktok"]'`);
     if (!campaignColumns.some((c) => c.name === "phone_sound")) store.db.exec("ALTER TABLE campaigns ADD COLUMN phone_sound TEXT NOT NULL DEFAULT ''");
+    if (!campaignColumns.some((c) => c.name === "plugin_id")) {
+      store.db.exec("ALTER TABLE campaigns ADD COLUMN plugin_id TEXT NOT NULL DEFAULT ''");
+      store.db.exec(USE_PHONEPOSTER_TO_PLUGIN);
+    }
     if (!campaignColumns.some((c) => c.name === "override_description")) store.db.exec("ALTER TABLE campaigns ADD COLUMN override_description INTEGER NOT NULL DEFAULT 0");
     this.migrateLooks();
     this.migrateRowIds();
@@ -600,36 +605,35 @@ export class CampaignStore {
     this.db.prepare("UPDATE campaigns SET autorun_instructions = ?, updated_at = ? WHERE id = ?").run(text, Date.now(), id);
   }
 
-  setPhoneSound(id: number, sound: string) {
+  setPluginSound(id: number, sound: string) {
     this.db.prepare("UPDATE campaigns SET phone_sound = ?, updated_at = ? WHERE id = ?").run(sound, Date.now(), id);
   }
 
-  setUsePhonePoster(id: number, on: boolean) {
-    this.db.prepare("UPDATE campaigns SET use_phoneposter = ?, updated_at = ? WHERE id = ?").run(on ? 1 : 0, Date.now(), id);
+  setPlugin(id: number, pluginId: string) {
+    this.db.prepare("UPDATE campaigns SET plugin_id = ?, updated_at = ? WHERE id = ?").run(pluginId, Date.now(), id);
   }
 
   setOverrideDescription(id: number, on: boolean) {
     this.db.prepare("UPDATE campaigns SET override_description = ?, updated_at = ? WHERE id = ?").run(on ? 1 : 0, Date.now(), id);
   }
 
-  setPhonePlatforms(id: number, platforms: Platform[]) {
+  setPluginPlatforms(id: number, platforms: Platform[]) {
     this.db.prepare("UPDATE campaigns SET phone_platforms = ?, updated_at = ? WHERE id = ?").run(JSON.stringify(platforms), Date.now(), id);
   }
 
   /**
-   * Whether this post goes through PhonePoster: its campaign has Use PhonePoster on, and, given a platform, ticks it
-   * (without one: Use PhonePoster alone). The campaign is the one whose task placed the post (the newest task holding
+   * The plugin that makes this post on this platform, or null for the platform's API: its campaign's, when the
+   * campaign ticks the platform for it. The campaign is the one whose task placed the post (the newest task holding
    * it: a kept video's own task gets the post id too, after the post line that placed it).
    */
-  usesPhonePoster(postId: number, platform?: Platform): boolean {
+  pluginFor(postId: number, platform: Platform): string | null {
     const r = this.db.prepare(
-      `SELECT c.use_phoneposter AS on_, c.phone_platforms AS platforms FROM campaign_tasks t JOIN campaigns c ON c.id = t.campaign_id WHERE t.post_id = ? ORDER BY t.id DESC LIMIT 1`,
-    ).get(postId) as { on_: number; platforms: string } | undefined;
-    if (r?.on_ !== 1) return false;
-    return platform === undefined || (JSON.parse(r.platforms) as Platform[]).includes(platform);
+      `SELECT c.plugin_id AS plugin, c.phone_platforms AS platforms FROM campaign_tasks t JOIN campaigns c ON c.id = t.campaign_id WHERE t.post_id = ? ORDER BY t.id DESC LIMIT 1`,
+    ).get(postId) as { plugin: string; platforms: string } | undefined;
+    return r?.plugin && (JSON.parse(r.platforms) as Platform[]).includes(platform) ? r.plugin : null;
   }
 
-  /** The campaign that placed this post (the newest task holding it, as in usesPhonePoster), or null. */
+  /** The campaign that placed this post (the newest task holding it, as in pluginFor), or null. */
   campaignOfPost(postId: number): { id: number; name: string } | null {
     const r = this.db.prepare(
       `SELECT c.id, c.name FROM campaign_tasks t JOIN campaigns c ON c.id = t.campaign_id WHERE t.post_id = ? ORDER BY t.id DESC LIMIT 1`,

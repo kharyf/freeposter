@@ -30,6 +30,7 @@ import { mcpTools, registerMcp, trustedRequest } from "./mcp.ts";
 import { registerAgentApi } from "./api/routes.ts";
 import { registerAnalyticsRoutes } from "./analytics/routes.ts";
 import { registerCampaignRoutes } from "./campaigns/routes.ts";
+import { registerPluginRoutes } from "./plugins/routes.ts";
 import { usesVideoModel } from "./campaigns/rows.ts";
 import { CampaignStore } from "./campaigns/store.ts";
 import type { CampaignWorker } from "./campaigns/worker.ts";
@@ -1188,6 +1189,7 @@ export function buildServer(store: Store, runner: Runner, publishers: Record<Pla
 
   registerAnalyticsRoutes(app, store);
   registerCampaignRoutes(app, store, campaigns);
+  registerPluginRoutes(app, store, runner.pluginBusy);
   // The server is stateless, so the agent's name for the Autorun log is the latest one an agent gave (MCP initialize, or the API's x-freeposter-agent header).
   let agentName = "agent";
   const setAgent = (n: string) => { agentName = n; };

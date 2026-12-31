@@ -73,8 +73,8 @@ export interface ReviewDraft {
   photos?: PhotoSet;
   /** a sound from the user's sound library, mixed into the video when its exact file is made */
   sound?: string;
-  /** the post goes through PhonePoster, so photos need no R2 hosting */
-  viaPhonePoster?: boolean;
+  /** a plugin makes the post, so photos need no R2 hosting */
+  viaPlugin?: boolean;
   /** a campaign's video: one too long for some of its accounts still goes to the others (see Draft.allowTooLong) */
   allowTooLong?: boolean;
 }

@@ -70,6 +70,10 @@
   .counters { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; color: var(--muted); margin-top: 4px; }
   .over { color: var(--bad); font-weight: 600; }
   video { width: 100%; max-height: 320px; background: #000; border-radius: 8px; margin-top: 8px; display: none; }
+  .plugin { border-top: 1px solid var(--line); padding: 12px 0; }
+  .plugin .row { flex-wrap: wrap; } .plugin .picon { width: 16px; height: 16px; }
+  .plugin code { overflow-wrap: anywhere; } .plugin ul { list-style: none; margin: 8px 0 0; padding: 0; }
+  .plugin-add { display: flex; gap: 8px; } .plugin-add input { flex: 1; min-width: 0; margin: 0; }
   .ext table { border-collapse: collapse; width: 100%; margin: 6px 0; }
   .ext th { text-align: left; font-size: 12px; font-weight: 600; padding: 4px 6px; }
   .ext td { padding: 3px 6px; vertical-align: top; }
@@ -701,7 +705,7 @@
   .cp-idle { color: var(--warn); font-size: 12px; margin-top: 6px; }
   .cp-idle ul { margin: 2px 0 0; padding-left: 18px; }
   .cp-settings label { margin-top: 0; } .cp-settings .cp-pp { align-self: end; display: flex; align-items: center; gap: 6px; padding-bottom: 8px; }
-  /* Use PhonePoster, its platform toggles and Phone sound share one row, in that order (wrapping only when narrow). */
+  /* A plugin's checkbox, its platform toggles and its Phone sound share one row, in that order (wrapping only when narrow). */
   .cp-settings .cp-pp-row { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 0 16px; }
   .cp-pp-row .cp-pp { white-space: nowrap; }
   .cp-pp-platforms { display: inline-flex; gap: 8px; border: 0; margin: 0; padding: 0 0 8px; min-width: 0; }
@@ -1029,7 +1033,7 @@ const ICON_SVG = {
 };
 /** The platform's logo, in its brand color, as an inline SVG. */
 const icon = (platform) => `<svg class="picon" viewBox="0 0 24 24" role="img" aria-label="${esc(platform)}" style="color:${COLORS[platform]}">${ICON_SVG[platform] ?? `<circle cx="12" cy="12" r="6" fill="currentColor"/>`}</svg>`;
-/** The campaign card's PhonePoster platform toggles, in this order; the campaign says which PhonePoster can post to. */
+/** The campaign card's platform toggles for a plugin, in this order; the plugin says which it can post to. */
 const CP_PP_PLATFORMS = ["tiktok", "instagram", "facebook", "x", "youtube"];
 const CP_PP_NAMES = { tiktok: "TikTok", instagram: "Instagram", facebook: "Facebook", x: "X", youtube: "YouTube" };
 const LIMITS = [["X", 280, "x"], ["TikTok", 2200, "tiktok"], ["Instagram", 2200, "instagram"], ["YouTube", 5000, "youtube"]];
@@ -1412,6 +1416,7 @@ const SETUP_STEPS = [
   { id: "r2", title: "Photo hosting (R2)" },
   { id: "limits", title: "Limits" },
   { id: "production", title: "Production tools" },
+  { id: "plugins", title: "Plugins" },
   { id: "connect", title: "Connect accounts" },
   { id: "drive", title: "External Resources" },
 ];
@@ -1676,6 +1681,7 @@ const stepDone = (s) =>
   : s.id === "connect" ? status.accounts.length > 0
   : s.id === "drive" ? extRows.length > 0
   : s.id === "r2" ? settings.r2Configured
+  : s.id === "plugins" ? pluginRows.some((p) => p.enabled && !p.problem)
   : false;
 
 function field(key, label, hint = "", type = "text") {
@@ -1848,6 +1854,15 @@ function stepHtml(step) {
       <h2 style="margin-top:16px">Reviews</h2>
       <p>Your agent can't post on its own, and Drive videos wait for you too. When a video is ready to post, FreePoster shows you the exact file under <em>Waiting for your review</em> with <strong>Approve</strong>, <strong>Request changes</strong> and <strong>Reject</strong>. Only those buttons post anything; telling your agent "yes" doesn't.</p>`;
   }
+  if (step.id === "plugins") {
+    return `<h1>Plugins</h1>
+      <p>A plugin is a separate program on this computer that adds another way to post. Turn one on for a campaign, on its card in the <strong>Campaigns</strong> tab, and it makes that campaign's posts on the platforms you tick.</p>
+      <div id="pluginList" class="muted">Loading…</div>
+      <h2 style="margin-top:20px">Add a plugin</h2>
+      <p class="muted">Enter the folder that holds its <code>freeposter-plugin.json</code>. FreePoster runs the plugin's program with your user account, so add only plugins you trust.</p>
+      <div class="plugin-add"><input type="text" id="pluginDir" aria-label="Plugin folder" placeholder="C:\\path\\to\\plugin" autocomplete="off" spellcheck="false">
+        <button type="button" data-plugin-add>Add</button></div>`;
+  }
   if (step.id === "limits") {
     return `<h1>Limits</h1>
       <p>The defaults suit most accounts. Posts over a daily cap wait for the rolling 24-hour window instead of failing.</p>
@@ -1901,6 +1916,7 @@ function renderSetup() {
     </div>`;
   renderStepList();
   if (step.id === "drive") { if (driveView) renderDrive(driveView); else void loadDrive(); void loadExternal(); }
+  if (step.id === "plugins") void loadPlugins(true);
   if (step.id === "production") { void loadProductionHealth(); void loadWangpModels(); void loadGameplayVoice(); }
 }
 
@@ -2002,6 +2018,95 @@ $("setup").addEventListener("click", async (e) => {
     stepIndex++;
     await loadStatus();
     renderSetup();
+  }
+});
+
+// ---- Setup → Plugins ----
+let pluginRows = [];
+/** The last check of each plugin, by id: "running", or { ok, checks }. */
+const pluginChecks = {};
+
+function pluginRowHtml(p) {
+  const check = pluginChecks[p.id];
+  const MARKS = { ok: `<span class="check-ok">✓</span>`, warn: `<span style="color:var(--warn)">!</span>` };
+  const result = p.problem ? `<div class="check-bad" style="margin-top:8px">✗ ${esc(p.problem)}</div>`
+    : !p.enabled ? "" : check === "running" ? `<div class="muted" style="margin-top:8px">Checking…</div>`
+    : check ? `<ul>${check.checks.map((c) => c.level === "fail" ? `<li class="check-bad">✗ ${esc(c.text)}</li>` : `<li>${MARKS[c.level]} ${esc(c.text)}</li>`).join("")}</ul>` : "";
+  return `<div class="plugin">
+    <div class="row"><strong>${esc(p.name)}</strong> <span class="muted">${esc(p.version ?? "")}</span> ${Object.keys(p.platforms).map((x) => icon(x)).join("")}</div>
+    ${p.description ? `<div>${esc(p.description)}</div>` : ""}
+    <div class="muted"><code>${esc(p.dir)}</code>${p.usedBy.length ? ` · Used by ${p.usedBy.map(esc).join(", ")}` : ""}</div>
+    ${result}
+    <div class="row" style="margin-top:8px"><label class="check"><input type="checkbox" data-plugin-on="${esc(p.id)}" ${p.enabled ? "checked" : ""}> On</label>
+      ${p.enabled && !p.problem ? `<button type="button" data-plugin-check="${esc(p.id)}" ${check === "running" ? "disabled" : ""}>Check now</button>` : ""}
+      <button type="button" data-plugin-remove="${esc(p.id)}">Remove</button></div>
+  </div>`;
+}
+
+function renderPlugins() {
+  if ($("pluginList")) {
+    $("pluginList").className = pluginRows.length ? "" : "muted";
+    $("pluginList").innerHTML = pluginRows.length ? pluginRows.map(pluginRowHtml).join("") : "No plugins added yet.";
+  }
+  if ($("stepSelect") && !$("stepSelect").contains(document.activeElement)) renderStepList();
+}
+
+/** Loads the plugins; `check` also asks each one that's on whether it could post right now. */
+async function loadPlugins(check = false) {
+  const res = await fetch("/api/plugins").catch(() => null);
+  if (!res?.ok) { if ($("pluginList")) $("pluginList").textContent = "Couldn't load the plugins."; return; }
+  pluginRows = (await res.json()).plugins;
+  renderPlugins();
+  if (check) for (const p of pluginRows) if (p.enabled && !p.problem) void checkPlugin(p.id);
+}
+
+async function checkPlugin(id) {
+  if (pluginChecks[id] === "running") return;
+  pluginChecks[id] = "running";
+  renderPlugins();
+  const failed = (text) => ({ ok: false, checks: [{ level: "fail", text }] });
+  try {
+    const res = await fetch(`/api/plugins/${encodeURIComponent(id)}/check`, { method: "POST" });
+    const body = await res.json();
+    pluginChecks[id] = res.ok ? body : failed(body.error);
+  } catch { pluginChecks[id] = failed("FreePoster didn't answer"); }
+  renderPlugins();
+}
+
+/** One change to the plugins (add, on or off, remove), then the list as it is now; the campaign cards follow. */
+async function changePlugins(method, path, body) {
+  const res = await fetch(`/api/plugins${path}`, { method, ...(body ? { headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : {}) });
+  const answer = await res.json();
+  $("setupError").innerHTML = res.ok ? "" : `<div class="banner err" style="margin:16px 0 0">${esc(answer.error)}</div>`;
+  if (res.ok) pluginRows = answer.plugins;
+  renderPlugins();
+  if (res.ok && cp) void loadCampaigns();
+  return res.ok;
+}
+
+$("setup").addEventListener("change", (e) => {
+  const id = e.target.dataset?.pluginOn;
+  if (id === undefined) return;
+  const on = e.target.checked;
+  void changePlugins("PUT", `/${encodeURIComponent(id)}`, { enabled: on }).then((ok) => { if (ok && on) void checkPlugin(id); });
+});
+
+$("setup").addEventListener("click", async (e) => {
+  const d = e.target.closest("button")?.dataset;
+  if (!d) return;
+  if (d.pluginCheck !== undefined) return void checkPlugin(d.pluginCheck);
+  if (d.pluginAdd !== undefined) {
+    const before = new Set(pluginRows.map((p) => p.id));
+    if (!(await changePlugins("POST", "", { dir: $("pluginDir").value }))) return;
+    $("pluginDir").value = "";
+    for (const p of pluginRows) if (!before.has(p.id)) void checkPlugin(p.id);
+  }
+  if (d.pluginRemove !== undefined) {
+    const p = pluginRows.find((x) => x.id === d.pluginRemove);
+    const used = p.usedBy.length ? `\n\nPosts of ${p.usedBy.join(", ")} will fail until it's added again or the campaign stops using it.` : "";
+    if (!confirm(`Remove ${p.name} from FreePoster?${used}\n\nIts folder stays where it is.`)) return;
+    delete pluginChecks[p.id];
+    await changePlugins("DELETE", `/${encodeURIComponent(p.id)}`);
   }
 });
 
@@ -4848,6 +4953,29 @@ function cpChangesHtml(c) {
     <div>${x.undoneAt ? `<span class="muted">undone</span>` : `<button type="button" data-cp-undo="${x.id}" data-cp-camp="${c.id}" data-focus="cp-undo-${x.id}">Undo</button>`}</div></div>`).join("");
 }
 
+/** A campaign's plugins: a row for each one that's on in Setup, with the platforms it posts to and, if it adds one, its sound. */
+function cpPluginsHtml(c) {
+  const list = cp.plugins || [];
+  const rows = list.map((p) => {
+    const on = c.pluginId === p.id;
+    const platforms = CP_PP_PLATFORMS.map((x) => {
+      const ok = Boolean(p.platforms[x]);
+      const tip = !ok ? `${p.name} can't post to ${CP_PP_NAMES[x]}` : `Post this campaign's ${CP_PP_NAMES[x]} posts through ${p.name}${on ? "" : ` (tick Use ${p.name} first)`}`;
+      return `<label class="cp-pp-plat" title="${esc(tip)}"><input type="checkbox" data-cp-ppp="${c.id}" value="${x}" aria-label="${esc(CP_PP_NAMES[x])}" ${ok && (c.pluginPlatforms || []).includes(x) ? "checked" : ""} ${ok && on ? "" : "disabled"}>${icon(x)}</label>`;
+    }).join("");
+    const sound = p.platforms.tiktok?.sound
+      ? `<label class="cp-switch cp-pp" title="A sound saved in the TikTok account's Favorites, added by ${esc(p.name)}. It replaces each row's Sound. Empty: rows use their own Sound.">Phone sound <input type="text" data-cp-ps="${c.id}" maxlength="100" value="${esc(c.pluginSound || "")}" placeholder="none" ${on ? "" : "disabled"}></label>` : "";
+    return `<div class="cp-pp-row"><label class="cp-switch cp-pp" title="Make this campaign's posts for the ticked platforms through ${esc(p.name)} instead of the platforms' APIs"><input type="checkbox" data-cp-pl="${c.id}" value="${esc(p.id)}" ${on ? "checked" : ""}> Use ${esc(p.name)}</label>
+      <fieldset class="cp-pp cp-pp-platforms${on ? "" : " cp-pp-off"}"><legend>Platforms ${esc(p.name)} posts to</legend>${platforms}</fieldset>${sound}</div>`;
+  });
+  // The plugin it uses is off, broken or removed: said here, since its posts fail rather than go another way.
+  if (c.pluginId && !list.some((p) => p.id === c.pluginId)) {
+    rows.push(`<div class="cp-pp-row"><label class="cp-switch cp-pp"><input type="checkbox" data-cp-pl="${c.id}" value="${esc(c.pluginId)}" checked> Use ${esc(c.pluginName || c.pluginId)}</label>
+      <span class="cp-pp cp-idle">This plugin isn't ready, so its posts fail until it's on in <a href="#" class="link" data-setup="plugins">Setup → Plugins</a>.</span></div>`);
+  }
+  return rows.join("");
+}
+
 function cpCardHtml(c) {
   const sets = status.accountSets ?? [];
   const setOpts = [`<option value="" ${c.accountSetId === null ? "selected" : ""}>Default set</option>`]
@@ -4882,16 +5010,7 @@ function cpCardHtml(c) {
     </div>
     <div class="cp-settings">
       <div><label for="cpSet${c.id}">Account set</label><select id="cpSet${c.id}" data-cp-set="${c.id}">${setOpts.join("")}</select></div>
-      <div class="cp-pp-row">
-      <label class="cp-switch cp-pp" title="Post this campaign's videos for the ticked platforms through PhonePoster (the phone) instead of the platforms' APIs"><input type="checkbox" id="cpPp${c.id}" data-cp-pp="${c.id}" ${c.usePhonePoster ? "checked" : ""}> Use PhonePoster</label>
-      <fieldset class="cp-pp cp-pp-platforms${c.usePhonePoster ? "" : " cp-pp-off"}"><legend>Platforms PhonePoster posts to</legend>${CP_PP_PLATFORMS.map((p) => {
-        const name = CP_PP_NAMES[p];
-        const ok = (c.phonePlatformsSupported || []).includes(p);
-        const tip = !ok ? `PhonePoster can't post to ${name} yet` : `Post this campaign's ${name} videos through PhonePoster${c.usePhonePoster ? "" : " (once Use PhonePoster is on)"}`;
-        return `<label class="cp-pp-plat" title="${esc(tip)}"><input type="checkbox" data-cp-ppp="${c.id}" value="${p}" aria-label="${esc(name)}" ${(c.phonePlatforms || []).includes(p) ? "checked" : ""} ${ok ? "" : "disabled"}>${icon(p)}</label>`;
-      }).join("")}</fieldset>
-      <label class="cp-switch cp-pp" title="A sound saved in the TikTok account's Favorites, added on the phone by PhonePoster. It replaces each row's Sound. Empty: rows use their own Sound.">Phone sound <input type="text" id="cpPs${c.id}" data-cp-ps="${c.id}" maxlength="100" value="${esc(c.phoneSound || "")}" placeholder="none"></label>
-      </div>
+      ${cpPluginsHtml(c)}
     </div>
     ${cpTableHtml(c)}
     ${noteHtml}
@@ -5188,21 +5307,22 @@ $("cpList").addEventListener("change", async (e) => {
     if (r.ok && cpArDrafts[id] === text) delete cpArDrafts[id];
     return cpApply(id, r, r.ok ? "Autorun instructions saved." : null);
   }
-  if (t.dataset.cpPp !== undefined) {
-    const id = Number(t.dataset.cpPp);
+  if (t.dataset.cpPl !== undefined) {
+    const id = Number(t.dataset.cpPl);
+    const name = (cp.plugins || []).find((p) => p.id === t.value)?.name ?? t.value;
     const on = t.checked;
-    const r = await cpBusy(t, () => cpCall("PUT", `/api/campaigns/${id}/phoneposter`, { on }));
-    return cpApply(id, r, r.ok ? (on ? "PhonePoster on." : "PhonePoster off.") : null);
+    const r = await cpBusy(t, () => cpCall("PUT", `/api/campaigns/${id}/plugin`, { plugin: on ? t.value : "" }));
+    return cpApply(id, r, r.ok ? `${name} ${on ? "on" : "off"}.` : null);
   }
   if (t.dataset.cpPpp !== undefined) {
     const id = Number(t.dataset.cpPpp);
-    const platforms = [...document.querySelectorAll(`input[data-cp-ppp="${id}"]:checked`)].map((x) => x.value);
-    const r = await cpBusy(t, () => cpCall("PUT", `/api/campaigns/${id}/phone-platforms`, { platforms }));
-    return cpApply(id, r, r.ok ? "PhonePoster platforms saved." : null);
+    const platforms = [...document.querySelectorAll(`input[data-cp-ppp="${id}"]:checked:enabled`)].map((x) => x.value);
+    const r = await cpBusy(t, () => cpCall("PUT", `/api/campaigns/${id}/plugin-platforms`, { platforms }));
+    return cpApply(id, r, r.ok ? "Platforms saved." : null);
   }
   if (t.dataset.cpPs !== undefined) {
     const id = Number(t.dataset.cpPs);
-    const r = await cpBusy(t, () => cpCall("PUT", `/api/campaigns/${id}/phone-sound`, { sound: t.value }));
+    const r = await cpBusy(t, () => cpCall("PUT", `/api/campaigns/${id}/plugin-sound`, { sound: t.value }));
     return cpApply(id, r, r.ok ? "Phone sound saved." : null);
   }
   if (t.dataset.cpSet !== undefined && t.matches("select")) {

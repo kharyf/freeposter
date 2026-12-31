@@ -13,7 +13,8 @@ import { buildServer } from "../src/server.ts";
 import { config } from "../src/config.ts";
 import { AiService } from "../src/ai/router.ts";
 import { DEFAULT_CLAUDE_MODEL_ID } from "../src/claude.ts";
-import { newStore, tmp } from "./helpers.ts";
+import { PluginRegistry } from "../src/plugins/registry.ts";
+import { newStore, pluginDir, tmp } from "./helpers.ts";
 
 const OWN = { host: `localhost:${config.port}` };
 
@@ -57,7 +58,7 @@ function setup(opts: { ai?: (store: ReturnType<typeof newStore>) => AiService } 
 }
 
 test("campaigns: create, list, and the settings routes", async () => {
-  const { send, cs } = setup();
+  const { send, cs, store } = setup();
   let res = await send("POST", "/api/campaigns", { name: "Second" });
   assert.equal(res.statusCode, 200, res.body);
   const id = res.json().id as number;
@@ -93,30 +94,39 @@ test("campaigns: create, list, and the settings routes", async () => {
   assert.equal((await send("PUT", `/api/campaigns/${id}/autorun-instructions`, { text: "x".repeat(4001) })).statusCode, 400);
   assert.equal((await send("PUT", `/api/campaigns/${id}/autorun-instructions`, { text: 5 })).statusCode, 400);
   assert.equal((await send("PUT", "/api/campaigns/999/autorun-instructions", { text: "" })).statusCode, 404);
-  assert.equal(c.usePhonePoster, false, "PhonePoster is off until the user turns it on");
-  res = await send("PUT", `/api/campaigns/${id}/phoneposter`, { on: true });
+  assert.equal(c.pluginId, "", "no plugin until the user chooses one");
+  assert.deepEqual(body.plugins, [], "no plugin added in Setup");
+  res = await send("PUT", `/api/campaigns/${id}/plugin`, { plugin: "test-poster" });
+  assert.equal(res.statusCode, 400, "a plugin that isn't added can't be chosen");
+  assert.match(res.json().error, /Setup → Plugins/);
+  new PluginRegistry(store).add(pluginDir());
+  assert.deepEqual((await send("GET", "/api/campaigns")).json().plugins, [{
+    id: "test-poster", name: "Test Poster",
+    platforms: { tiktok: { photos: true, sound: true, maxHashtags: 5 }, instagram: { photos: false, sound: false, maxHashtags: null } },
+  }]);
+  res = await send("PUT", `/api/campaigns/${id}/plugin`, { plugin: "test-poster" });
+  assert.equal(res.statusCode, 200, res.body);
+  assert.equal(res.json().pluginId, "test-poster");
+  assert.equal(res.json().pluginName, "Test Poster");
+  assert.equal(cs.campaign(id)!.pluginId, "test-poster");
+  assert.equal((await send("PUT", `/api/campaigns/${id}/plugin`, { plugin: true })).statusCode, 400);
+  assert.equal((await send("PUT", "/api/campaigns/999/plugin", { plugin: "" })).statusCode, 404);
+  // Which of the campaign's platforms go through its plugin, out of FreePoster's platforms.
+  assert.deepEqual(c.pluginPlatforms, ["tiktok"]);
+  res = await send("PUT", `/api/campaigns/${id}/plugin-platforms`, { platforms: ["instagram", "tiktok", "instagram"] });
   assert.equal(res.statusCode, 200);
-  assert.equal(res.json().usePhonePoster, true);
-  assert.equal(cs.campaign(id)!.usePhonePoster, true);
-  res = await send("PUT", `/api/campaigns/${id}/phoneposter`, { on: "yes" });
-  assert.equal(res.statusCode, 400);
-  assert.match(res.json().error, /on must be true or false/);
-  assert.equal((await send("PUT", "/api/campaigns/999/phoneposter", { on: true })).statusCode, 404);
-  // Phone platforms: which of the campaign's platforms go through the phone, out of those PhonePoster can post to.
-  assert.deepEqual(c.phonePlatforms, ["tiktok"]);
-  assert.deepEqual(c.phonePlatformsSupported, ["tiktok", "instagram"]);
-  res = await send("PUT", `/api/campaigns/${id}/phone-platforms`, { platforms: ["instagram", "tiktok", "instagram"] });
-  assert.equal(res.statusCode, 200);
-  assert.deepEqual(res.json().phonePlatforms, ["tiktok", "instagram"], "deduplicated, in the supported order");
-  assert.deepEqual(cs.campaign(id)!.phonePlatforms, ["tiktok", "instagram"]);
-  assert.deepEqual((await send("PUT", `/api/campaigns/${id}/phone-platforms`, { platforms: [] })).json().phonePlatforms, []);
+  assert.deepEqual(res.json().pluginPlatforms, ["tiktok", "instagram"], "deduplicated, in the plugin's order");
+  assert.deepEqual((await send("PUT", `/api/campaigns/${id}/plugin-platforms`, { platforms: [] })).json().pluginPlatforms, []);
   for (const platforms of [["facebook"], "tiktok", [5]]) {
-    res = await send("PUT", `/api/campaigns/${id}/phone-platforms`, { platforms });
+    res = await send("PUT", `/api/campaigns/${id}/plugin-platforms`, { platforms });
     assert.equal(res.statusCode, 400, JSON.stringify(platforms));
     assert.match(res.json().error, /platforms must be a list of tiktok, instagram/);
   }
-  assert.deepEqual(cs.campaign(id)!.phonePlatforms, []);
-  assert.equal((await send("PUT", "/api/campaigns/999/phone-platforms", { platforms: [] })).statusCode, 404);
+  assert.deepEqual(cs.campaign(id)!.pluginPlatforms, []);
+  assert.equal((await send("PUT", "/api/campaigns/999/plugin-platforms", { platforms: [] })).statusCode, 404);
+  res = await send("PUT", `/api/campaigns/${id}/plugin`, { plugin: "" });
+  assert.equal(res.json().pluginId, "", "and it can be turned off");
+  assert.equal((await send("PUT", `/api/campaigns/${id}/plugin-platforms`, { platforms: ["tiktok"] })).statusCode, 400, "no plugin: nothing to tick");
   assert.equal((await send("PUT", `/api/campaigns/${id}/account-set`, { accountSetId: 1 })).statusCode, 200);
   assert.equal(cs.campaign(id)!.accountSetId, 1);
   // the old settings and text routes are gone
@@ -139,30 +149,30 @@ test("campaigns: create, list, and the settings routes", async () => {
   assert.equal((await send("GET", "/api/campaigns/999/tasks")).statusCode, 404);
 });
 
-test("a campaign's phone sound is set, trimmed, cleared and checked", async () => {
+test("a campaign's plugin sound is set, trimmed, cleared and checked", async () => {
   const { send, cs } = setup();
   const id = (await send("POST", "/api/campaigns", { name: "Sound" })).json().id as number;
-  assert.equal(cs.campaign(id)!.phoneSound, "", "no phone sound until the user sets one");
-  let res = await send("PUT", `/api/campaigns/${id}/phone-sound`, { sound: "  Mackenzie " });
+  assert.equal(cs.campaign(id)!.pluginSound, "", "no sound until the user sets one");
+  let res = await send("PUT", `/api/campaigns/${id}/plugin-sound`, { sound: "  Mackenzie " });
   assert.equal(res.statusCode, 200, res.body);
-  assert.equal(res.json().phoneSound, "Mackenzie");
-  assert.equal(cs.campaign(id)!.phoneSound, "Mackenzie");
+  assert.equal(res.json().pluginSound, "Mackenzie");
+  assert.equal(cs.campaign(id)!.pluginSound, "Mackenzie");
   const real = "\u2022Mackenzie\u2022 - original sound";
-  res = await send("PUT", `/api/campaigns/${id}/phone-sound`, { sound: real });
-  assert.equal(res.json().phoneSound, real);
-  assert.equal(cs.campaign(id)!.phoneSound, real, "non-ASCII bullets survive the round trip");
-  res = await send("PUT", `/api/campaigns/${id}/phone-sound`, { sound: "" });
+  res = await send("PUT", `/api/campaigns/${id}/plugin-sound`, { sound: real });
+  assert.equal(res.json().pluginSound, real);
+  assert.equal(cs.campaign(id)!.pluginSound, real, "non-ASCII bullets survive the round trip");
+  res = await send("PUT", `/api/campaigns/${id}/plugin-sound`, { sound: "" });
   assert.equal(res.statusCode, 200);
-  assert.equal(cs.campaign(id)!.phoneSound, "");
-  await send("PUT", `/api/campaigns/${id}/phone-sound`, { sound: "Kept" });
+  assert.equal(cs.campaign(id)!.pluginSound, "");
+  await send("PUT", `/api/campaigns/${id}/plugin-sound`, { sound: "Kept" });
   for (const sound of [5, "x".repeat(101), "two\nlines", "two\rlines"]) {
-    res = await send("PUT", `/api/campaigns/${id}/phone-sound`, { sound });
+    res = await send("PUT", `/api/campaigns/${id}/plugin-sound`, { sound });
     assert.equal(res.statusCode, 400, String(sound));
-    assert.match(res.json().error, /phone sound/i);
+    assert.match(res.json().error, /sound must be/);
   }
-  assert.equal(cs.campaign(id)!.phoneSound, "Kept", "a refused sound changes nothing");
-  assert.equal((await send("PUT", `/api/campaigns/${id}/phone-sound`, { sound: "x".repeat(100) })).statusCode, 200);
-  assert.equal((await send("PUT", "/api/campaigns/999/phone-sound", { sound: "" })).statusCode, 404);
+  assert.equal(cs.campaign(id)!.pluginSound, "Kept", "a refused sound changes nothing");
+  assert.equal((await send("PUT", `/api/campaigns/${id}/plugin-sound`, { sound: "x".repeat(100) })).statusCode, 200);
+  assert.equal((await send("PUT", "/api/campaigns/999/plugin-sound", { sound: "" })).statusCode, 404);
 });
 
 test("the table saves whole and runs at once; a bad one is a 400 with its problems and changes nothing", async () => {

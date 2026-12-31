@@ -5,10 +5,11 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { before, test } from "node:test";
 import type { Publisher, PublishContext } from "../src/platforms/base.ts";
-import { limitHashtags, type PhonePosterRequest, type PhonePosterResult } from "../src/phoneposter.ts";
+import { PluginRegistry } from "../src/plugins/registry.ts";
+import { limitHashtags, type PostRequest, type PostResult } from "../src/plugins/run.ts";
 import { Runner } from "../src/runner.ts";
 import type { Platform, TikTokOptions } from "../src/types.ts";
-import { account, mockFetch, newStore, sha256, tmp, verticalSilent } from "./helpers.ts";
+import { account, mockFetch, newStore, pluginDir, sha256, tmp, verticalSilent } from "./helpers.ts";
 
 let video: string;
 let dir: string;
@@ -34,19 +35,22 @@ function publisher(platform: Platform, calls: string[]): Publisher {
   };
 }
 
-const answer = (over: Partial<PhonePosterResult>): PhonePosterResult =>
+const answer = (over: Partial<PostResult>): PostResult =>
   ({ outcome: "posted", jobId: "pp1", url: "https://vm.tiktok.com/x/", urlError: null, error: null, retryable: false, blockingJobId: null, ...over });
 
-/** A runner with TikTok and X accounts, a fake PhonePoster and a switch saying which posts use it. */
-function setup(reply: (r: PhonePosterRequest) => Promise<PhonePosterResult> | PhonePosterResult) {
+/** A runner with TikTok and X accounts, a registered plugin whose program is faked, and a switch saying which posts use it. */
+function setup(reply: (r: PostRequest) => Promise<PostResult> | PostResult, manifest: Record<string, unknown> = {}) {
   const store = newStore();
+  const plugins = new PluginRegistry(store);
+  plugins.add(pluginDir({ posting: { platforms: { tiktok: { photos: true, sound: true, maxHashtags: 5 }, instagram: {}, x: {} } }, ...manifest }));
   const tiktok = store.upsertAccount(account("tiktok"));
   const x = store.upsertAccount(account("x"));
   const apiCalls: string[] = [];
   const runner = new Runner(store, { tiktok: publisher("tiktok", apiCalls), x: publisher("x", apiCalls) } as Record<Platform, Publisher>, dir);
-  const requests: PhonePosterRequest[] = [];
+  const requests: PostRequest[] = [];
   const toggle = { on: true };
-  runner.phonePoster = { uses: () => toggle.on, post: async (r) => (requests.push(r), reply(r)) };
+  runner.pluginFor = () => (toggle.on ? "test-poster" : null);
+  runner.postVia = async (_plugin, r) => (requests.push(r), reply(r));
   let published = 0;
   runner.onPublished = () => { published++; };
   const queue = (opts: { photos?: string[]; accounts?: number[]; tiktok?: TikTokOptions } = {}) => store.createPost({
@@ -58,10 +62,10 @@ function setup(reply: (r: PhonePosterRequest) => Promise<PhonePosterResult> | Ph
     await Promise.all(runner.tick());
   };
   const job = (postId: number) => store.jobsForPost(postId)[0];
-  return { store, runner, requests, apiCalls, toggle, queue, runDue, job, published: () => published, tiktok, x };
+  return { store, plugins, runner, requests, apiCalls, toggle, queue, runDue, job, published: () => published, tiktok, x };
 }
 
-test("a PhonePoster job is published with PhonePoster's link, never through the API", async () => {
+test("a plugin's job is published with the plugin's link, never through the API", async () => {
   const s = setup(() => answer({}));
   const postId = s.queue();
   await s.runDue();
@@ -76,7 +80,7 @@ test("a PhonePoster job is published with PhonePoster's link, never through the 
   assert.equal(s.published(), 0, "no analytics polling for a phone post");
 });
 
-test("a PhonePoster post goes out to Everyone: its Only me is the TikTok API's rule, not a choice", async () => {
+test("a plugin's post goes out to Everyone: its Only me is the TikTok API's rule, not a choice", async () => {
   for (const privacyLevel of ["SELF_ONLY", "MUTUAL_FOLLOW_FRIENDS"]) {
     const s = setup(() => answer({}));
     s.queue({ tiktok: { ...TIKTOK, privacyLevel } });
@@ -101,7 +105,7 @@ test("unknown fails without a retry and says how to settle it", async () => {
   await s.runDue();
   const j = s.job(postId);
   assert.equal(j.state, "failed");
-  assert.match(j.error!, /phoneposter resolve ab12 posted/);
+  assert.match(j.error!, /Test Poster can't tell whether tiktok got this post \(TikTok did not confirm\)\. Check @tiktokuser, .*its job is ab12/);
   await s.runDue();
   assert.equal(s.requests.length, 1, "never tried again on its own");
 });
@@ -118,7 +122,7 @@ test("paused waits five minutes without using an attempt", async () => {
   assert.match(j.error!, /zz99/);
 });
 
-test("paused shows PhonePoster's own reason", async () => {
+test("paused shows the plugin's own reason", async () => {
   const error = "@raineysbeauty2 has 3 posts in a row whose result is unknown (a, b, zz99). Check TikTok, then run: phoneposter resolve zz99 posted|retry";
   const s = setup(() => answer({ outcome: "paused", jobId: null, url: null, blockingJobId: "zz99", retryable: true, error }));
   const postId = s.queue();
@@ -142,7 +146,7 @@ test("a retryable failure is retried; rejected and unsupported fail", async () =
   }
 });
 
-test("a photo post on a PhonePoster campaign goes to PhonePoster as TikTok JPEGs", async () => {
+test("a photo post goes to the plugin as TikTok JPEGs", async () => {
   const s = setup(() => answer({}));
   const postId = s.queue({ photos: images });
   await s.runDue();
@@ -152,7 +156,7 @@ test("a photo post on a PhonePoster campaign goes to PhonePoster as TikTok JPEGs
   assert.deepEqual(s.apiCalls, []);
 });
 
-test("a photo post whose image changed fails before PhonePoster is asked", async () => {
+test("a photo post whose image changed fails before the plugin is asked", async () => {
   const s = setup(() => answer({}));
   const postId = s.queue({ photos: images });
   const other = join(dir, "other.jpg");
@@ -169,7 +173,7 @@ test("a photo post whose image changed fails before PhonePoster is asked", async
   assert.equal(s.requests.length, 0);
 });
 
-test("a post with a phone sound asks PhonePoster to add it", async () => {
+test("a post with a phone sound asks the plugin to add it", async () => {
   const s = setup(() => answer({}));
   s.queue({ tiktok: { ...TIKTOK, phoneSound: "Mackenzie" } });
   await s.runDue();
@@ -187,13 +191,13 @@ test("a TikTok post with a phone sound is never posted through the API", async (
     seen.restore();
   }
   assert.equal(s.job(postId).state, "failed");
-  assert.match(s.job(postId).error!, /Phone sound .* PhonePoster/);
+  assert.match(s.job(postId).error!, /Phone sound .* plugin/);
   assert.deepEqual(s.apiCalls, []);
   assert.equal(s.requests.length, 0);
   assert.equal(seen.calls.length, 0);
 });
 
-test("a job PhonePoster already tried stays with PhonePoster after the toggle goes off", async () => {
+test("a job a plugin already tried stays with it after the toggle goes off", async () => {
   const s = setup(() => answer({ outcome: "failed", retryable: true, url: null, error: "phone locked" }));
   const postId = s.queue();
   await s.runDue();
@@ -201,11 +205,11 @@ test("a job PhonePoster already tried stays with PhonePoster after the toggle go
   s.toggle.on = false;
   await s.runDue();
   assert.equal(s.requests.length, 2);
-  assert.equal(s.requests[1].ref, s.requests[0].ref, "the same ref, so PhonePoster can't post it twice");
+  assert.equal(s.requests[1].ref, s.requests[0].ref, "the same ref, so the plugin can't post it twice");
   assert.deepEqual(s.apiCalls, []);
 });
 
-test("posts not on a PhonePoster campaign use the platform's API", async () => {
+test("posts no plugin is asked to make use the platform's API", async () => {
   const s = setup(() => answer({}));
   s.toggle.on = false;
   const postId = s.queue();
@@ -215,7 +219,7 @@ test("posts not on a PhonePoster campaign use the platform's API", async () => {
   assert.equal(s.requests.length, 0);
 });
 
-test("only one PhonePoster job runs at a time, across platforms", async () => {
+test("only one job of a plugin runs at a time, across platforms", async () => {
   let release!: () => void;
   const gate = new Promise<void>((r) => (release = r));
   const s = setup(async () => (await gate, answer({})));
@@ -237,18 +241,17 @@ test("only one PhonePoster job runs at a time, across platforms", async () => {
   assert.equal(s.job(b).state, "published");
 });
 
-test("only the platforms the campaign hands to PhonePoster go through it; an Instagram request carries no TikTok comment or sound setting", async () => {
+test("only the platforms the campaign hands to a plugin go through it; an Instagram request carries no TikTok comment or sound setting", async () => {
   const store = newStore();
   const tiktok = store.upsertAccount(account("tiktok"));
   const ig = store.upsertAccount(account("instagram"));
   const apiCalls: string[] = [];
   const runner = new Runner(store, { tiktok: publisher("tiktok", apiCalls), instagram: publisher("instagram", apiCalls) } as Record<Platform, Publisher>, dir);
-  const requests: PhonePosterRequest[] = [];
+  const requests: PostRequest[] = [];
   const asked: [number, Platform][] = [];
-  runner.phonePoster = {
-    uses: (postId, platform) => (asked.push([postId, platform]), platform === "instagram"),
-    post: async (r) => (requests.push(r), answer({ url: null, urlError: "PhonePoster doesn't read Instagram links yet" })),
-  };
+  new PluginRegistry(store).add(pluginDir());
+  runner.pluginFor = (postId, platform) => (asked.push([postId, platform]), platform === "instagram" ? "test-poster" : null);
+  runner.postVia = async (_plugin, r) => (requests.push(r), answer({ url: null, urlError: "it doesn't read Instagram links yet" }));
   const postId = store.createPost({
     caption: "hi", title: "", sourcePath: video, sha256: sha256(video), tiktok: { ...TIKTOK, disableComment: true, phoneSound: "Mackenzie" },
   } as never, [tiktok.id, ig.id]);
@@ -271,6 +274,46 @@ test("a TikTok caption goes to the phone with its first five hashtags: TikTok's 
   say("Eggshell blooms 💙\n\n#one #two #three #four #five #six #seven");
   await s.runDue();
   assert.equal(s.requests[0].caption, "Eggshell blooms 💙\n\n#one #two #three #four #five");
+});
+
+test("a plugin that is turned off or gone fails the post with the reason, never sending it to the API instead", async () => {
+  const s = setup(() => answer({}));
+  const off = s.queue();
+  s.plugins.setEnabled("test-poster", false);
+  await s.runDue();
+  assert.equal(s.job(off).state, "failed");
+  assert.match(s.job(off).error!, /Test Poster is turned off.*Setup → Plugins/);
+  s.plugins.remove("test-poster");
+  const gone = s.queue({ photos: images });
+  await s.runDue();
+  assert.equal(s.job(gone).state, "failed");
+  assert.match(s.job(gone).error!, /test-poster isn't added.*Setup → Plugins/);
+  assert.deepEqual([s.requests.length, s.apiCalls], [0, []]);
+});
+
+test("a plugin is only asked for what its manifest says it can do", async () => {
+  const s = setup(() => answer({}), { posting: { platforms: { tiktok: {} } } });
+  const refused = async (postId: number, why: RegExp) => {
+    await s.runDue();
+    assert.equal(s.job(postId).state, "failed");
+    assert.match(s.job(postId).error!, why);
+  };
+  await refused(s.queue({ accounts: [s.x.id] }), /Test Poster can't post to x/);
+  await refused(s.queue({ photos: images }), /Test Poster can't post photos to tiktok/);
+  await refused(s.queue({ tiktok: { ...TIKTOK, phoneSound: "Mackenzie" } }), /Test Poster can't add a sound on tiktok/);
+  assert.equal(s.requests.length, 0);
+});
+
+test("a job PhonePoster started before plugins stays with that plugin, with the same ref", async () => {
+  const s = setup(() => answer({}), { id: "phoneposter", name: "PhonePoster" });
+  s.toggle.on = false;
+  const postId = s.queue();
+  const { id } = s.job(postId);
+  s.store.saveProgress(id, { phoneposter: `freeposter-job-${id}` });
+  await s.runDue();
+  assert.equal(s.job(postId).state, "published", s.job(postId).error ?? "");
+  assert.equal(s.requests[0].ref, `freeposter-job-${id}`);
+  assert.deepEqual(s.apiCalls, []);
 });
 
 test("limitHashtags removes only the hashtags past the limit, wherever they are", () => {

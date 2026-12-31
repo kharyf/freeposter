@@ -32,6 +32,7 @@
 - Writes captions and renders videos with AI on your own machine.
 - Scores each video against your own history.
 - Agents can post over MCP, but you approve everything.
+- Takes plugins: separate programs that add other ways to post. See [docs/plugins.md](docs/plugins.md).
 
 ## 🔷 Get started
 

@@ -36,7 +36,7 @@ export interface TikTokOptions {
   brandOrganic: boolean;
   /** photo posts only: let TikTok add recommended music (default true) */
   autoAddMusic?: boolean;
-  /** the favorited TikTok sound PhonePoster adds on the phone (by its title); never used by the API */
+  /** the favorited TikTok sound a plugin adds (by its title); never used by the API */
   phoneSound?: string;
 }
 

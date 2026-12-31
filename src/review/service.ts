@@ -1,6 +1,7 @@
 // What a review does, whoever asks: an agent (or the window) asks for one, FreePoster makes the exact file and writes
 // the caption, the user decides in the window, and only an approval makes a post: of that file, which the runner
 // uploads only while it still has the approved hash.
+import { draftViaPlugin } from "../plugins/legacy.ts";
 import { publicSettings } from "../edit/settings.ts";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, statSync, unlinkSync } from "node:fs";
@@ -50,8 +51,8 @@ export interface ReviewRequest {
   expireAtSchedule?: boolean;
   /** a sound from the user's sound library, mixed into the video when the exact file is made (not for photos) */
   sound?: string;
-  /** the post goes through PhonePoster, so photos need no R2 hosting */
-  viaPhonePoster?: boolean;
+  /** a plugin makes the post, so photos need no R2 hosting */
+  viaPlugin?: boolean;
   /** a video too long for some of its accounts still goes to the others (see Draft.allowTooLong) */
   allowTooLong?: boolean;
 }
@@ -264,7 +265,7 @@ export class ReviewService {
     // Everything but the duplicate check, which needs the exact file's hash (it runs when the file is made).
     await checkDraft(this.store, this.deps.publishers, {
       sourcePath: source, sha256: "", caption: q.caption, title: q.title, accountIds: q.accountIds, tiktok: q.tiktok,
-      scheduledAt: q.scheduledAt, captionTopic, ...(photos ? { photos } : {}), ...(q.viaPhonePoster ? { viaPhonePoster: true } : {}),
+      scheduledAt: q.scheduledAt, captionTopic, ...(photos ? { photos } : {}), ...(q.viaPlugin ? { viaPlugin: true } : {}),
       ...(q.allowTooLong ? { allowTooLong: true } : {}),
     }, true);
 
@@ -277,7 +278,7 @@ export class ReviewService {
       accountIds: q.accountIds, caption: q.caption, title: q.title, scheduledAt: q.scheduledAt, tiktok: q.tiktok,
       allowDuplicate: q.allowDuplicate, captionTopic, ...(q.keep !== undefined ? { keep: q.keep } : {}), ...(autoTypes ? { autoTypes } : {}),
       ...(photos ? { photos } : {}),
-      ...(q.viaPhonePoster ? { viaPhonePoster: true } : {}),
+      ...(q.viaPlugin ? { viaPlugin: true } : {}),
       ...(q.allowTooLong ? { allowTooLong: true } : {}),
       ...(q.sound && !photos ? { sound: q.sound } : {}),
     };
@@ -413,7 +414,7 @@ export class ReviewService {
       // checks and the runner's per-image check work the same.
       return {
         sourcePath: photos.items[0].path, sha256: masterSha256, caption: r.draft.caption, title: r.draft.title, accountIds: r.draft.accountIds,
-        tiktok: r.draft.tiktok, scheduledAt: r.draft.scheduledAt, editId: null, requireEdit: false, captionTopic: null, cover: null, photos, ...(r.draft.viaPhonePoster ? { viaPhonePoster: true } : {}),
+        tiktok: r.draft.tiktok, scheduledAt: r.draft.scheduledAt, editId: null, requireEdit: false, captionTopic: null, cover: null, photos, ...(draftViaPlugin(r.draft) ? { viaPlugin: true } : {}),
       };
     }
     return {

@@ -36,6 +36,7 @@ import { isPhotoProfile, PHOTO_PLATFORM_NAMES, photoSetFrom, photoSetFromItems, 
 import { ExternalStore } from "../resources/external.ts";
 import { fetchExternal } from "../resources/external-fetch.ts";
 import type { PhotoStyleJobs } from "../photo-styles/jobs.ts";
+import { PluginRegistry } from "../plugins/registry.ts";
 import { listPhotoStyles } from "../photo-styles/store.ts";
 import { drawImage } from "../photo-styles/wangp-draw.ts";
 import { ResourceStore } from "../resources/store.ts";
@@ -1355,11 +1356,11 @@ export class CampaignWorker {
   }
 
   /**
-   * The sound a task's post carries. A campaign's Phone sound (added by PhonePoster on the phone) wins: the row's
+   * The sound a task's post carries. A campaign's Phone sound (added by its plugin) wins: the row's
    * library sound is then ignored, so a Slideshow row posts as photos. Otherwise it is the row's own sound.
    */
   private soundsOf(t: CampaignTask, c: TaskChoices): { local: string | null; phone: string | null } {
-    const phone = this.campaigns.campaign(t.campaignId)?.phoneSound || null;
+    const phone = this.campaigns.campaign(t.campaignId)?.pluginSound || null;
     return { phone, local: phone ? null : c.instruction.sound || null };
   }
 
@@ -1370,14 +1371,14 @@ export class CampaignWorker {
     // Slideshow row with a sound posts its photos as a slideshow video with it, made here, so it goes everywhere.
     const { local: sound, phone } = this.soundsOf(t, c);
     const campaign = this.campaigns.campaign(t.campaignId);
-    const usePhonePoster = Boolean(campaign?.usePhonePoster);
-    // The platforms whose posts go through the phone: none with Use PhonePoster off.
-    const viaPhone = new Set(usePhonePoster ? campaign!.phonePlatforms : []);
-    if (phone && !usePhonePoster) {
-      return this.fail(t.id, `the campaign's Phone sound (${phone}) is added by PhonePoster: turn Use PhonePoster on, or clear the Phone sound`);
+    const pluginId = campaign?.pluginId ?? "";
+    // The platforms whose posts go through the campaign's plugin: none without one.
+    const viaPlugin = new Set(pluginId ? campaign!.pluginPlatforms : []);
+    if (phone && !pluginId) {
+      return this.fail(t.id, `the campaign's Phone sound (${phone}) is added by a plugin: choose one for the campaign, or clear the Phone sound`);
     }
-    if (phone && !viaPhone.has("tiktok")) {
-      return this.fail(t.id, `the campaign's Phone sound (${phone}) is added by PhonePoster on TikTok: tick TikTok under Use PhonePoster, or clear the Phone sound`);
+    if (phone && !viaPlugin.has("tiktok")) {
+      return this.fail(t.id, `the campaign's Phone sound (${phone}) is added on TikTok: tick TikTok beside Use ${new PluginRegistry(this.store).nameOf(pluginId)}, or clear the Phone sound`);
     }
     let slideshow: string | undefined;
     if (sound && c.photos) {
@@ -1430,8 +1431,8 @@ export class CampaignWorker {
       allowTooLong: true,
       ...(keep ? { keep } : {}),
       ...(sound && !slideshow ? { sound } : {}),
-      // Photos need no R2 hosting only when every platform that would pull them by URL gets them from the phone.
-      ...(usePhonePoster && accounts.every((a) => !PULLS_BY_URL.has(a.platform) || viaPhone.has(a.platform)) ? { viaPhonePoster: true } : {}),
+      // Photos need no R2 hosting only when every platform that would pull them by URL gets them from the plugin.
+      ...(pluginId && accounts.every((a) => !PULLS_BY_URL.has(a.platform) || viaPlugin.has(a.platform)) ? { viaPlugin: true } : {}),
     };
     // Types that all allow it (the task's own snapshot of them; the review service checks them again itself): it's
     // approved without the user once its file is made, and placed like any approved post. Otherwise it waits.
